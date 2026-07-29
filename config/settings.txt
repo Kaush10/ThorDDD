@@ -1,0 +1,16 @@
+# ============================================================
+# THOR DOCK CONFIGURATION SETTINGS
+# ============================================================
+
+# Secondary Display Overrides (Android DisplayID 4)
+BOTTOM_WIDTH=720
+BOTTOM_HEIGHT=1920
+BOTTOM_DENSITY=200
+
+# Scrcpy Window Offsets & Bitrates
+TOP_BITRATE=99M
+BOTTOM_BITRATE=48M
+AUDIO_CODEC=raw
+
+# Windows Display Coordinates for Bottom Screen
+BOTTOM_WIN_Y=1080
