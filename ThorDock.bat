@@ -117,9 +117,14 @@ echo Session ending. Cleaning up and powering off Thor displays...
 
 taskkill /F /IM scrcpy.exe >nul 2>&1
 
-"%ADB_PATH%" shell settings put global stay_on_while_plugged_in 0 >nul 2>&1
+:: Reset Display 4 overrides
 "%ADB_PATH%" shell wm size reset -d 4 >nul 2>&1
 "%ADB_PATH%" shell wm density reset -d 4 >nul 2>&1
+
+:: CRITICAL: Reset global stay-awake setting back to default 0
+"%ADB_PATH%" shell settings put global stay_on_while_plugged_in 0 >nul 2>&1
+
+:: Force SurfaceFlinger to refresh display state
 "%ADB_PATH%" shell input keyevent 223 >nul 2>&1
 
 "%VD%" /r /s:0
