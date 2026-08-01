@@ -32,7 +32,12 @@ if %errorlevel% neq 0 (
     goto WAIT_FOR_DEVICE
 )
 
-echo Device detected! Waking Android and unlocking...
+echo Device detected! Running pre-flight state reset...
+"%ADB_PATH%" shell wm size reset -d 4 >nul 2>&1
+"%ADB_PATH%" shell wm density reset -d 4 >nul 2>&1
+"%ADB_PATH%" shell settings put global stay_on_while_plugged_in 0 >nul 2>&1
+
+echo Waking Android and unlocking...
 
 "%ADB_PATH%" shell settings put global stay_on_while_plugged_in 7 >nul 2>&1
 "%ADB_PATH%" shell input keyevent 224 >nul 2>&1
