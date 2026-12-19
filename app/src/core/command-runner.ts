@@ -32,22 +32,30 @@ export interface CommandRunner {
 
 export class LineRingBuffer {
   private readonly maxLines: number;
+  private readonly maxLineLength: number;
   private readonly lines: string[] = [];
   private remainder = '';
 
-  constructor(maxLines = 64) {
+  constructor(maxLines = 64, maxLineLength = 4_096) {
     this.maxLines = Math.max(1, maxLines);
+    this.maxLineLength = Math.max(64, maxLineLength);
   }
 
   pushChunk(chunk: string): void {
     const combined = this.remainder + chunk;
-    const parts = combined.split(/\r?\n/);
-    this.remainder = parts.pop() ?? '';
+    const parts = combined.split(/\r\n|\r|\n/);
+    const nextRemainder = parts.pop() ?? '';
+    this.remainder =
+      nextRemainder.length > this.maxLineLength
+        ? nextRemainder.slice(-this.maxLineLength)
+        : nextRemainder;
     for (const line of parts) {
       if (line.length === 0) {
         continue;
       }
-      this.lines.push(line);
+      this.lines.push(
+        line.length > this.maxLineLength ? line.slice(-this.maxLineLength) : line,
+      );
       if (this.lines.length > this.maxLines) {
         this.lines.shift();
       }
@@ -147,6 +155,11 @@ export class NodeCommandRunner implements CommandRunner {
       }
     });
 
+    const abortSignal = options?.signal;
+    const onAbort = (): void => {
+      child.kill('SIGTERM');
+    };
+
     let settled = false;
     const exited = new Promise<{ exitCode: number | null; signal: NodeJS.Signals | null }>(
       (resolve) => {
@@ -155,6 +168,7 @@ export class NodeCommandRunner implements CommandRunner {
             return;
           }
           settled = true;
+          abortSignal?.removeEventListener('abort', onAbort);
           resolve({ exitCode, signal });
         };
         child.once('close', (code, signal) => settle(code, signal));
@@ -167,17 +181,11 @@ export class NodeCommandRunner implements CommandRunner {
       },
     );
 
-    if (options?.signal) {
-      if (options.signal.aborted) {
+    if (abortSignal) {
+      if (abortSignal.aborted) {
         child.kill('SIGTERM');
-      } else {
-        options.signal.addEventListener(
-          'abort',
-          () => {
-            child.kill('SIGTERM');
-          },
-          { once: true },
-        );
+      } else if (!settled) {
+        abortSignal.addEventListener('abort', onAbort, { once: true });
       }
     }
 

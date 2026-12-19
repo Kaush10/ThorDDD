@@ -178,14 +178,22 @@ export class ScrcpySupervisor {
 
     const sleepController = new AbortController();
     const onParentAbort = (): void => sleepController.abort();
-    signal?.addEventListener('abort', onParentAbort, { once: true });
+    if (signal?.aborted) {
+      sleepController.abort();
+    } else {
+      signal?.addEventListener('abort', onParentAbort, { once: true });
+    }
 
     try {
       const sleepRace = this.clock
         .sleep(waitMs, sleepController.signal)
-        .then(() => ({ kind: 'stable' as const }));
+        .then(() => ({ kind: 'stable' as const }))
+        .catch((error: unknown) => ({ kind: 'aborted' as const, error }));
 
       const winner = await Promise.race([exitRace, sleepRace]);
+      if (winner.kind === 'aborted') {
+        throw winner.error;
+      }
       if (winner.kind === 'exited') {
         sleepController.abort();
         return {
