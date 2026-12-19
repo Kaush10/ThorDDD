@@ -1,19 +1,196 @@
 import type {
   AppBootstrapPayload,
+  AudioCodec,
   EngineSnapshot,
   ThorSettings,
   LogEntry,
+  QualityPresetId,
+  SessionJournal,
+  ThemePreference,
   WindowsMonitorInfo,
   ToolHealthReport,
   DeviceInfo,
 } from '../core/types';
 import { resolveMonitorLayout } from '../core/monitor-layout';
-import { QUALITY_PRESETS } from '../core/presets';
-import type { Board, Patch } from '../shared';
+import { QUALITY_PRESETS, QUALITY_PRESET_MAP } from '../core/presets';
+import type { Board, Bridge, Patch } from '../shared';
 
 export const audio = { raw: 'Raw PCM', opus: 'Opus', aac: 'AAC', flac: 'FLAC', none: 'Off' };
 export const presets = QUALITY_PRESETS.map((p) => p.label);
-export const presetId = (name: string) => QUALITY_PRESETS.find((p) => p.label === name)!.id;
+export const presetId = (name: string): QualityPresetId =>
+  QUALITY_PRESETS.find((p) => p.label === name)?.id ?? 'balanced';
+
+export function resolvePresetLabel(preset: QualityPresetId | string | undefined): string {
+  if (typeof preset === 'string' && Object.hasOwn(QUALITY_PRESET_MAP, preset)) {
+    return QUALITY_PRESET_MAP[preset as QualityPresetId].label;
+  }
+  return QUALITY_PRESET_MAP.balanced.label;
+}
+
+export function resolveAudioLabel(codec: AudioCodec | string | undefined): string {
+  if (typeof codec === 'string' && Object.hasOwn(audio, codec)) {
+    return audio[codec as AudioCodec];
+  }
+  return audio.raw;
+}
+
+export function resolveAudioCodec(name: string): AudioCodec | undefined {
+  return (Object.keys(audio) as (keyof typeof audio)[]).find((key) => audio[key] === name);
+}
+
+export function resolveThemeLabel(
+  theme: ThemePreference | string | undefined,
+): 'System' | 'Light' | 'Dark' {
+  if (theme === 'light') return 'Light';
+  if (theme === 'dark') return 'Dark';
+  return 'System';
+}
+
+export function resolveMonitorNumber(
+  monitors: readonly WindowsMonitorInfo[],
+  monitor: WindowsMonitorInfo,
+  fallbackIndex: number,
+): number {
+  const idx = monitors.findIndex((item) => item.id === monitor.id);
+  return idx >= 0 ? idx + 1 : fallbackIndex + 1;
+}
+
+export function isScrcpyBrokenFile(filename: string): boolean {
+  return !/^adb/i.test(filename) && !/virtualdesktop/i.test(filename);
+}
+
+export function formatLogTimestamp(timestamp: string, isDemoMode: boolean): string {
+  if (isDemoMode) return timestamp;
+  const parsed = Date.parse(timestamp);
+  return Number.isFinite(parsed) ? new Date(parsed).toTimeString().slice(0, 8) : timestamp;
+}
+
+export function recoveryBannerKey(
+  recovery: SessionJournal | null | undefined,
+  demo: boolean,
+): string | null {
+  if (demo) return 'demo';
+  if (!recovery?.pendingAndroidRestore) return null;
+  return `${recovery.sessionId}:${recovery.deviceSerial}`;
+}
+
+export function safeCall(fn: () => unknown): void {
+  try {
+    void Promise.resolve(fn()).catch(() => {});
+  } catch {
+    // Ignore synchronous bridge invocation failures in renderer event handlers.
+  }
+}
+
+export function mergeLogEntries(
+  base: readonly LogEntry[],
+  incoming: readonly LogEntry[],
+  limit = 1000,
+): LogEntry[] {
+  if (incoming.length === 0) return base.slice(-limit);
+  const seen = new Set(base.map((entry) => entry.id));
+  const merged = base.slice();
+  for (const entry of incoming) {
+    if (!seen.has(entry.id)) {
+      seen.add(entry.id);
+      merged.push(entry);
+    }
+  }
+  return merged.slice(-limit);
+}
+
+export function subscribeToBridge(
+  api: Bridge | undefined,
+  set: (updater: (prev: AppBootstrapPayload) => AppBootstrapPayload) => void,
+): () => void {
+  if (!api) return () => {};
+  let cancelled = false;
+  let reconciling = true;
+  const liveFields = new Set<'snapshot' | 'settings' | 'resolvedTheme' | 'monitors'>();
+  const bufferedLogs: LogEntry[] = [];
+  const off = [
+    api.onStateChange((snapshot) => {
+      if (cancelled) return;
+      liveFields.add('snapshot');
+      set((d) => ({ ...d, snapshot }));
+    }),
+    api.onSettingsChange((settings) => {
+      if (cancelled) return;
+      liveFields.add('settings');
+      set((d) => ({ ...d, settings }));
+    }),
+    api.onThemeChange((resolvedTheme) => {
+      if (cancelled) return;
+      liveFields.add('resolvedTheme');
+      set((d) => ({ ...d, resolvedTheme }));
+    }),
+    api.onDisplaysChanged((monitors) => {
+      if (cancelled) return;
+      liveFields.add('monitors');
+      set((d) => ({ ...d, monitors }));
+    }),
+    api.onLogsAppend((logs) => {
+      if (cancelled) return;
+      if (reconciling) bufferedLogs.push(...logs);
+      set((d) => ({ ...d, recentLogs: mergeLogEntries(d.recentLogs, logs) }));
+    }),
+  ];
+  // Reconcile any events between bootstrap and subscription without clobbering newer live IPC events.
+  void Promise.resolve()
+    .then(() => api.getInitialState())
+    .then((reconciled) => {
+      reconciling = false;
+      if (cancelled) return;
+      const pendingLogs = bufferedLogs.splice(0);
+      set((current) => ({
+        ...reconciled,
+        snapshot: liveFields.has('snapshot') ? current.snapshot : reconciled.snapshot,
+        settings: liveFields.has('settings') ? current.settings : reconciled.settings,
+        resolvedTheme: liveFields.has('resolvedTheme')
+          ? current.resolvedTheme
+          : reconciled.resolvedTheme,
+        monitors: liveFields.has('monitors') ? current.monitors : reconciled.monitors,
+        recentLogs: mergeLogEntries(reconciled.recentLogs, pendingLogs),
+      }));
+    })
+    .catch(() => {
+      reconciling = false;
+      bufferedLogs.length = 0;
+    });
+  return () => {
+    cancelled = true;
+    reconciling = false;
+    bufferedLogs.length = 0;
+    off.forEach((unsubscribe) => unsubscribe());
+  };
+}
+
+export async function runCompanionRetry(
+  snapshot: EngineSnapshot,
+  api: Pick<Bridge, 'recheckTools' | 'dismissError' | 'startDock'> | undefined,
+  inFlight: { current: boolean },
+): Promise<void> {
+  if (inFlight.current || !api) return;
+  inFlight.current = true;
+  try {
+    const error = snapshot.state === 'Error' ? snapshot.error : null;
+    if (
+      snapshot.state === 'Error' &&
+      (!snapshot.toolHealth?.ok || error?.code === 'ADB_SERVER_FAILED')
+    ) {
+      await api.recheckTools();
+      return;
+    }
+    await api.dismissError();
+    if (error?.code === 'SCRCPY_CRASHED' || error?.code === 'SCRCPY_LAUNCH_FAILED') {
+      await api.startDock();
+    }
+  } catch {
+    // Engine publishes an Error snapshot when retry commands fail.
+  } finally {
+    inFlight.current = false;
+  }
+}
 
 export function companionBoard(snapshot: EngineSnapshot): Board {
   switch (snapshot.state) {

@@ -44,9 +44,17 @@ if (-not [string]::IsNullOrWhiteSpace($env:THORDOCK_ADB_PATH)) {
     $env:ADB = $env:THORDOCK_ADB_PATH
 }
 
-# Quote any argument containing whitespace for CreateProcess command-line passing
+function Quote-Arg([string]$s) {
+    if ([string]::IsNullOrEmpty($s)) { return '""' }
+    if ($s -notmatch '[\s"]') { return $s }
+    $escaped = [regex]::Replace($s, '(\\*)"', '$1$1\"')
+    $escaped = [regex]::Replace($escaped, '(\\+)$', '$1$1')
+    return '"' + $escaped + '"'
+}
+
+# Quote arguments per Windows CommandLineToArgvW rules for CreateProcess passing
 $quotedArgs = foreach ($a in $argsList) {
-    if ($a -match '\s') { '"' + $a.Replace('"', '\"') + '"' } else { $a }
+    Quote-Arg $a
 }
 
 $proc = Start-Process -FilePath $scrcpyExe -ArgumentList ($quotedArgs -join ' ') -WorkingDirectory (Split-Path -Parent $scrcpyExe) -PassThru

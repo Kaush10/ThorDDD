@@ -8,8 +8,11 @@ param(
 $ErrorActionPreference = 'SilentlyContinue'
 
 function Quote-Arg([string]$s) {
-    if ($null -eq $s) { return '""' }
-    return '"' + $s.Replace('"', '\"') + '"'
+    if ([string]::IsNullOrEmpty($s)) { return '""' }
+    if ($s -notmatch '[\s"]') { return $s }
+    $escaped = [regex]::Replace($s, '(\\*)"', '$1$1\"')
+    $escaped = [regex]::Replace($escaped, '(\\+)$', '$1$1')
+    return '"' + $escaped + '"'
 }
 
 if ($Spawn) {
@@ -93,19 +96,23 @@ foreach ($line in [System.IO.File]::ReadLines($StateFile)) {
     }
 }
 
-# 1. Terminate tracked scrcpy PIDs
+# 1. Terminate tracked scrcpy PIDs (verify process name to avoid PID-reuse kills)
 foreach ($pidKey in @('TOP_PID', 'BOTTOM_PID')) {
     $rawPid = $state[$pidKey]
     $parsedPid = 0
     if (-not [string]::IsNullOrWhiteSpace($rawPid) -and [int]::TryParse($rawPid.Trim(), [ref]$parsedPid) -and $parsedPid -gt 0) {
-        & taskkill.exe /PID $parsedPid /T /F 2>$null | Out-Null
+        $targetProc = Get-Process -Id $parsedPid -ErrorAction SilentlyContinue
+        if ($targetProc -and $targetProc.ProcessName -like 'scrcpy*') {
+            & taskkill.exe /PID $parsedPid /T /F 2>$null | Out-Null
+        }
     }
 }
 
 # 2. Restore Android display overrides & stay-awake if modified
 $adbPath = $state['ADB_PATH']
 $serial = $state['ACTIVE_SERIAL']
-$bottomDisp = if ($state['BOTTOM_DISPLAY_ID']) { $state['BOTTOM_DISPLAY_ID'] } else { '4' }
+$rawBottomDisp = if ($state['BOTTOM_DISPLAY_ID']) { $state['BOTTOM_DISPLAY_ID'].Trim() } else { '' }
+$bottomDisp = if ($rawBottomDisp -match '^\d+$') { $rawBottomDisp } else { '4' }
 
 if ($state['ANDROID_MODIFIED'] -eq '1' -and -not [string]::IsNullOrWhiteSpace($adbPath) -and (Test-Path -LiteralPath $adbPath) -and -not [string]::IsNullOrWhiteSpace($serial)) {
     & $adbPath -s $serial get-state 2>$null | Out-Null
@@ -120,7 +127,8 @@ if ($state['ANDROID_MODIFIED'] -eq '1' -and -not [string]::IsNullOrWhiteSpace($a
 # 3. Remove Thor virtual desktop & restore original desktop if created
 $vdPath = $state['VD_PATH']
 $vdName = $state['THOR_VD_NAME']
-$origVd = if ($state['ORIG_VD']) { $state['ORIG_VD'] } else { '0' }
+$rawOrigVd = if ($state['ORIG_VD']) { $state['ORIG_VD'].Trim() } else { '' }
+$origVd = if ($rawOrigVd -match '^\d+$') { $rawOrigVd } else { '0' }
 
 if ($state['VD_CREATED'] -eq '1' -and -not [string]::IsNullOrWhiteSpace($vdPath) -and (Test-Path -LiteralPath $vdPath)) {
     if (-not [string]::IsNullOrWhiteSpace($vdName)) {

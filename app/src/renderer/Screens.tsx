@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { AppIcon, Button, PrefRow, Segmented, StatusPill, Surface } from './kit';
 import { ThorPlate } from './ThorPlate';
-import type { UI } from './model';
+import { formatLogTimestamp, isScrcpyBrokenFile, safeCall, type UI } from './model';
 
 const steps = [
   ['Open Settings → About handheld', 'Tap Build number seven times to unlock Developer options.'],
@@ -11,7 +11,7 @@ const steps = [
 export function Setup({ ui: { board, go, snapshot, isDemoMode } }: { ui: UI }) {
   const step = Number(board.slice(-1));
   const finish = () => {
-    if (!isDemoMode) void window.thorddd.completeOnboarding();
+    if (!isDemoMode) safeCall(() => window.thorddd?.completeOnboarding());
     go('waiting');
   };
   const serial = snapshot.state === 'Unauthorized' ? snapshot.device.serial : null;
@@ -108,7 +108,7 @@ export function Setup({ ui: { board, go, snapshot, isDemoMode } }: { ui: UI }) {
                 ? go(step === 1 ? 'onboarding-2' : 'onboarding-3')
                 : isDemoMode
                   ? go('unauthorized')
-                  : window.thorddd.openExternalHelp('usb-debugging')
+                  : safeCall(() => window.thorddd?.openExternalHelp('usb-debugging'))
             }
           />
         </div>
@@ -124,7 +124,7 @@ export function Diagnostics({ ui: { snapshot, recentLogs, isDemoMode } }: { ui: 
   const adb = (name: string) => /^adb/i.test(name);
   const rows = [
     ['ADB', 'Platform-Tools 37.0', tools && !broken.some(adb)],
-    ['scrcpy', '4.1 · server, FFmpeg, SDL3', tools && !broken.some((file) => !adb(file))],
+    ['scrcpy', '4.1 · server, FFmpeg, SDL3', tools && !broken.some(isScrcpyBrokenFile)],
     ['Virtual desktop helper', 'VirtualDesktop11 · 24H2', tools?.virtualDesktopAvailable],
   ] as const;
   const displayId = snapshot.state === 'ActiveSession' ? snapshot.session.bottomDisplayId : 4;
@@ -163,7 +163,9 @@ export function Diagnostics({ ui: { snapshot, recentLogs, isDemoMode } }: { ui: 
               label="Restore Thor Display Defaults"
               variant="secondary"
               size="regular"
-              onClick={() => !isDemoMode && window.thorddd.emergencyRestore()}
+              onClick={() => {
+                if (!isDemoMode) safeCall(() => window.thorddd?.emergencyRestore());
+              }}
             />
           </div>
         </Surface>
@@ -177,18 +179,23 @@ export function Diagnostics({ ui: { snapshot, recentLogs, isDemoMode } }: { ui: 
               label="Copy Diagnostics"
               variant="secondary"
               size="regular"
-              onClick={() =>
-                isDemoMode
-                  ? navigator.clipboard.writeText(recentLogs.map((e) => e.message).join('\n'))
-                  : window.thorddd.copyDiagnostics()
-              }
+              onClick={() => {
+                if (isDemoMode) {
+                  const clipboard = globalThis.navigator?.clipboard;
+                  if (clipboard && typeof clipboard.writeText === 'function') {
+                    safeCall(() => clipboard.writeText(recentLogs.map((e) => e.message).join('\n')));
+                  }
+                } else {
+                  safeCall(() => window.thorddd?.copyDiagnostics());
+                }
+              }}
             />
           </div>
           <div className="column logs">
             {entries.map((e) => (
               <div className={e.level} key={e.id}>
                 <span>
-                  {isDemoMode ? e.timestamp : new Date(e.timestamp).toTimeString().slice(0, 8)}
+                  {formatLogTimestamp(e.timestamp, isDemoMode)}
                   {'  '}
                 </span>
                 {e.level.toUpperCase().padEnd(7)}

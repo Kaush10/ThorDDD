@@ -33,7 +33,7 @@ export async function capture(create: (state: Board) => BrowserWindow, renderer:
           );
           const pixels = shot.toBitmap({ scaleFactor: 2 });
           const colors = new Set<number>();
-          for (let i = 0; i < pixels.length && colors.size < 64; i += 16)
+          for (let i = 0; i + 4 <= pixels.length && colors.size < 64; i += 16)
             colors.add(pixels.readUInt32LE(i));
           if (colors.size >= 64) {
             png = shot.toPNG({ scaleFactor: 2 });
@@ -41,20 +41,14 @@ export async function capture(create: (state: Board) => BrowserWindow, renderer:
           }
         }
         if (!png) throw Error('Empty frame: ' + demo);
-        if (png.readUInt32BE(16) !== size[0] * 2 || png.readUInt32BE(20) !== size[1] * 2)
-          throw Error(
-            'Unexpected size ' +
-              demo +
-              ' ' +
-              size +
-              ' ' +
-              png.readUInt32BE(16) +
-              'x' +
-              png.readUInt32BE(20),
-          );
+        if (png.length < 24) throw Error('Invalid PNG buffer: ' + demo);
+        const width = png.readUInt32BE(16);
+        const height = png.readUInt32BE(20);
+        if (width !== size[0] * 2 || height !== size[1] * 2)
+          throw Error('Unexpected size ' + demo + ' ' + size + ' ' + width + 'x' + height);
         await writeFile(join(dir, demo + '-' + theme + '@2x.png'), png);
       } finally {
-        win.destroy();
+        if (!win.isDestroyed()) win.destroy();
       }
     }
   if (errors.length) throw Error(errors.join('\n'));
