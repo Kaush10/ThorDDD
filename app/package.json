@@ -1,0 +1,23 @@
+{
+  "name": "thorddd",
+  "productName": "ThorDDD",
+  "version": "1.0.0",
+  "description": "Calm dual-screen USB dock companion for the Ayn Thor on Windows",
+  "author": "Kaushal <kaush10r@gmail.com>",
+  "license": "MIT",
+  "homepage": "https://github.com/Kaush10/ThorDDD",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Kaush10/ThorDDD.git"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest"
+  },
+  "devDependencies": {
+    "@types/node": "^22.13.0",
+    "typescript": "^5.7.3",
+    "vitest": "^3.0.7"
+  }
+}

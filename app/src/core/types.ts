@@ -1,0 +1,309 @@
+export type EngineStateName =
+  | 'Idle'
+  | 'CheckingTools'
+  | 'WaitingForDevice'
+  | 'Unauthorized'
+  | 'Connecting'
+  | 'Docking'
+  | 'ActiveSession'
+  | 'CleaningUp'
+  | 'Error';
+
+export type AdbDeviceStatus =
+  | 'device'
+  | 'unauthorized'
+  | 'offline'
+  | 'authorizing'
+  | 'recovery'
+  | 'unknown';
+
+export interface DeviceInfo {
+  serial: string;
+  status: AdbDeviceStatus;
+  product?: string;
+  model?: string;
+  device?: string;
+  transportId?: string;
+  isLikelyThor: boolean;
+}
+
+export interface AndroidDisplayInfo {
+  id: number;
+  name: string;
+  type: 'INTERNAL' | 'EXTERNAL' | 'VIRTUAL' | 'UNKNOWN';
+  width: number;
+  height: number;
+  densityDpi?: number;
+  isDefault: boolean;
+  source: 'dumpsys' | 'scrcpy-list' | 'override' | 'fallback';
+}
+
+export interface RectBounds {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export interface WindowsMonitorInfo {
+  id: string;
+  label: string;
+  isPrimary: boolean;
+  scaleFactor: number;
+  dipBounds: RectBounds;
+  physicalBounds: RectBounds;
+}
+
+export interface MonitorAssignment {
+  mode: 'dual-auto' | 'dual-manual' | 'single-windowed';
+  topMonitor: WindowsMonitorInfo;
+  bottomMonitor: WindowsMonitorInfo;
+  topWindowOrigin: { x: number; y: number };
+  bottomWindowOrigin: { x: number; y: number };
+  fullscreen: boolean;
+  warning?: string;
+}
+
+export type QualityPresetId = 'balanced' | 'competitive-120' | 'maximum-99m' | 'custom';
+export type VideoCodec = 'h264' | 'h265';
+export type AudioCodec = 'raw' | 'opus' | 'aac' | 'flac' | 'none';
+export type ThemePreference = 'system' | 'light' | 'dark';
+
+export interface ThorSettings {
+  schemaVersion: 1;
+  onboardingCompleted: boolean;
+  preset: QualityPresetId;
+  display: {
+    mappingMode: 'auto' | 'manual';
+    topMonitorId: string | null;
+    bottomMonitorId: string | null;
+    manualBottomWindowY: number;
+    useManualCoordinates: boolean;
+    bottomDisplayIdMode: 'auto' | 'manual';
+    bottomDisplayIdOverride: number;
+    bottomWidth: number;
+    bottomHeight: number;
+    bottomDensity: number;
+  };
+  stream: {
+    topBitrateMbps: number;
+    bottomBitrateMbps: number;
+    videoCodec: VideoCodec;
+    operatingRateFps: 60 | 120;
+    audioCodec: AudioCodec;
+    gamepadUhid: boolean;
+    useVirtualDesktop: boolean;
+  };
+  general: {
+    autoDockOnConnect: boolean;
+    minimizeToTrayOnClose: boolean;
+    launchAtLogin: boolean;
+    theme: ThemePreference;
+    globalStopShortcut: string;
+  };
+  migration: {
+    legacyConfigImported: boolean;
+    legacyConfigImportedAt?: string;
+  };
+}
+
+export type DeepPartial<T> = {
+  [K in keyof T]?: T[K] extends Record<string, unknown> ? DeepPartial<T[K]> : T[K];
+};
+
+export interface SessionJournal {
+  schemaVersion: 1;
+  sessionId: string;
+  dirty: boolean;
+  pendingAndroidRestore: boolean;
+  pendingDesktopCleanup: boolean;
+  deviceSerial: string;
+  bottomDisplayId: number;
+  originalStayOnValue: number;
+  appliedOverrides: {
+    width: number;
+    height: number;
+    density: number;
+  };
+  scrcpyPids: {
+    top?: number;
+    bottom?: number;
+  };
+  virtualDesktop: {
+    enabled: boolean;
+    createdName?: string;
+    originalIndex?: number;
+  };
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type ErrorCode =
+  | 'TOOLS_MISSING'
+  | 'TOOLS_CORRUPT'
+  | 'ADB_SERVER_FAILED'
+  | 'DEVICE_UNAUTHORIZED'
+  | 'DEVICE_DISCONNECTED'
+  | 'DISPLAY_OVERRIDE_FAILED'
+  | 'SCRCPY_LAUNCH_FAILED'
+  | 'SCRCPY_CRASHED'
+  | 'CLEANUP_INCOMPLETE'
+  | 'INVALID_TRANSITION';
+
+export interface CoreError {
+  code: ErrorCode;
+  title: string;
+  message: string;
+  hint: string;
+  recoverable: boolean;
+  details?: string;
+}
+
+export interface ActiveSessionContext {
+  sessionId: string;
+  device: DeviceInfo;
+  bottomDisplayId: number;
+  startedAtMs: number;
+  topPid: number;
+  bottomPid: number;
+  topAlive: boolean;
+  bottomAlive: boolean;
+  virtualDesktopActive: boolean;
+  monitorAssignment: MonitorAssignment;
+  effectiveBitrates: { topMbps: number; bottomMbps: number };
+}
+
+export interface ToolFileCheck {
+  filename: string;
+  path: string;
+  category: 'executable' | 'dll' | 'asset' | 'license';
+  required: boolean;
+  exists: boolean;
+  sizeBytes: number;
+  sha256Match?: boolean;
+}
+
+export interface BundledToolPaths {
+  binDir: string;
+  adbPath: string;
+  scrcpyPath: string;
+  scrcpyServerPath: string;
+  virtualDesktopPath: string;
+}
+
+export interface ToolHealthReport {
+  ok: boolean;
+  paths: BundledToolPaths;
+  virtualDesktopAvailable: boolean;
+  missingRequired: string[];
+  corruptFiles: string[];
+  warnings: string[];
+  files: ToolFileCheck[];
+}
+
+export type LogLevel = 'info' | 'warn' | 'error';
+
+export type LogScope =
+  | 'engine'
+  | 'adb'
+  | 'scrcpy'
+  | 'vd'
+  | 'monitor'
+  | 'journal'
+  | 'settings';
+
+export interface LogEntry {
+  id: number;
+  timestamp: string;
+  level: LogLevel;
+  scope: LogScope;
+  message: string;
+  meta?: Record<string, string | number | boolean>;
+}
+
+export interface AppBootstrapPayload {
+  appVersion: string;
+  isDemoMode: boolean;
+  demoState?: string;
+  resolvedTheme: 'light' | 'dark';
+  snapshot: EngineSnapshot;
+  settings: ThorSettings;
+  monitors: WindowsMonitorInfo[];
+  recentLogs: LogEntry[];
+}
+
+export type DockingStep =
+  | 'writing-journal'
+  | 'resetting-preflight'
+  | 'waking-device'
+  | 'discovering-display'
+  | 'applying-display-overrides'
+  | 'creating-virtual-desktop'
+  | 'launching-top-screen'
+  | 'launching-bottom-screen'
+  | 'refreshing-input';
+
+export type CleanupReason =
+  | 'user-stop'
+  | 'hotkey-stop'
+  | 'usb-disconnected'
+  | 'stream-exited'
+  | 'dock-rollback'
+  | 'crash-recovery'
+  | 'emergency-restore'
+  | 'app-quit';
+
+export type EngineSnapshot =
+  | { state: 'Idle'; toolHealth?: ToolHealthReport; pendingRecovery?: SessionJournal }
+  | { state: 'CheckingTools' }
+  | {
+      state: 'WaitingForDevice';
+      toolHealth: ToolHealthReport;
+      pendingRecovery?: SessionJournal;
+      devices: DeviceInfo[];
+    }
+  | {
+      state: 'Unauthorized';
+      toolHealth: ToolHealthReport;
+      device: DeviceInfo;
+      devices: DeviceInfo[];
+    }
+  | {
+      state: 'Connecting';
+      toolHealth: ToolHealthReport;
+      device: DeviceInfo;
+      devices: DeviceInfo[];
+      pendingRecovery?: SessionJournal;
+    }
+  | {
+      state: 'Docking';
+      toolHealth: ToolHealthReport;
+      device: DeviceInfo;
+      step: DockingStep;
+      progressPct: number;
+    }
+  | {
+      state: 'ActiveSession';
+      toolHealth: ToolHealthReport;
+      session: ActiveSessionContext;
+    }
+  | {
+      state: 'CleaningUp';
+      toolHealth: ToolHealthReport;
+      reason: CleanupReason;
+      deviceSerial?: string;
+      step: string;
+    }
+  | {
+      state: 'Error';
+      toolHealth?: ToolHealthReport;
+      error: CoreError;
+      previousState: EngineStateName;
+      device?: DeviceInfo;
+    };
+
+export interface RecoveryNotice {
+  kind: 'restored-after-crash' | 'pending-usb-restore' | 'emergency-restored';
+  message: string;
+  timestamp: string;
+}

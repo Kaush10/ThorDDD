@@ -1,0 +1,286 @@
+import fsPromises from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { describe, expect, it } from 'vitest';
+import {
+  applyPresetToSettings,
+  createDefaultSettings,
+  FakeClock,
+  FakeCommandRunner,
+  FakeDisplayProvider,
+  importLegacySettingsOnce,
+  InMemoryFileSystem,
+  LogBuffer,
+  NodeFileSystemPort,
+  parseLegacySettings,
+  QUALITY_PRESETS,
+  SESSION_JOURNAL_FILENAME,
+  SessionJournalStore,
+  SETTINGS_FILENAME,
+  SettingsStore,
+  ThorEngine,
+} from '../src/core';
+
+describe('Settings Store, Quality Presets & Legacy config/settings.txt Migration', () => {
+  // Chaos Matrix #29
+  it('imports config/settings.txt once with CRLF/comments/custom bitrates and stays idempotent on second launch', async () => {
+    const binDir = 'C:\\ThorDDD\\bin';
+    const dataDir = 'C:\\ThorDDD\\AppData';
+    const legacyPath = 'C:\\ThorDDD\\config\\settings.txt';
+    const fs = new InMemoryFileSystem();
+    fs.seedValidToolBinDir(binDir);
+
+    const legacyContent = [
+      '# ============================================================',
+      '# THOR DOCK CONFIGURATION SETTINGS',
+      '# ============================================================',
+      '',
+      'BOTTOM_WIDTH=800',
+      'BOTTOM_HEIGHT=1600',
+      'BOTTOM_DENSITY=240',
+      'TOP_BITRATE=64M',
+      'BOTTOM_BITRATE="32000K"',
+      'AUDIO_CODEC=opus',
+      'BOTTOM_WIN_Y=1440',
+      '# Commented override ignored',
+      '# BOTTOM_DISPLAY_ID=2',
+      'UNKNOWN_JUNK=abc',
+      'MALFORMED_LINE_WITHOUT_EQUALS',
+      'BOTTOM_WIDTH_BAD=99999',
+    ].join('\r\n');
+
+    fs.seedFile(legacyPath, legacyContent);
+    const clock = new FakeClock();
+    const runner = new FakeCommandRunner({ clock });
+    runner.onExec(
+      (c) => c.basename === 'adb.exe' && c.args[0] === 'devices',
+      () => ({ exitCode: 0, stdout: 'List of devices attached\n' }),
+    );
+
+    // Launch 1: imports legacy settings
+    const engine1 = new ThorEngine({
+      dataDir,
+      fs,
+      clock,
+      runner,
+      displayProvider: new FakeDisplayProvider(),
+      toolResolveOptions: { binDirOverride: binDir },
+      legacyConfigSearchPaths: [legacyPath],
+      autoStartPolling: false,
+    });
+
+    await engine1.start();
+    const imported = engine1.getSettings();
+    expect(imported.display.bottomWidth).toBe(800);
+    expect(imported.display.bottomHeight).toBe(1600);
+    expect(imported.display.bottomDensity).toBe(240);
+    expect(imported.display.manualBottomWindowY).toBe(1440);
+    expect(imported.display.mappingMode).toBe('auto');
+    expect(imported.display.useManualCoordinates).toBe(false);
+    expect(imported.stream.topBitrateMbps).toBe(64);
+    expect(imported.stream.bottomBitrateMbps).toBe(32);
+    expect(imported.stream.audioCodec).toBe('opus');
+    expect(imported.preset).toBe('custom');
+    expect(imported.migration.legacyConfigImported).toBe(true);
+    expect(imported.migration.legacyConfigImportedAt).toBeDefined();
+
+    // Legacy file must remain completely untouched
+    expect(await fs.readFile(legacyPath)).toBe(legacyContent);
+
+    // User changes settings in app
+    await engine1.updateSettings({
+      display: { bottomWidth: 720 },
+      stream: { topBitrateMbps: 99, bottomBitrateMbps: 48, audioCodec: 'raw' },
+    });
+
+    // Launch 2: must NOT re-import or clobber user's updated settings
+    const engine2 = new ThorEngine({
+      dataDir,
+      fs,
+      clock,
+      runner,
+      displayProvider: new FakeDisplayProvider(),
+      toolResolveOptions: { binDirOverride: binDir },
+      legacyConfigSearchPaths: [legacyPath],
+      autoStartPolling: false,
+    });
+
+    await engine2.start();
+    const relaunched = engine2.getSettings();
+    expect(relaunched.display.bottomWidth).toBe(720);
+    expect(relaunched.stream.topBitrateMbps).toBe(99);
+    expect(relaunched.stream.audioCodec).toBe('raw');
+    expect(relaunched.preset).toBe('maximum-99m');
+  });
+
+  it('handles legacy settings.txt matching Maximum 99M baseline and rejects out-of-bounds values cleanly', async () => {
+    const parsed = parseLegacySettings(
+      [
+        'BOTTOM_WIDTH=100', // below min 320
+        'BOTTOM_HEIGHT=99999', // above max 3840
+        'BOTTOM_DENSITY=50', // below min 100
+        'TOP_BITRATE=500M', // above max 150M
+        'BOTTOM_BITRATE=1M', // below min 2M
+        'AUDIO_CODEC=mp3', // disallowed
+        'BOTTOM_WIN_Y=notanumber',
+      ].join('\n'),
+    );
+    expect(parsed.importedKeys).toEqual([]);
+    expect(parsed.warnings).toHaveLength(7);
+
+    const fs = new InMemoryFileSystem();
+    const clock = new FakeClock();
+    const baselinePath = 'C:\\ThorDDD\\config\\settings.txt';
+    fs.seedFile(
+      baselinePath,
+      [
+        'BOTTOM_WIDTH=720',
+        'BOTTOM_HEIGHT=1920',
+        'BOTTOM_DENSITY=200',
+        'TOP_BITRATE=99M',
+        'BOTTOM_BITRATE=48M',
+        'AUDIO_CODEC=raw',
+        'BOTTOM_WIN_Y=1080',
+      ].join('\n'),
+    );
+
+    const res = await importLegacySettingsOnce({
+      settings: createDefaultSettings(),
+      searchPaths: [baselinePath],
+      fs,
+      clock,
+    });
+    expect(res.imported).toBe(true);
+    expect(res.settings.preset).toBe('maximum-99m');
+    expect(res.warnings).toEqual([]);
+  });
+
+  // Chaos Matrix #30
+  it('recovers cleanly from corrupt settings.json and corrupt session-journal.json with backups', async () => {
+    const dataDir = 'C:\\ThorDDD\\AppData';
+    const fs = new InMemoryFileSystem();
+    const clock = new FakeClock();
+    const logger = new LogBuffer({ clock });
+
+    // Truncated invalid JSON bytes on disk
+    fs.seedFile(path.join(dataDir, SETTINGS_FILENAME), '{"schemaVersion": 1, "preset": "max');
+    fs.seedFile(path.join(dataDir, SESSION_JOURNAL_FILENAME), '{"schemaVersion": 1, "dirty": tr');
+
+    const settingsStore = new SettingsStore({ dataDir, fs, clock, logger });
+    const journalStore = new SessionJournalStore({ dataDir, fs, clock, logger });
+
+    const settingsRes = await settingsStore.loadWithStatus();
+    expect(settingsRes.corruptRecovered).toBe(true);
+    expect(settingsRes.backupPath).toBeDefined();
+    expect(await fs.exists(settingsRes.backupPath!)).toBe(true);
+    expect(settingsRes.settings).toEqual(createDefaultSettings());
+
+    const journalRes = await journalStore.loadWithStatus();
+    expect(journalRes.corruptRecovered).toBe(true);
+    expect(journalRes.journal).toBeNull();
+    expect(journalRes.backupPath).toBeDefined();
+    expect(await fs.exists(journalRes.backupPath!)).toBe(true);
+
+    // Corrupt schema (valid JSON but invalid schema fields) also quarantined safely
+    fs.seedFile(path.join(dataDir, SESSION_JOURNAL_FILENAME), JSON.stringify({ hello: 'world' }));
+    const badSchemaRes = await journalStore.loadWithStatus();
+    expect(badSchemaRes.corruptRecovered).toBe(true);
+    expect(badSchemaRes.journal).toBeNull();
+  });
+
+  it('supports all 4 curated quality presets and switches to custom when stream parameters are edited', async () => {
+    expect(QUALITY_PRESETS.map((p) => p.id)).toEqual([
+      'balanced',
+      'competitive-120',
+      'maximum-99m',
+      'custom',
+    ]);
+
+    const dataDir = 'C:\\ThorDDD\\AppData';
+    const fs = new InMemoryFileSystem();
+    const clock = new FakeClock();
+    const store = new SettingsStore({ dataDir, fs, clock });
+
+    let current = createDefaultSettings();
+    current = await store.applyPreset(current, 'balanced');
+    expect(current.preset).toBe('balanced');
+    expect(current.stream).toMatchObject({
+      topBitrateMbps: 48,
+      bottomBitrateMbps: 24,
+      videoCodec: 'h264',
+      operatingRateFps: 60,
+      audioCodec: 'opus',
+      gamepadUhid: true,
+    });
+
+    current = applyPresetToSettings(current, 'competitive-120');
+    expect(current.preset).toBe('competitive-120');
+    expect(current.stream.topBitrateMbps).toBe(64);
+    expect(current.stream.operatingRateFps).toBe(120);
+    expect(current.stream.audioCodec).toBe('raw');
+
+    // Editing bitrate away from preset switches preset to 'custom'
+    current = await store.update(current, { stream: { topBitrateMbps: 80 } });
+    expect(current.preset).toBe('custom');
+    expect(current.stream.topBitrateMbps).toBe(80);
+  });
+
+  it('bounds LogBuffer capacity and redacts Windows user profile paths in diagnostic reports', () => {
+    const clock = new FakeClock();
+    const logs = new LogBuffer({ capacity: 3, clock });
+
+    logs.info('engine', 'Entry 1');
+    logs.info('engine', 'Entry 2');
+    logs.warn('adb', 'Loaded from C:\\Users\\PrivateAccount\\AppData\\ThorDDD');
+    logs.error('scrcpy', 'Stream error');
+
+    const entries = logs.getEntries();
+    expect(entries).toHaveLength(3);
+    expect(entries[0]?.message).toBe('Entry 2');
+
+    const report = logs.formatDiagnosticsReport({ appVersion: '1.0.0' });
+    expect(report).not.toContain('PrivateAccount');
+    expect(report).toContain('C:\\Users\\<user>\\AppData\\ThorDDD');
+  });
+
+  it('performs real NTFS atomic write + overwrite via NodeFileSystemPort without leaving temp files', async () => {
+    const tempDir = await fsPromises.mkdtemp(path.join(os.tmpdir(), 'thorddd-atomic-test-'));
+    try {
+      const nodeFs = new NodeFileSystemPort();
+      const clock = new FakeClock();
+      const settingsStore = new SettingsStore({ dataDir: tempDir, fs: nodeFs, clock });
+      const journalStore = new SessionJournalStore({ dataDir: tempDir, fs: nodeFs, clock });
+
+      const saved1 = await settingsStore.save(createDefaultSettings());
+      const saved2 = await settingsStore.update(saved1, {
+        general: { autoDockOnConnect: true, theme: 'dark' },
+      });
+      expect(saved2.general.autoDockOnConnect).toBe(true);
+
+      const reloaded = await settingsStore.load();
+      expect(reloaded.general.theme).toBe('dark');
+
+      const dirty = await journalStore.markDirty({
+        sessionId: 'ntfs-session-1',
+        deviceSerial: 'THOR2026A01',
+        bottomDisplayId: 4,
+        originalStayOnValue: 0,
+        appliedOverrides: { width: 720, height: 1920, density: 200 },
+        virtualDesktopEnabled: true,
+      });
+      expect(dirty.dirty).toBe(true);
+
+      const clean = await journalStore.markClean(dirty);
+      expect(clean.dirty).toBe(false);
+
+      const loadedJournal = await journalStore.load();
+      expect(loadedJournal?.dirty).toBe(false);
+
+      // Verify zero stray .tmp.* files remain in directory
+      const filesOnDisk = await fsPromises.readdir(tempDir);
+      expect(filesOnDisk.sort()).toEqual([SESSION_JOURNAL_FILENAME, SETTINGS_FILENAME]);
+    } finally {
+      await fsPromises.rm(tempDir, { recursive: true, force: true });
+    }
+  });
+});

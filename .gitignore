@@ -1,2 +1,7 @@
 __pycache__/
 *.py[cod]
+app/node_modules/
+app/dist-electron/
+app/dist-renderer/
+app/release/
+app/coverage/
