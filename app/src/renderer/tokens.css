@@ -1,4 +1,21 @@
+/* Chromium snaps system-font weights to named instances (500 renders as 600), and the
+   'Segoe UI Variable' family name never resolves. Loading the variable files through
+   local() exposes the real wght axis, and optical size follows font-size. */
+@font-face {
+  font-family: 'ThorDDD UI';
+  src: local('Segoe UI Variable Text');
+  font-weight: 300 700;
+}
+@font-face {
+  font-family: 'ThorDDD Mono';
+  src: local('Cascadia Mono');
+  font-weight: 200 700;
+}
 :root {
+  /* Paper values, except text colors raised to WCAG AA (4.5:1) on the backgrounds they sit on:
+     light green and red, dark tertiary, and accent-text for accent-colored copy (links, the
+     accent pill, step numbers). Fills, toggles and focus rings keep the Paper accent.
+     tests/contrast.test.ts enforces this. */
   --color-light-canvas: #f5f5f7;
   --color-light-surface: #ffffff;
   --color-light-recessed: #ececee;
@@ -10,14 +27,15 @@
   --color-light-text-tertiary: #6e6e73;
   --color-light-accent: #0071e3;
   --color-light-accent-soft: rgb(0 113 227 / 10%);
+  --color-light-accent-text: #0062c4;
   --color-light-on-accent: #ffffff;
-  --color-light-green: #1d8348;
+  --color-light-green: #1b7a43;
   --color-light-green-dot: #28cd41;
   --color-light-green-bg: rgb(40 205 65 / 12%);
   --color-light-amber: #9a5700;
   --color-light-amber-dot: #ff9f0a;
   --color-light-amber-bg: rgb(255 159 10 / 14%);
-  --color-light-red: #c92a2a;
+  --color-light-red: #c02626;
   --color-light-red-dot: #ff3b30;
   --color-light-red-bg: rgb(255 59 48 / 11%);
   --color-light-device-shell: #232428;
@@ -30,9 +48,10 @@
   --color-dark-separator: rgb(255 255 255 / 6%);
   --color-dark-text-primary: #f5f5f7;
   --color-dark-text-secondary: #98989d;
-  --color-dark-text-tertiary: #7a7a80;
+  --color-dark-text-tertiary: #84848a;
   --color-dark-accent: #0a84ff;
   --color-dark-accent-soft: rgb(10 132 255 / 16%);
+  --color-dark-accent-text: #409cff;
   --color-dark-on-accent: #ffffff;
   --color-dark-green: #30d158;
   --color-dark-green-dot: #30d158;
@@ -45,9 +64,9 @@
   --color-dark-red-bg: rgb(255 69 58 / 15%);
   --color-dark-device-shell: #2c2d32;
   --color-dark-device-glass: #0a0a0c;
-  --font-ui: 'Segoe UI Variable', 'Segoe UI', system-ui;
-  --font-display: 'Segoe UI Variable', 'Segoe UI', system-ui;
-  --font-mono: 'Cascadia Mono', Consolas, ui-monospace;
+  --font-ui: 'ThorDDD UI', 'Segoe UI', system-ui;
+  --font-display: 'ThorDDD UI', 'Segoe UI', system-ui;
+  --font-mono: 'ThorDDD Mono', 'Cascadia Mono', Consolas, ui-monospace;
   --text-caption: 11px;
   --text-mono: 12px;
   --text-body: 13px;
@@ -94,6 +113,7 @@
   --text-tertiary: var(--color-light-text-tertiary);
   --accent: var(--color-light-accent);
   --accent-soft: var(--color-light-accent-soft);
+  --accent-text: var(--color-light-accent-text);
   --on-accent: var(--color-light-on-accent);
   --green: var(--color-light-green);
   --green-dot: var(--color-light-green-dot);
@@ -120,6 +140,7 @@
   --text-tertiary: var(--color-dark-text-tertiary);
   --accent: var(--color-dark-accent);
   --accent-soft: var(--color-dark-accent-soft);
+  --accent-text: var(--color-dark-accent-text);
   --on-accent: var(--color-dark-on-accent);
   --green: var(--color-dark-green);
   --green-dot: var(--color-dark-green-dot);

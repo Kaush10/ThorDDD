@@ -28,8 +28,14 @@ for (const [theme, glyphColor] of Object.entries({ light: '#1D1D1F', dark: '#F5F
     '-active': '#30D158',
     '-attention': '#FF9F0A',
   })) {
+    // The status dot sits in a transparent ring cut from the glyph so it reads at 16px.
     const mark = fill
-      ? source.replace('</svg>', `<circle cx="220" cy="220" r="32" fill="${fill}"/></svg>`)
+      ? source
+          .replace(
+            /(<svg[^>]*>)/,
+            '$1<mask id="badge"><rect width="256" height="256" fill="#fff"/><circle cx="208" cy="208" r="52"/></mask><g mask="url(#badge)">',
+          )
+          .replace('</svg>', `</g><circle cx="208" cy="208" r="36" fill="${fill}"/></svg>`)
       : source;
     for (const scale of [1, 2])
       writeFileSync(
