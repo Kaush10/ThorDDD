@@ -26,9 +26,31 @@ export function buildCodecOptionsString(operatingRateFps: 60 | 120): string {
 }
 
 export function buildScrcpyArgs(input: ScrcpyScreenArgsInput): string[] {
-  const serial = input.serial.trim();
-  if (serial.length === 0) {
+  if (typeof input.serial !== 'string') {
     throw new Error('Invariant violation: scrcpy requires a non-empty --serial value');
+  }
+  const serial = input.serial;
+  if (serial.length === 0 || /[\s\x00-\x1f\x7f]/.test(serial) || serial.startsWith('-')) {
+    throw new Error(
+      'Invariant violation: scrcpy --serial must be non-empty, contain no whitespace or control characters, and must not start with "-"',
+    );
+  }
+  if (!Number.isInteger(input.displayId) || input.displayId < 0) {
+    throw new Error(
+      `Invariant violation: scrcpy --display-id must be a non-negative integer, received ${String(input.displayId)}`,
+    );
+  }
+  if (
+    !input.windowOrigin ||
+    !Number.isFinite(input.windowOrigin.x) ||
+    !Number.isFinite(input.windowOrigin.y)
+  ) {
+    throw new Error('Invariant violation: scrcpy windowOrigin x and y must be finite numbers');
+  }
+  if (!Number.isFinite(input.bitrateMbps) || input.bitrateMbps <= 0) {
+    throw new Error(
+      `Invariant violation: scrcpy bitrateMbps must be a positive finite number, received ${String(input.bitrateMbps)}`,
+    );
   }
 
   const isTop = input.role === 'top';

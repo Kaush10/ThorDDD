@@ -227,16 +227,36 @@ export class ToolResolver {
     for (const entry of TOOL_MANIFEST) {
       const filePath = path.join(binDir, entry.filename);
       const stat = await this.fs.stat(filePath);
-      const exists = Boolean(stat?.isFile);
-      const sizeBytes = stat?.isFile ? stat.sizeBytes : 0;
+      let exists = Boolean(stat?.isFile);
+      let sizeBytes = stat?.isFile ? stat.sizeBytes : 0;
 
       const isHardRequired =
         entry.required || (entry.category === 'license' && Boolean(options?.requireLicense));
 
       let sha256Match: boolean | undefined;
+      let readError: string | undefined;
       if (exists && sizeBytes > 0 && options?.verifySha256) {
-        const digest = (await this.fs.computeSha256(filePath)).toUpperCase();
-        sha256Match = digest === entry.expectedSha256.toUpperCase();
+        try {
+          const digest = (await this.fs.computeSha256(filePath)).toUpperCase();
+          sha256Match = digest === entry.expectedSha256.toUpperCase();
+        } catch (err) {
+          const code =
+            typeof err === 'object' && err !== null && 'code' in err
+              ? (err as { code?: unknown }).code
+              : undefined;
+          if (code === 'ENOENT') {
+            exists = false;
+            sizeBytes = 0;
+          } else {
+            sha256Match = false;
+            readError =
+              typeof code === 'string' && code.length > 0
+                ? code
+                : err instanceof Error && err.message.trim().length > 0
+                  ? err.message
+                  : 'read error';
+          }
+        }
       }
 
       files.push({
@@ -258,6 +278,20 @@ export class ToolResolver {
           );
         } else {
           warnings.push(`Optional file ${entry.filename} is missing.`);
+        }
+        continue;
+      }
+
+      if (readError !== undefined) {
+        if (isHardRequired) {
+          corruptFiles.push(entry.filename);
+          warnings.push(`Failed to read ${entry.filename} during integrity check (${readError}).`);
+        } else if (entry.filename === 'VirtualDesktop11-24H2.exe') {
+          warnings.push(
+            `VirtualDesktop11-24H2.exe could not be read (${readError}); dedicated Virtual Desktop isolation is disabled.`,
+          );
+        } else {
+          warnings.push(`Optional file ${entry.filename} could not be read (${readError}).`);
         }
         continue;
       }

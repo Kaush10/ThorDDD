@@ -7,28 +7,60 @@ export interface DipDisplayLike {
   bounds: RectBounds;
 }
 
+const DEFAULT_FALLBACK_BOUNDS: RectBounds = { x: 0, y: 0, width: 1920, height: 1080 };
+
+function finiteOr(value: number, fallback: number): number {
+  return Number.isFinite(value) ? value : fallback;
+}
+
+function sanitizeBounds(
+  bounds: RectBounds | undefined,
+  fallback: RectBounds = DEFAULT_FALLBACK_BOUNDS,
+): RectBounds {
+  const x = finiteOr(bounds?.x ?? Number.NaN, fallback.x);
+  const y = finiteOr(bounds?.y ?? Number.NaN, fallback.y);
+  const width = Math.max(1, finiteOr(bounds?.width ?? Number.NaN, fallback.width));
+  const height = Math.max(1, finiteOr(bounds?.height ?? Number.NaN, fallback.height));
+  return { x, y, width, height };
+}
+
 export function mapDisplaysWithDipConverter(
   displays: readonly DipDisplayLike[],
   primaryId: number | string,
   dipToScreenPoint: (point: { x: number; y: number }) => { x: number; y: number },
 ): WindowsMonitorInfo[] {
   return displays.map((display, index) => {
-    const topLeft = dipToScreenPoint({ x: display.bounds.x, y: display.bounds.y });
-    const bottomRight = dipToScreenPoint({
-      x: display.bounds.x + display.bounds.width,
-      y: display.bounds.y + display.bounds.height,
+    const scaleFactor =
+      Number.isFinite(display.scaleFactor) && display.scaleFactor > 0 ? display.scaleFactor : 1;
+    const dipBounds = sanitizeBounds(display.bounds);
+    const rawTopLeft = dipToScreenPoint({ x: dipBounds.x, y: dipBounds.y });
+    const rawBottomRight = dipToScreenPoint({
+      x: dipBounds.x + dipBounds.width,
+      y: dipBounds.y + dipBounds.height,
     });
-    const physWidth = Math.max(1, bottomRight.x - topLeft.x);
-    const physHeight = Math.max(1, bottomRight.y - topLeft.y);
+    const fallbackX = Math.round(dipBounds.x * scaleFactor);
+    const fallbackY = Math.round(dipBounds.y * scaleFactor);
+    const fallbackW = Math.max(1, Math.round(dipBounds.width * scaleFactor));
+    const fallbackH = Math.max(1, Math.round(dipBounds.height * scaleFactor));
+
+    const topLeftX = finiteOr(rawTopLeft?.x ?? Number.NaN, fallbackX);
+    const topLeftY = finiteOr(rawTopLeft?.y ?? Number.NaN, fallbackY);
+    const bottomRightX = finiteOr(rawBottomRight?.x ?? Number.NaN, topLeftX + fallbackW);
+    const bottomRightY = finiteOr(rawBottomRight?.y ?? Number.NaN, topLeftY + fallbackH);
+    const rawPhysWidth = bottomRightX - topLeftX;
+    const rawPhysHeight = bottomRightY - topLeftY;
+    const physWidth = Number.isFinite(rawPhysWidth) ? Math.max(1, rawPhysWidth) : fallbackW;
+    const physHeight = Number.isFinite(rawPhysHeight) ? Math.max(1, rawPhysHeight) : fallbackH;
+
     return {
       id: String(display.id),
       label: display.label?.trim() || `Display ${index + 1}`,
       isPrimary: String(display.id) === String(primaryId),
-      scaleFactor: display.scaleFactor,
-      dipBounds: { ...display.bounds },
+      scaleFactor,
+      dipBounds,
       physicalBounds: {
-        x: topLeft.x,
-        y: topLeft.y,
+        x: topLeftX,
+        y: topLeftY,
         width: physWidth,
         height: physHeight,
       },
@@ -37,11 +69,12 @@ export function mapDisplaysWithDipConverter(
 }
 
 export function computeSafeFullscreenOrigin(bounds: RectBounds): { x: number; y: number } {
-  const maxXOffset = Math.max(0, Math.min(64, Math.floor(bounds.width / 4)));
-  const maxYOffset = Math.max(0, Math.min(64, Math.floor(bounds.height / 4)));
+  const safe = sanitizeBounds(bounds);
+  const maxXOffset = Math.max(0, Math.min(64, Math.floor(safe.width / 4)));
+  const maxYOffset = Math.max(0, Math.min(64, Math.floor(safe.height / 4)));
   return {
-    x: bounds.x + maxXOffset,
-    y: bounds.y + maxYOffset,
+    x: safe.x + maxXOffset,
+    y: safe.y + maxYOffset,
   };
 }
 
@@ -49,28 +82,32 @@ export function computeSingleWindowedOrigins(bounds: RectBounds): {
   topWindowOrigin: { x: number; y: number };
   bottomWindowOrigin: { x: number; y: number };
 } {
+  const safe = sanitizeBounds(bounds);
   return {
     topWindowOrigin: {
-      x: bounds.x + 40,
-      y: bounds.y + 40,
+      x: safe.x + 40,
+      y: safe.y + 40,
     },
     bottomWindowOrigin: {
-      x: bounds.x + Math.floor(bounds.width * 0.55),
-      y: bounds.y + 40,
+      x: safe.x + Math.floor(safe.width * 0.55),
+      y: safe.y + 40,
     },
   };
 }
 
 function centerOf(bounds: RectBounds): { x: number; y: number } {
+  const safe = sanitizeBounds(bounds);
   return {
-    x: bounds.x + bounds.width / 2,
-    y: bounds.y + bounds.height / 2,
+    x: safe.x + safe.width / 2,
+    y: safe.y + safe.height / 2,
   };
 }
 
 function hasHorizontalOverlap(a: RectBounds, b: RectBounds): boolean {
-  const left = Math.max(a.x, b.x);
-  const right = Math.min(a.x + a.width, b.x + b.width);
+  const safeA = sanitizeBounds(a);
+  const safeB = sanitizeBounds(b);
+  const left = Math.max(safeA.x, safeB.x);
+  const right = Math.min(safeA.x + safeA.width, safeB.x + safeB.width);
   return right > left;
 }
 
@@ -112,7 +149,7 @@ export function resolveMonitorLayout(
       topMonitor: primary,
       bottomMonitor: secondary,
       topWindowOrigin: { x: 0, y: 0 },
-      bottomWindowOrigin: { x: 0, y: settings.display.manualBottomWindowY },
+      bottomWindowOrigin: { x: 0, y: finiteOr(settings.display.manualBottomWindowY, 1080) },
       fullscreen: true,
     };
   }
@@ -213,6 +250,18 @@ export function resolveMonitorLayout(
   const topMonitor = primary;
   const topCenter = centerOf(topMonitor.physicalBounds);
   const candidates = monitors.filter((m) => m.id !== topMonitor.id);
+
+  if (candidates.length === 0) {
+    const windowed = computeSingleWindowedOrigins(topMonitor.physicalBounds);
+    return {
+      mode: 'single-windowed',
+      topMonitor,
+      bottomMonitor: topMonitor,
+      ...windowed,
+      fullscreen: false,
+      warning: 'No distinct secondary monitor detected. Windows will open side by side.',
+    };
+  }
 
   const directlyBelow = candidates
     .filter((m) => {

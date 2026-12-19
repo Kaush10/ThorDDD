@@ -51,7 +51,7 @@ export class InvalidStateInvariantError extends Error {
 }
 
 export function isTransitionAllowed(from: EngineStateName, to: EngineStateName): boolean {
-  return ALLOWED_TRANSITIONS[from].includes(to);
+  return Object.hasOwn(ALLOWED_TRANSITIONS, from) && ALLOWED_TRANSITIONS[from].includes(to);
 }
 
 export function assertValidTransition(
@@ -78,6 +78,12 @@ export function assertActiveSessionInvariants(
     throw new InvalidStateInvariantError(
       'ACTIVE_SESSION_PIDS',
       `Invalid bottomPid: ${session.bottomPid}`,
+    );
+  }
+  if (!Number.isInteger(session.bottomDisplayId) || session.bottomDisplayId < 0) {
+    throw new InvalidStateInvariantError(
+      'ACTIVE_SESSION_DISPLAY_ID',
+      `Invalid bottomDisplayId: ${session.bottomDisplayId}`,
     );
   }
   if (session.device.status !== 'device') {
@@ -275,12 +281,16 @@ export function transitionSnapshot(
           'Cannot start docking while pendingAndroidRestore is unresolved',
         );
       }
+      const initialProgressPct =
+        typeof event.progressPct === 'number' && Number.isFinite(event.progressPct)
+          ? Math.max(0, Math.min(100, event.progressPct))
+          : 0;
       return {
         state: 'Docking',
         toolHealth: current.toolHealth,
         device: current.device,
         step: event.step ?? 'writing-journal',
-        progressPct: event.progressPct ?? 0,
+        progressPct: initialProgressPct,
       };
     }
 
@@ -288,10 +298,13 @@ export function transitionSnapshot(
       if (current.state !== 'Docking') {
         throw new InvalidTransitionError(current.state, 'Docking', event.type);
       }
+      const nextProgressPct = Number.isFinite(event.progressPct)
+        ? Math.max(0, Math.min(100, event.progressPct))
+        : current.progressPct;
       return {
         ...current,
         step: event.step,
-        progressPct: Math.max(0, Math.min(100, event.progressPct)),
+        progressPct: nextProgressPct,
       };
     }
 

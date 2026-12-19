@@ -72,8 +72,10 @@ export function applyPresetToSettings(
   settings: ThorSettings,
   presetId: QualityPresetId,
 ): ThorSettings {
-  const definition = QUALITY_PRESET_MAP[presetId];
-  if (!definition.stream) {
+  const definition = Object.hasOwn(QUALITY_PRESET_MAP, presetId)
+    ? QUALITY_PRESET_MAP[presetId]
+    : undefined;
+  if (!definition?.stream) {
     return {
       ...settings,
       preset: 'custom',
