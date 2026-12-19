@@ -1,23 +1,32 @@
-## Thor Dual-Deck Clamshell Launcher
+<div align="center">
 
-A simple, automated script for turning the Ayn Thor into a dual-monitor handheld docked setup over USB.
+# ThorDDD
 
-It handles waking up the device while closed, overriding screen density and resolutions to prepare Thor bottom screen stream for secondary display, spawning a dedicated Windows Virtual Desktop (new Workspace), and launching two custom scrcpy instances (1440p top screen with low-latency controller input + dedicated bottom screen). When you're done, an automatic cleanup sequence puts the device back to sleep and restores your original screen settings.
+**Clamshell dual-display USB dock launcher for the Ayn Thor on Windows.**
 
-### What it handles
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/hero-dark.svg">
+  <img src="docs/hero-light.svg" width="860" alt="ThorDDD workflow: Ayn Thor connects over USB ADB, launches two fullscreen scrcpy streams on a new Windows Virtual Desktop, and cleanly tears down on pressing Q.">
+</picture>
 
-- Zero-friction docking: Listens for the Thor over USB, wakes Android, and dismisses keyguard automatically.
-- Dual-screen mirroring: Sets Display 4 to a custom $720 \times 1920$ bar resolution and launches both screens in fullscreen mode across your monitors.
-- Clean audio & input: Streams uncompressed PCM audio via raw USB audio and isolates controller passthrough to prevent double-input bugs.
-- Single-key cleanup: Pressing Q kills scrcpy, resets display densities, tears down the extra virtual desktop, and puts the Thor back into deep sleep.
+</div>
 
-## 🛠️ Quick Setup (Drag & Drop)
+Plug in a closed Ayn Thor over USB and `ThorDock.bat` wakes it, configures Display 4 for a secondary monitor, opens a dedicated Windows Virtual Desktop, and launches two low-latency `scrcpy` streams (with raw PCM audio and UHID controller passthrough). Press **`Q`** when done to close everything, restore the Thor's display settings, and put it back to sleep.
 
-1. **Download scrcpy (64-bit):** Grab the `.zip` from [Genymobile Releases](https://github.com/Genymobile/scrcpy/releases).
-2. **Download VirtualDesktop CLI:** Grab `VirtualDesktop11-24H2.exe` (or your Windows version equivalent) from [MScholtes GitHub Releases](https://github.com/MScholtes/VirtualDesktop/releases) and rename it to `VirtualDesktop.exe`.
+## Setup
 
-### Folder Setup
-1. Extract the **entire contents** of the scrcpy `.zip` directly into the `bin/` folder.
-2. Drop `VirtualDesktop.exe` directly into the `bin/` folder.
+1. Download **scrcpy (64-bit Windows)** from [Genymobile/scrcpy](https://github.com/Genymobile/scrcpy/releases) and extract its files directly into `bin/`.
+2. Download **`VirtualDesktop11-24H2.exe`** from [MScholtes/VirtualDesktop](https://github.com/MScholtes/VirtualDesktop/releases) and drop it into `bin/` *(keep the filename as `VirtualDesktop11-24H2.exe`, or update `VD` in `ThorDock.bat` to match your Windows build)*.
+3. Run `ThorDock.bat` and connect the Ayn Thor over USB with USB debugging enabled.
 
-That's it! Everything (`adb`, `scrcpy`, and `VirtualDesktop`) sits together in `bin/`. Run `LaunchThor.bat` to start.
+## Configuration
+
+Edit `config/settings.txt` to match your monitors and preferred bitrates:
+
+| Key | Default | Role |
+| --- | --- | --- |
+| `BOTTOM_WIDTH` / `BOTTOM_HEIGHT` | `720` × `1920` | Resolution override applied to Android Display 4 |
+| `BOTTOM_DENSITY` | `200` | DPI density override for Display 4 |
+| `TOP_BITRATE` / `BOTTOM_BITRATE` | `99M` / `48M` | H.264 video bitrates for top and bottom streams |
+| `AUDIO_CODEC` | `raw` | Uncompressed USB audio stream on the top window |
+| `BOTTOM_WIN_Y` | `1080` | Vertical screen offset for placing the bottom window |
