@@ -19,10 +19,15 @@ const options = {
   resourcesPath: process.resourcesPath,
   env: {},
 };
+// Grayscale text like WinUI. Subpixel text also flips to grayscale whenever a hover filter or
+// press transform composites a button, which reads as a weight flicker.
+app.commandLine.appendSwitch('disable-lcd-text');
 const capturing = app.commandLine.hasSwitch('capture-demo');
 if (capturing) {
   app.on('window-all-closed', () => {});
   app.commandLine.appendSwitch('force-device-scale-factor', '2');
+  // Captures are the static spec frame, so the live halo must not be mid-pulse.
+  app.commandLine.appendSwitch('force-prefers-reduced-motion');
   app.disableHardwareAcceleration();
 }
 const theme = () => (nativeTheme.shouldUseDarkColors ? 'dark' : 'light');

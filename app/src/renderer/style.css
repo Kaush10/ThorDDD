@@ -53,7 +53,7 @@ select {
   cursor: pointer;
 }
 button:focus-visible,
-.control:focus-within {
+.control:has(:focus-visible) {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
 }
@@ -71,6 +71,14 @@ button:enabled:hover {
   }
   button:enabled:active {
     transform: scale(0.98);
+  }
+  .live {
+    animation: halo 2.4s ease-in-out infinite;
+  }
+}
+@keyframes halo {
+  50% {
+    box-shadow: 0 0 0 5px color-mix(in srgb, var(--halo) 45%, transparent);
   }
 }
 .control {
@@ -131,6 +139,9 @@ h2 {
 .prefs h2,
 main section:first-child h2 {
   padding-bottom: 1px;
+}
+.summary {
+  padding: 0 0 1px 4px;
 }
 strong {
   font: 600 13px/18px var(--font-ui);
@@ -195,7 +206,7 @@ time {
   color: var(--text-primary);
 }
 .help {
-  color: var(--accent);
+  color: var(--accent-text);
   font-weight: 500;
 }
 footer {
@@ -222,7 +233,7 @@ footer i[aria-current='true'] {
   width: 24px;
   height: 24px;
   border-radius: 50%;
-  color: var(--accent);
+  color: var(--accent-text);
   background: var(--accent-soft);
   font-weight: 600;
 }
@@ -293,7 +304,7 @@ nav button[aria-pressed='true'] span {
   height: 94px;
   border: 1.5px solid var(--accent);
   background: var(--accent-soft);
-  color: var(--accent);
+  color: var(--accent-text);
 }
 .stack b {
   font-weight: 600;

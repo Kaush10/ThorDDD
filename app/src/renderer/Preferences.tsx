@@ -247,7 +247,7 @@ function Video({ ui }: { ui: UI }) {
         stretch
         onChange={ui.preset}
       />
-      <span style={{ paddingLeft: 4 }}>
+      <span className="summary">
         {preset === 'maximum-99m' ? 'Highest fidelity over USB 3. ' : ''}Top {v.topBitrateMbps} Mbps,
         bottom {v.bottomBitrateMbps} Mbps, {codec} at {v.operatingRateFps} Hz.
       </span>

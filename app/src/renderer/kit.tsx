@@ -11,6 +11,8 @@ export function AppIcon({
   glyphColor?: string;
 } & { style?: React.CSSProperties }) {
   const small = size < 24;
+  // At 16px every edge lands on a whole pixel (16 units), so the two screens keep a clean gap row.
+  const px16 = size === 16;
   if (variant === 'glyph') {
     return (
       <svg
@@ -20,15 +22,24 @@ export function AppIcon({
         fill="none"
         style={{ flexShrink: 0, ...style }}
       >
-        <rect x="20" y="24" width="216" height="126" rx="26" fill={glyphColor} />
-        <rect
-          x="54"
-          y={small ? 168 : 172}
-          width="148"
-          height={small ? 70 : 62}
-          rx="20"
-          fill={glyphColor}
-        />
+        {px16 ? (
+          <>
+            <rect x="16" y="16" width="224" height="128" rx="32" fill={glyphColor} />
+            <rect x="48" y="160" width="160" height="80" rx="24" fill={glyphColor} />
+          </>
+        ) : (
+          <>
+            <rect x="20" y="24" width="216" height="126" rx="26" fill={glyphColor} />
+            <rect
+              x="54"
+              y={small ? 168 : 172}
+              width="148"
+              height={small ? 70 : 62}
+              rx="20"
+              fill={glyphColor}
+            />
+          </>
+        )}
       </svg>
     );
   }
@@ -64,33 +75,43 @@ export function AppIcon({
           <stop offset="1" stopColor="#0071E3" />
         </linearGradient>
       </defs>
-      <rect x="12" y="12" width="232" height="232" rx="54" fill="url(#thorChassis)" />
-      <rect
-        x="13"
-        y="13"
-        width="230"
-        height="230"
-        rx="53"
-        stroke="rgba(255,255,255,0.12)"
-        strokeWidth="2"
-      />
-      <rect
-        x={small ? 40 : 46}
-        y={small ? 40 : 44}
-        width={small ? 176 : 164}
-        height={small ? 100 : 92}
-        rx="14"
-        fill="#F5F5F7"
-      />
-      {!small && <rect x="98" y="144" width="60" height="4" rx="2" fill="rgba(255,255,255,0.30)" />}
-      <rect
-        x={small ? 62 : 68}
-        y={small ? 154 : 156}
-        width={small ? 132 : 120}
-        height={small ? 62 : 52}
-        rx="12"
-        fill="url(#thorLower)"
-      />
+      {px16 ? (
+        <>
+          <rect x="16" y="16" width="224" height="224" rx="52" fill="url(#thorChassis)" />
+          <rect x="48" y="48" width="160" height="96" rx="16" fill="#F5F5F7" />
+          <rect x="64" y="160" width="128" height="48" rx="12" fill="url(#thorLower)" />
+        </>
+      ) : (
+        <>
+          <rect x="12" y="12" width="232" height="232" rx="54" fill="url(#thorChassis)" />
+          <rect
+            x="13"
+            y="13"
+            width="230"
+            height="230"
+            rx="53"
+            stroke="rgba(255,255,255,0.12)"
+            strokeWidth="2"
+          />
+          <rect
+            x={small ? 40 : 46}
+            y={small ? 40 : 44}
+            width={small ? 176 : 164}
+            height={small ? 100 : 92}
+            rx="14"
+            fill="#F5F5F7"
+          />
+          {!small && <rect x="98" y="144" width="60" height="4" rx="2" fill="rgba(255,255,255,0.30)" />}
+          <rect
+            x={small ? 62 : 68}
+            y={small ? 154 : 156}
+            width={small ? 132 : 120}
+            height={small ? 62 : 52}
+            rx="12"
+            fill="url(#thorLower)"
+          />
+        </>
+      )}
     </svg>
   );
 }
@@ -114,7 +135,7 @@ export function Button({
 } & { onClick: () => void; style?: React.CSSProperties }) {
   const dark = useContext(Theme) === 'dark';
   const c = {
-    accent: 'var(--accent)',
+    fill: 'var(--accent-fill)',
     onAccent: 'var(--on-accent)',
     fill2: dark ? 'var(--hover)' : 'var(--surface)',
     text: 'var(--text-primary)',
@@ -126,7 +147,7 @@ export function Button({
   const large = size === 'large';
   const textOnly = variant === 'plain' || variant === 'link';
   const fills: Record<typeof variant, React.CSSProperties> = {
-    primary: { background: c.accent, color: c.onAccent },
+    primary: { background: c.fill, color: c.onAccent },
     secondary: {
       background: c.fill2,
       color: c.text,
@@ -137,7 +158,7 @@ export function Button({
     },
     destructive: { background: c.redBg, color: c.red },
     plain: { color: c.text2 },
-    link: { color: c.accent },
+    link: { color: 'var(--accent-text)' },
   };
   return (
     <button
@@ -192,7 +213,7 @@ export function StatusPill({
     green: { fg: 'var(--green)', dot: 'var(--green-dot)', bg: 'var(--green-bg)' },
     amber: { fg: 'var(--amber)', dot: 'var(--amber-dot)', bg: 'var(--amber-bg)' },
     red: { fg: 'var(--red)', dot: 'var(--red-dot)', bg: 'var(--red-bg)' },
-    accent: { fg: 'var(--accent)', dot: 'var(--accent)', bg: 'var(--accent-soft)' },
+    accent: { fg: 'var(--accent-text)', dot: 'var(--accent)', bg: 'var(--accent-soft)' },
     neutral: { fg: 'var(--text-secondary)', dot: 'var(--text-tertiary)', bg: 'var(--recessed)' },
   };
   const c = tones[tone];
@@ -212,14 +233,18 @@ export function StatusPill({
       }}
     >
       <div
-        style={{
-          width: 7,
-          height: 7,
-          flexShrink: 0,
-          borderRadius: 'var(--radius-pill)',
-          background: c.dot,
-          boxShadow: live ? `0 0 0 3px ${c.bg}` : 'none',
-        }}
+        className={live ? 'live' : undefined}
+        style={
+          {
+            width: 7,
+            height: 7,
+            flexShrink: 0,
+            borderRadius: 'var(--radius-pill)',
+            background: c.dot,
+            boxShadow: live ? `0 0 0 3px ${c.bg}` : 'none',
+            '--halo': c.bg,
+          } as React.CSSProperties
+        }
       />
       <span
         style={{
