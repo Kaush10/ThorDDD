@@ -135,7 +135,7 @@ export function Button({
 } & { onClick: () => void; style?: React.CSSProperties }) {
   const dark = useContext(Theme) === 'dark';
   const c = {
-    accent: 'var(--accent)',
+    fill: 'var(--accent-fill)',
     onAccent: 'var(--on-accent)',
     fill2: dark ? 'var(--hover)' : 'var(--surface)',
     text: 'var(--text-primary)',
@@ -147,7 +147,7 @@ export function Button({
   const large = size === 'large';
   const textOnly = variant === 'plain' || variant === 'link';
   const fills: Record<typeof variant, React.CSSProperties> = {
-    primary: { background: c.accent, color: c.onAccent },
+    primary: { background: c.fill, color: c.onAccent },
     secondary: {
       background: c.fill2,
       color: c.text,

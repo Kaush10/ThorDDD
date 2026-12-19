@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 
 type RGBA = [number, number, number, number];
 const css = readFileSync(new URL('../src/renderer/tokens.css', import.meta.url), 'utf8');
+const style = readFileSync(new URL('../src/renderer/style.css', import.meta.url), 'utf8');
 
 function token(theme: 'light' | 'dark', name: string): RGBA {
   const value = new RegExp(`--color-${theme}-${name}:\\s*([^;]+);`).exec(css)?.[1]?.trim() ?? '';
@@ -19,7 +20,24 @@ const over = ([r, g, b, a]: RGBA, [R, G, B]: RGBA): RGBA => [
   b * a + B * (1 - a),
   1,
 ];
-const linear = (v: number) => (v / 255 <= 0.03928 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4);
+// Chromium's brightness() multiplies sRGB channels and clamps, label and fill alike.
+const brighten = ([r, g, b, a]: RGBA, k: number): RGBA => [
+  Math.min(255, Math.round(r * k)),
+  Math.min(255, Math.round(g * k)),
+  Math.min(255, Math.round(b * k)),
+  a,
+];
+function hoverBrightness(theme: 'light' | 'dark') {
+  const selector =
+    (theme === 'dark' ? String.raw`\[data-theme='dark'\] ` : '^') + 'button:enabled:hover';
+  const k = new RegExp(selector + String.raw` \{\s*filter: brightness\(([\d.]+)\)`, 'm').exec(
+    style,
+  )?.[1];
+  if (!k) throw Error(`No ${theme} hover brightness in style.css`);
+  return Number(k);
+}
+const linear = (v: number) =>
+  v / 255 <= 0.03928 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4;
 const luminance = ([r, g, b]: RGBA) => 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b);
 const contrast = (a: RGBA, b: RGBA) => {
   const [x, y] = [luminance(a), luminance(b)];
@@ -48,6 +66,24 @@ describe('theme tokens', () => {
           return ratio < 4.5 ? [`${fg} on ${tint ? tint + '/' : ''}${ground}: ${ratio.toFixed(2)}`] : [];
         }),
       );
+      expect(failures).toEqual([]);
+    });
+
+  // Primary button label on its fill. Pressing only scales the button, so a mouse press keeps the
+  // hover filter and a keyboard press keeps the resting colors.
+  for (const theme of ['light', 'dark'] as const)
+    it(`keep the primary button label at WCAG AA in ${theme} at rest, hover and press`, () => {
+      const k = hoverBrightness(theme);
+      const states: [string, number][] = [
+        ['normal', 1],
+        ['hover', k],
+        ['pressed', k],
+      ];
+      const failures = states.flatMap(([state, factor]) => {
+        const label = brighten(token(theme, 'on-accent'), factor);
+        const ratio = contrast(label, brighten(token(theme, 'accent-fill'), factor));
+        return ratio < 4.5 ? [`on-accent on accent-fill (${state}): ${ratio.toFixed(2)}`] : [];
+      });
       expect(failures).toEqual([]);
     });
 });

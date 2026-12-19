@@ -14,7 +14,9 @@
 :root {
   /* Paper values, except text colors raised to WCAG AA (4.5:1) on the backgrounds they sit on:
      light green and red, dark tertiary, and accent-text for accent-colored copy (links, the
-     accent pill, step numbers). Fills, toggles and focus rings keep the Paper accent.
+     accent pill, step numbers). The primary button fill is the Paper accent in light; in dark it is
+     the lightest blue that keeps its white label at AA through the brightness(1.12) hover, so
+     accent-fill exists only for that fill. Toggles, dots and focus rings keep the Paper accent.
      tests/contrast.test.ts enforces this. */
   --color-light-canvas: #f5f5f7;
   --color-light-surface: #ffffff;
@@ -28,6 +30,7 @@
   --color-light-accent: #0071e3;
   --color-light-accent-soft: rgb(0 113 227 / 10%);
   --color-light-accent-text: #0062c4;
+  --color-light-accent-fill: #0071e3;
   --color-light-on-accent: #ffffff;
   --color-light-green: #1b7a43;
   --color-light-green-dot: #28cd41;
@@ -52,6 +55,7 @@
   --color-dark-accent: #0a84ff;
   --color-dark-accent-soft: rgb(10 132 255 / 16%);
   --color-dark-accent-text: #409cff;
+  --color-dark-accent-fill: #0068ce;
   --color-dark-on-accent: #ffffff;
   --color-dark-green: #30d158;
   --color-dark-green-dot: #30d158;
@@ -114,6 +118,7 @@
   --accent: var(--color-light-accent);
   --accent-soft: var(--color-light-accent-soft);
   --accent-text: var(--color-light-accent-text);
+  --accent-fill: var(--color-light-accent-fill);
   --on-accent: var(--color-light-on-accent);
   --green: var(--color-light-green);
   --green-dot: var(--color-light-green-dot);
@@ -141,6 +146,7 @@
   --accent: var(--color-dark-accent);
   --accent-soft: var(--color-dark-accent-soft);
   --accent-text: var(--color-dark-accent-text);
+  --accent-fill: var(--color-dark-accent-fill);
   --on-accent: var(--color-dark-on-accent);
   --green: var(--color-dark-green);
   --green-dot: var(--color-dark-green-dot);
