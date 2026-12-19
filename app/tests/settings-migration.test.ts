@@ -12,8 +12,10 @@ import {
   InMemoryFileSystem,
   LogBuffer,
   NodeFileSystemPort,
+  parseBitrateToMbps,
   parseLegacySettings,
   QUALITY_PRESETS,
+  sanitizeDiagnosticText,
   SESSION_JOURNAL_FILENAME,
   SessionJournalStore,
   SETTINGS_FILENAME,
@@ -181,11 +183,15 @@ describe('Settings Store, Quality Presets & Legacy config/settings.txt Migration
     expect(journalRes.backupPath).toBeDefined();
     expect(await fs.exists(journalRes.backupPath!)).toBe(true);
 
-    // Corrupt schema (valid JSON but invalid schema fields) also quarantined safely
+    // Corrupt schema (valid JSON but invalid schema fields) also quarantined safely without clobbering same-ms backup
     fs.seedFile(path.join(dataDir, SESSION_JOURNAL_FILENAME), JSON.stringify({ hello: 'world' }));
     const badSchemaRes = await journalStore.loadWithStatus();
     expect(badSchemaRes.corruptRecovered).toBe(true);
     expect(badSchemaRes.journal).toBeNull();
+    expect(badSchemaRes.backupPath).toBeDefined();
+    expect(badSchemaRes.backupPath).not.toBe(journalRes.backupPath);
+    expect(await fs.exists(journalRes.backupPath!)).toBe(true);
+    expect(await fs.exists(badSchemaRes.backupPath!)).toBe(true);
   });
 
   it('supports all 4 curated quality presets and switches to custom when stream parameters are edited', async () => {
@@ -241,6 +247,40 @@ describe('Settings Store, Quality Presets & Legacy config/settings.txt Migration
     const report = logs.formatDiagnosticsReport({ appVersion: '1.0.0' });
     expect(report).not.toContain('PrivateAccount');
     expect(report).toContain('C:\\Users\\<user>\\AppData\\ThorDDD');
+
+    expect(
+      sanitizeDiagnosticText(
+        [
+          'win-fwd=C:/Users/Alice/AppData',
+          'file-url=file:///C:/Users/Bob/Documents/index.html',
+          'mac=/Users/Charlie/Library/Logs',
+          'linux=/home/dana/.config/thorddd',
+        ].join(' '),
+      ),
+    ).toBe(
+      'win-fwd=C:/Users/<user>/AppData file-url=file:///C:/Users/<user>/Documents/index.html mac=/Users/<user>/Library/Logs linux=/home/<user>/.config/thorddd',
+    );
+  });
+
+  it('strips UTF-8 BOM, deduplicates repeated legacy keys with last-wins values, and supports G bitrate suffix', () => {
+    const bomLegacy = [
+      '\uFEFFBOTTOM_WIDTH=720',
+      'BOTTOM_WIDTH=800',
+      'TOP_BITRATE=1G',
+      'BOTTOM_BITRATE=48M',
+      'BOTTOM_BITRATE=36M',
+    ].join('\n');
+
+    const parsed = parseLegacySettings(bomLegacy);
+    expect(parsed.values.bottomWidth).toBe(800);
+    expect(parsed.values.bottomBitrateMbps).toBe(36);
+    expect(parsed.values.topBitrateMbps).toBeUndefined();
+    expect(parsed.importedKeys).toEqual(['BOTTOM_WIDTH', 'BOTTOM_BITRATE']);
+    expect(parsed.warnings).toHaveLength(1);
+
+    expect(parseBitrateToMbps('1G', 4, 2000)).toBe(1000);
+    expect(parseBitrateToMbps('2g', 1000, 3000)).toBe(2000);
+    expect(parseBitrateToMbps('1G', 4, 150)).toBeNull();
   });
 
   it('performs real NTFS atomic write + overwrite via NodeFileSystemPort without leaving temp files', async () => {

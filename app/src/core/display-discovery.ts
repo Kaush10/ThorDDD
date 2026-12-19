@@ -1,6 +1,7 @@
 import type { AdbClient } from './adb-client';
 import type { CommandRunner } from './command-runner';
 import type { LogBuffer } from './log-buffer';
+import { SleepAbortedError } from './ports';
 import { buildToolChildEnv } from './tool-resolver';
 import type { AndroidDisplayInfo, BundledToolPaths, ThorSettings } from './types';
 
@@ -76,14 +77,43 @@ function mergeDisplayInfo(
   };
 }
 
+function extractBraceBlocks(source: string, prefix: string): string[] {
+  const blocks: string[] = [];
+  let searchFrom = 0;
+
+  while (searchFrom < source.length) {
+    const startIdx = source.indexOf(prefix, searchFrom);
+    if (startIdx === -1) {
+      break;
+    }
+    const bodyStart = startIdx + prefix.length;
+    let depth = 1;
+    let cursor = bodyStart;
+    while (cursor < source.length && depth > 0) {
+      const ch = source[cursor];
+      if (ch === '{') {
+        depth += 1;
+      } else if (ch === '}') {
+        depth -= 1;
+      }
+      cursor += 1;
+    }
+    if (depth === 0) {
+      blocks.push(source.slice(bodyStart, cursor - 1));
+      searchFrom = cursor;
+    } else {
+      searchFrom = bodyStart;
+    }
+  }
+
+  return blocks;
+}
+
 export function parseDumpsysDisplay(stdout: string): AndroidDisplayInfo[] {
   const byId = new Map<number, AndroidDisplayInfo>();
 
-  // Pass 1: Direct DisplayInfo{...} blocks containing `displayId <N>`
-  const displayInfoRegex = /DisplayInfo\{([^}]*)\}/g;
-  let match: RegExpExecArray | null;
-  while ((match = displayInfoRegex.exec(stdout)) !== null) {
-    const body = match[1] ?? '';
+  // Pass 1: Direct DisplayInfo{...} blocks containing `displayId <N>` (supports nested `{...}` blocks)
+  for (const body of extractBraceBlocks(stdout, 'DisplayInfo{')) {
     const idMatch = /\bdisplayId\s+(\d+)\b/i.exec(body);
     if (!idMatch?.[1]) {
       continue;
@@ -107,11 +137,24 @@ export function parseDumpsysDisplay(stdout: string): AndroidDisplayInfo[] {
   // Pass 2: Contextual line scan associating Display Id=<N> / mDisplayId=<N> with DisplayDeviceInfo{...}
   const lines = stdout.split(/\r?\n/);
   let currentId: number | null = null;
+  let currentIdIndent = -1;
 
   for (const rawLine of lines) {
     const line = rawLine.trim();
     if (line.length === 0) {
+      currentId = null;
+      currentIdIndent = -1;
       continue;
+    }
+
+    const indent = rawLine.length - rawLine.trimStart().length;
+    const isDisplayDeviceLine = line.startsWith('DisplayDeviceInfo{');
+    if (indent === 0 && !isDisplayDeviceLine) {
+      currentId = null;
+      currentIdIndent = -1;
+    } else if (currentId !== null && indent < currentIdIndent) {
+      currentId = null;
+      currentIdIndent = -1;
     }
 
     const headerIdMatch =
@@ -120,25 +163,26 @@ export function parseDumpsysDisplay(stdout: string): AndroidDisplayInfo[] {
       const idStr = headerIdMatch[1] ?? headerIdMatch[2] ?? headerIdMatch[3];
       if (idStr !== undefined) {
         currentId = Number.parseInt(idStr, 10);
+        currentIdIndent = indent;
       }
     }
 
-    const deviceInfoMatch = /DisplayDeviceInfo\{([^}]*)\}/.exec(line);
-    if (deviceInfoMatch?.[1] && currentId !== null) {
-      const body = deviceInfoMatch[1];
-      const dims = parseDimensions(body);
-      const densityDpi = parseDensity(body);
-      const info: AndroidDisplayInfo = {
-        id: currentId,
-        name: parseDisplayName(body, currentId),
-        type: parseDisplayType(body),
-        width: dims.width,
-        height: dims.height,
-        ...(densityDpi !== undefined ? { densityDpi } : {}),
-        isDefault: currentId === 0 || /\bFLAG_DEFAULT_DISPLAY\b/.test(body),
-        source: 'dumpsys',
-      };
-      byId.set(currentId, mergeDisplayInfo(byId.get(currentId), info));
+    if (currentId !== null) {
+      for (const body of extractBraceBlocks(line, 'DisplayDeviceInfo{')) {
+        const dims = parseDimensions(body);
+        const densityDpi = parseDensity(body);
+        const info: AndroidDisplayInfo = {
+          id: currentId,
+          name: parseDisplayName(body, currentId),
+          type: parseDisplayType(body),
+          width: dims.width,
+          height: dims.height,
+          ...(densityDpi !== undefined ? { densityDpi } : {}),
+          isDefault: currentId === 0 || /\bFLAG_DEFAULT_DISPLAY\b/.test(body),
+          source: 'dumpsys',
+        };
+        byId.set(currentId, mergeDisplayInfo(byId.get(currentId), info));
+      }
     }
   }
 
@@ -239,8 +283,15 @@ export class DisplayDiscoveryService {
       };
     }
 
+    if (signal?.aborted) {
+      throw new SleepAbortedError('Display discovery aborted');
+    }
+
     // Tier 2: dumpsys display
     const dumpsysRes = await this.adb.dumpsysDisplay(serial, signal);
+    if (signal?.aborted) {
+      throw new SleepAbortedError('Display discovery aborted');
+    }
     if (dumpsysRes.exitCode === 0 && !dumpsysRes.timedOut && dumpsysRes.stdout.trim().length > 0) {
       const parsed = parseDumpsysDisplay(dumpsysRes.stdout);
       const selected = selectSecondaryDisplay(parsed);
@@ -264,6 +315,9 @@ export class DisplayDiscoveryService {
         signal,
       },
     );
+    if (signal?.aborted) {
+      throw new SleepAbortedError('Display discovery aborted');
+    }
     if (scrcpyRes.exitCode === 0 && !scrcpyRes.timedOut) {
       const combined = `${scrcpyRes.stdout}\n${scrcpyRes.stderr}`;
       const parsed = parseScrcpyListDisplays(combined);

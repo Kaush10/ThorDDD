@@ -53,7 +53,7 @@ function parseIntegerInRange(raw: string, min: number, max: number): number | nu
 }
 
 export function parseBitrateToMbps(raw: string, minMbps: number, maxMbps: number): number | null {
-  const match = /^(\d+)\s*([MmKk])?$/.exec(raw.trim());
+  const match = /^(\d+)\s*([GgMmKk])?$/.exec(raw.trim());
   if (!match?.[1]) {
     return null;
   }
@@ -62,9 +62,19 @@ export function parseBitrateToMbps(raw: string, minMbps: number, maxMbps: number
     return null;
   }
   const unit = match[2]?.toUpperCase() ?? 'M';
-  const mbps = unit === 'K' ? Math.round(numeric / 1000) : numeric;
-  if (unit === 'K' && (numeric < minMbps * 1000 || numeric > maxMbps * 1000)) {
-    return null;
+  let mbps: number;
+  if (unit === 'K') {
+    if (numeric < minMbps * 1000 || numeric > maxMbps * 1000) {
+      return null;
+    }
+    mbps = Math.round(numeric / 1000);
+  } else if (unit === 'G') {
+    mbps = numeric * 1000;
+    if (!Number.isSafeInteger(mbps)) {
+      return null;
+    }
+  } else {
+    mbps = numeric;
   }
   if (mbps < minMbps || mbps > maxMbps) {
     return null;
@@ -74,10 +84,11 @@ export function parseBitrateToMbps(raw: string, minMbps: number, maxMbps: number
 
 export function parseLegacySettings(rawContent: string): LegacyParseResult {
   const values: ParsedLegacySettings = {};
-  const importedKeys: string[] = [];
+  const importedKeySet = new Set<string>();
   const warnings: string[] = [];
 
-  const lines = rawContent.split(/\r?\n/);
+  const normalizedContent = rawContent.startsWith('\uFEFF') ? rawContent.slice(1) : rawContent;
+  const lines = normalizedContent.split(/\r?\n/);
   for (let i = 0; i < lines.length; i += 1) {
     const lineNum = i + 1;
     const trimmed = lines[i]?.trim() ?? '';
@@ -106,7 +117,7 @@ export function parseLegacySettings(rawContent: string): LegacyParseResult {
           warnings.push(`Line ${lineNum}: invalid BOTTOM_WIDTH '${rawVal}' (expected 320-3840).`);
         } else {
           values.bottomWidth = parsed;
-          importedKeys.push(key);
+          importedKeySet.add(key);
         }
         break;
       }
@@ -116,7 +127,7 @@ export function parseLegacySettings(rawContent: string): LegacyParseResult {
           warnings.push(`Line ${lineNum}: invalid BOTTOM_HEIGHT '${rawVal}' (expected 320-3840).`);
         } else {
           values.bottomHeight = parsed;
-          importedKeys.push(key);
+          importedKeySet.add(key);
         }
         break;
       }
@@ -126,7 +137,7 @@ export function parseLegacySettings(rawContent: string): LegacyParseResult {
           warnings.push(`Line ${lineNum}: invalid BOTTOM_DENSITY '${rawVal}' (expected 100-640).`);
         } else {
           values.bottomDensity = parsed;
-          importedKeys.push(key);
+          importedKeySet.add(key);
         }
         break;
       }
@@ -136,7 +147,7 @@ export function parseLegacySettings(rawContent: string): LegacyParseResult {
           warnings.push(`Line ${lineNum}: invalid TOP_BITRATE '${rawVal}' (expected 4M-150M).`);
         } else {
           values.topBitrateMbps = parsed;
-          importedKeys.push(key);
+          importedKeySet.add(key);
         }
         break;
       }
@@ -146,7 +157,7 @@ export function parseLegacySettings(rawContent: string): LegacyParseResult {
           warnings.push(`Line ${lineNum}: invalid BOTTOM_BITRATE '${rawVal}' (expected 2M-100M).`);
         } else {
           values.bottomBitrateMbps = parsed;
-          importedKeys.push(key);
+          importedKeySet.add(key);
         }
         break;
       }
@@ -156,7 +167,7 @@ export function parseLegacySettings(rawContent: string): LegacyParseResult {
           warnings.push(`Line ${lineNum}: unsupported AUDIO_CODEC '${rawVal}'.`);
         } else {
           values.audioCodec = normalized;
-          importedKeys.push(key);
+          importedKeySet.add(key);
         }
         break;
       }
@@ -168,7 +179,7 @@ export function parseLegacySettings(rawContent: string): LegacyParseResult {
           );
         } else {
           values.bottomWinY = parsed;
-          importedKeys.push(key);
+          importedKeySet.add(key);
         }
         break;
       }
@@ -178,7 +189,7 @@ export function parseLegacySettings(rawContent: string): LegacyParseResult {
           warnings.push(`Line ${lineNum}: invalid BOTTOM_DISPLAY_ID '${rawVal}'.`);
         } else {
           values.bottomDisplayId = parsed;
-          importedKeys.push(key);
+          importedKeySet.add(key);
         }
         break;
       }
@@ -193,7 +204,7 @@ export function parseLegacySettings(rawContent: string): LegacyParseResult {
     }
   }
 
-  return { values, importedKeys, warnings };
+  return { values, importedKeys: Array.from(importedKeySet), warnings };
 }
 
 export async function importLegacySettingsOnce(params: {

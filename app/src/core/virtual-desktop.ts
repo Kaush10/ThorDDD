@@ -7,7 +7,43 @@ import type { BundledToolPaths } from './types';
 export const DEFAULT_VIRTUAL_DESKTOP_NAME = 'ThorDDD';
 
 const VD_ERROR_PATTERN = /comexception|exception|not\s+supported|error|failed|unable\s+to/i;
+const VD_EXPLICIT_EXCEPTION_PATTERN =
+  /\bcomexception\b|\bsystem\.[a-z0-9_.]*exception\b|\bunhandled\s+exception\b/i;
+const VD_ERROR_LINE_PREFIX_PATTERN =
+  /^(?:error\b|failed\b|unable\s+to\b|exception\b|fatal\b|cannot\b)/i;
+const VD_SUCCESS_LINE_PATTERN =
+  /^(?:current\s+desktop\b|new\s+desktop\b|created\b|switched\s+to\b|removed\b)/i;
 const VD_SUCCESS_OUTPUT_PATTERN = /new\s+desktop|created|switched\s+to|desktop\s+number\s+\d+/i;
+
+function sanitizeDesktopName(rawName: string | undefined): string {
+  if (typeof rawName !== 'string') {
+    return DEFAULT_VIRTUAL_DESKTOP_NAME;
+  }
+  const cleaned = rawName.replace(/[\u0000-\u001f\u007f]+/g, '').trim();
+  return cleaned.length > 0 ? cleaned : DEFAULT_VIRTUAL_DESKTOP_NAME;
+}
+
+function isStdoutErrorLine(rawLine: string): boolean {
+  const line = rawLine.trim();
+  if (line.length === 0) {
+    return false;
+  }
+  if (VD_EXPLICIT_EXCEPTION_PATTERN.test(line)) {
+    return true;
+  }
+  if (VD_ERROR_LINE_PREFIX_PATTERN.test(line)) {
+    return true;
+  }
+  const withoutQuotedNames = line.replace(/'[^']*'|"[^"]*"/g, "''");
+  if (VD_SUCCESS_LINE_PATTERN.test(withoutQuotedNames)) {
+    return false;
+  }
+  return VD_ERROR_PATTERN.test(withoutQuotedNames);
+}
+
+function hasStdoutError(stdout: string): boolean {
+  return stdout.split(/\r?\n/).some((line) => isStdoutErrorLine(line));
+}
 
 export interface VirtualDesktopCreateResult {
   created: boolean;
@@ -26,8 +62,7 @@ export function parseCurrentDesktopResult(result: ExecResult): { ok: boolean; in
   if (result.timedOut || result.exitCode === null || result.exitCode < 0) {
     return { ok: false, index: 0 };
   }
-  const combinedError = `${result.stderr}\n${result.stdout}`;
-  if (VD_ERROR_PATTERN.test(combinedError)) {
+  if (VD_ERROR_PATTERN.test(result.stderr) || hasStdoutError(result.stdout)) {
     return { ok: false, index: 0 };
   }
   const match = /desktop\s+number\s+(\d+)/i.exec(result.stdout);
@@ -41,7 +76,7 @@ function isCreateCommandSuccessful(result: ExecResult): boolean {
   if (result.timedOut || result.exitCode === null || result.exitCode < 0) {
     return false;
   }
-  if (VD_ERROR_PATTERN.test(result.stderr) || VD_ERROR_PATTERN.test(result.stdout)) {
+  if (VD_ERROR_PATTERN.test(result.stderr) || hasStdoutError(result.stdout)) {
     return false;
   }
   if (result.exitCode === 0) {
@@ -54,7 +89,7 @@ function isCleanupCommandSuccessful(result: ExecResult): boolean {
   if (result.timedOut || result.exitCode === null || result.exitCode < 0) {
     return false;
   }
-  if (VD_ERROR_PATTERN.test(result.stderr)) {
+  if (VD_ERROR_PATTERN.test(result.stderr) || hasStdoutError(result.stdout)) {
     return false;
   }
   return result.exitCode === 0 || VD_SUCCESS_OUTPUT_PATTERN.test(result.stdout);
@@ -92,7 +127,7 @@ export class VirtualDesktopManager {
     settleMs?: number;
     signal?: AbortSignal;
   }): Promise<VirtualDesktopCreateResult> {
-    const desktopName = options?.desktopName ?? DEFAULT_VIRTUAL_DESKTOP_NAME;
+    const desktopName = sanitizeDesktopName(options?.desktopName);
     const current = await this.getCurrentDesktopIndex(options?.signal);
     if (!current.ok) {
       const warning =
@@ -144,7 +179,7 @@ export class VirtualDesktopManager {
       options.originalIndex >= 0
         ? options.originalIndex
         : 0;
-    const desktopName = options.desktopName ?? DEFAULT_VIRTUAL_DESKTOP_NAME;
+    const desktopName = sanitizeDesktopName(options.desktopName);
     const warnings: string[] = [];
 
     let switched = false;
