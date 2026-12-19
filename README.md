@@ -29,4 +29,16 @@ Edit `config/settings.txt` to match your monitors and preferred bitrates:
 | `BOTTOM_DENSITY` | `200` | DPI density override for Display 4 |
 | `TOP_BITRATE` / `BOTTOM_BITRATE` | `99M` / `48M` | H.264 video bitrates for top and bottom streams |
 | `AUDIO_CODEC` | `raw` | Uncompressed USB audio stream on the top window |
-| `BOTTOM_WIN_Y` | `1080` | Vertical screen offset for placing the bottom window |
+| `BOTTOM_WIN_Y` | `1080` | Vertical screen offset for placing the bottom window (supports negative values) |
+| `TOP_DISPLAY_ID` / `BOTTOM_DISPLAY_ID` | `0` / `4` | Optional Android display IDs if secondary display indices shift |
+| `DEVICE_SERIAL` | *(auto)* | Optional ADB serial to target when multiple Android devices are connected |
+| `WAIT_TIMEOUT` | `0` | Optional device-wait timeout in seconds (`0` waits indefinitely) |
+
+## Testing (Mocked / Dry-Run)
+
+Run the isolated mocked verification suite on Windows (compiles temporary stub executables in a temp sandbox without touching `bin/`, real displays, or live devices):
+
+```powershell
+python -m unittest tests/test_thordock.py -v
+```
+

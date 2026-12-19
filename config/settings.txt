@@ -14,3 +14,9 @@ AUDIO_CODEC=raw
 
 # Windows Display Coordinates for Bottom Screen
 BOTTOM_WIN_Y=1080
+
+# Optional Overrides (uncomment to customize)
+# TOP_DISPLAY_ID=0
+# BOTTOM_DISPLAY_ID=4
+# DEVICE_SERIAL=
+# WAIT_TIMEOUT=0
