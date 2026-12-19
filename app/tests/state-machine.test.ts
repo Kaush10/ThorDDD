@@ -7,11 +7,13 @@ import {
   InMemoryFileSystem,
   InvalidStateInvariantError,
   InvalidTransitionError,
+  isTransitionAllowed,
   ThorEngine,
   transitionSnapshot,
   type ActiveSessionContext,
   type DeviceInfo,
   type EngineSnapshot,
+  type EngineStateName,
   type ToolHealthReport,
 } from '../src/core';
 
@@ -384,5 +386,77 @@ describe('State Machine & Core Invariants', () => {
     expect(redockedSnap.state).toBe('ActiveSession');
 
     await engine.shutdown();
+  });
+
+  it('guards isTransitionAllowed own keys, bottomDisplayId invariant, and non-finite DOCK_STEP_PROGRESS', () => {
+    expect(isTransitionAllowed('UnknownState' as EngineStateName, 'CheckingTools')).toBe(false);
+    expect(isTransitionAllowed('constructor' as EngineStateName, 'CheckingTools')).toBe(false);
+    expect(isTransitionAllowed('toString' as EngineStateName, 'CheckingTools')).toBe(false);
+    expect(isTransitionAllowed('__proto__' as EngineStateName, 'CheckingTools')).toBe(false);
+    expect(isTransitionAllowed('Idle', 'CheckingTools')).toBe(true);
+
+    const docking: EngineSnapshot = {
+      state: 'Docking',
+      toolHealth: MOCK_TOOL_HEALTH,
+      device: MOCK_THOR,
+      step: 'launching-bottom-screen',
+      progressPct: 72,
+    };
+
+    // Invalid bottomDisplayId values must fail ActiveSession invariant
+    for (const badDisplayId of [-1, 2.5, Number.NaN, Number.POSITIVE_INFINITY]) {
+      expect(() =>
+        transitionSnapshot(docking, {
+          type: 'DOCK_READY',
+          session: makeSession({ bottomDisplayId: badDisplayId }),
+          journalDirty: true,
+        }),
+      ).toThrow(InvalidStateInvariantError);
+    }
+
+    // Valid non-negative integer bottomDisplayId succeeds
+    const validZero = transitionSnapshot(docking, {
+      type: 'DOCK_READY',
+      session: makeSession({ bottomDisplayId: 0 }),
+      journalDirty: true,
+    });
+    expect(validZero.state).toBe('ActiveSession');
+
+    // Non-finite progressPct falls back to current.progressPct instead of emitting NaN
+    const afterNaN = transitionSnapshot(docking, {
+      type: 'DOCK_STEP_PROGRESS',
+      step: 'refreshing-input',
+      progressPct: Number.NaN,
+    });
+    expect(afterNaN.state).toBe('Docking');
+    if (afterNaN.state === 'Docking') {
+      expect(afterNaN.step).toBe('refreshing-input');
+      expect(afterNaN.progressPct).toBe(72);
+    }
+
+    const afterInf = transitionSnapshot(docking, {
+      type: 'DOCK_STEP_PROGRESS',
+      step: 'refreshing-input',
+      progressPct: Number.POSITIVE_INFINITY,
+    });
+    if (afterInf.state === 'Docking') {
+      expect(afterInf.progressPct).toBe(72);
+    }
+
+    // START_DOCK with NaN progressPct falls back cleanly to 0
+    const connecting: EngineSnapshot = {
+      state: 'Connecting',
+      toolHealth: MOCK_TOOL_HEALTH,
+      device: MOCK_THOR,
+      devices: [MOCK_THOR],
+    };
+    const started = transitionSnapshot(connecting, {
+      type: 'START_DOCK',
+      progressPct: Number.NaN,
+    });
+    expect(started.state).toBe('Docking');
+    if (started.state === 'Docking') {
+      expect(started.progressPct).toBe(0);
+    }
   });
 });

@@ -4,28 +4,60 @@ import { sanitizeSettings } from '../core/settings-store';
 import type { ThorEngine, ThorSettings } from '../core';
 import { isDeepStrictEqual } from 'node:util';
 
+type PatchGroup = 'general' | 'display' | 'stream';
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    return false;
+  }
+  const proto = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+}
+
 export function validatePatch(value: unknown): Patch {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) throw Error('Invalid settings');
-  const clean = sanitizeSettings(value);
+  if (!isPlainObject(value)) throw Error('Invalid settings');
+  const snapshot: Partial<Record<PatchGroup, Record<string, unknown>>> = Object.create(null);
   for (const [group, fields] of Object.entries(value)) {
     if (
       (group !== 'general' && group !== 'display' && group !== 'stream') ||
-      !fields ||
-      typeof fields !== 'object' ||
-      Array.isArray(fields)
+      !isPlainObject(fields)
     )
       throw Error('Invalid settings group');
+    const groupSnapshot: Record<string, unknown> = Object.create(null);
     for (const [key, v] of Object.entries(fields)) {
-      const allowed: Record<string, unknown> = clean[group];
+      if (key === '__proto__' || key === 'constructor' || key === 'prototype') {
+        throw Error('Invalid setting');
+      }
+      groupSnapshot[key] = v;
+    }
+    snapshot[group] = groupSnapshot;
+  }
+
+  const clean = sanitizeSettings(snapshot);
+  const validated: Patch = {};
+
+  for (const [group, fields] of Object.entries(snapshot) as Array<
+    [PatchGroup, Record<string, unknown>]
+  >) {
+    const allowed: Record<string, unknown> = clean[group];
+    const validatedGroup: Record<string, unknown> = {};
+    for (const [key, v] of Object.entries(fields)) {
+      const comparable =
+        typeof v === 'string' && (key === 'topMonitorId' || key === 'bottomMonitorId')
+          ? v.trim()
+          : v;
       if (
         key === 'globalStopShortcut' ||
         !Object.hasOwn(allowed, key) ||
-        !isDeepStrictEqual(v, allowed[key])
+        !isDeepStrictEqual(comparable, allowed[key])
       )
         throw Error('Invalid setting');
+      validatedGroup[key] = allowed[key];
     }
+    (validated as Record<string, Record<string, unknown>>)[group] = validatedGroup;
   }
-  return value;
+
+  return validated;
 }
 
 export function commands(
@@ -84,6 +116,8 @@ export function commands(
       if (engine.getSnapshot().state === 'Error') await engine.recheckTools();
     },
     async selectDevice(serial) {
+      if (typeof serial !== 'string' || serial.trim().length === 0)
+        throw Error('Invalid device serial');
       const snap = engine.getSnapshot();
       if (!('devices' in snap) || !snap.devices.some((d) => d.serial === serial))
         throw Error('Unknown device');
@@ -94,7 +128,8 @@ export function commands(
       return save(() => engine.updateSettings(valid));
     },
     applyPreset(id) {
-      if (!QUALITY_PRESETS.some((p) => p.id === id)) throw Error('Unknown preset');
+      if (typeof id !== 'string' || !QUALITY_PRESETS.some((p) => p.id === id))
+        throw Error('Unknown preset');
       return save(() => engine.applyPreset(id));
     },
     async completeOnboarding() {

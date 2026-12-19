@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
   buildDualScrcpyArgs,
+  buildScrcpyArgs,
+  computeSafeFullscreenOrigin,
+  computeSingleWindowedOrigins,
   createDefaultSettings,
   mapDisplaysWithDipConverter,
   resolveMonitorLayout,
@@ -184,5 +187,147 @@ describe('Windows Monitor Layout Auto-Detector & scrcpy 4.1 Arg Builder', () => 
     expect(bottomArgs).toContain('--no-audio');
     expect(bottomArgs).toContain('--video-bit-rate=48M');
     expect(bottomArgs).toContain('--window-y=2224');
+  });
+
+  it('sanitizes non-finite DIP/physical bounds and falls back cleanly on 3+ monitors with duplicate IDs', () => {
+    const mapped = mapDisplaysWithDipConverter(
+      [
+        {
+          id: 'dup',
+          label: 'Broken Metrics Display',
+          scaleFactor: Number.NaN,
+          bounds: { x: Number.NaN, y: Number.POSITIVE_INFINITY, width: Number.NaN, height: 1080 },
+        },
+      ],
+      'dup',
+      () => ({ x: Number.NaN, y: Number.POSITIVE_INFINITY }),
+    );
+
+    expect(mapped).toHaveLength(1);
+    expect(Number.isFinite(mapped[0]!.scaleFactor)).toBe(true);
+    expect(Number.isFinite(mapped[0]!.dipBounds.x)).toBe(true);
+    expect(Number.isFinite(mapped[0]!.dipBounds.y)).toBe(true);
+    expect(Number.isFinite(mapped[0]!.dipBounds.width)).toBe(true);
+    expect(Number.isFinite(mapped[0]!.physicalBounds.x)).toBe(true);
+    expect(Number.isFinite(mapped[0]!.physicalBounds.y)).toBe(true);
+    expect(mapped[0]!.physicalBounds.width).toBeGreaterThanOrEqual(1);
+    expect(mapped[0]!.physicalBounds.height).toBeGreaterThanOrEqual(1);
+
+    const safeFs = computeSafeFullscreenOrigin({
+      x: Number.NaN,
+      y: Number.NEGATIVE_INFINITY,
+      width: Number.NaN,
+      height: Number.POSITIVE_INFINITY,
+    });
+    expect(Number.isFinite(safeFs.x)).toBe(true);
+    expect(Number.isFinite(safeFs.y)).toBe(true);
+
+    const safeWin = computeSingleWindowedOrigins({
+      x: Number.NaN,
+      y: Number.NaN,
+      width: Number.POSITIVE_INFINITY,
+      height: Number.NaN,
+    });
+    expect(Number.isFinite(safeWin.topWindowOrigin.x)).toBe(true);
+    expect(Number.isFinite(safeWin.topWindowOrigin.y)).toBe(true);
+    expect(Number.isFinite(safeWin.bottomWindowOrigin.x)).toBe(true);
+    expect(Number.isFinite(safeWin.bottomWindowOrigin.y)).toBe(true);
+
+    const duplicateMonitors: WindowsMonitorInfo[] = [
+      {
+        id: 'same-id',
+        label: 'Primary',
+        isPrimary: true,
+        scaleFactor: 1,
+        dipBounds: { x: 0, y: 0, width: 1920, height: 1080 },
+        physicalBounds: { x: 0, y: 0, width: 1920, height: 1080 },
+      },
+      {
+        id: 'same-id',
+        label: 'Clone 2',
+        isPrimary: false,
+        scaleFactor: 1,
+        dipBounds: { x: 1920, y: 0, width: 1920, height: 1080 },
+        physicalBounds: { x: 1920, y: 0, width: 1920, height: 1080 },
+      },
+      {
+        id: 'same-id',
+        label: 'Clone 3',
+        isPrimary: false,
+        scaleFactor: 1,
+        dipBounds: { x: 0, y: 1080, width: 1920, height: 1080 },
+        physicalBounds: { x: 0, y: 1080, width: 1920, height: 1080 },
+      },
+    ];
+
+    const fallback = resolveMonitorLayout(duplicateMonitors, createDefaultSettings());
+    expect(fallback.mode).toBe('single-windowed');
+    expect(fallback.fullscreen).toBe(false);
+    expect(fallback.topMonitor.id).toBe('same-id');
+    expect(fallback.bottomMonitor.id).toBe('same-id');
+    expect(Number.isFinite(fallback.topWindowOrigin.x)).toBe(true);
+    expect(Number.isFinite(fallback.bottomWindowOrigin.x)).toBe(true);
+    expect(fallback.warning).toBeDefined();
+  });
+
+  it('rejects flag-injection serials, control chars, whitespace, and invalid numeric scrcpy args', () => {
+    const validBase = {
+      role: 'top' as const,
+      serial: 'THOR2026A01',
+      displayId: 0,
+      windowOrigin: { x: 64, y: 64 },
+      fullscreen: true,
+      bitrateMbps: 99,
+      videoCodec: 'h264' as const,
+      operatingRateFps: 120 as const,
+      audioCodec: 'raw' as const,
+      gamepadUhid: true,
+    };
+
+    for (const badSerial of [
+      '',
+      '   ',
+      ' THOR2026A01',
+      'THOR 2026',
+      'THOR\n2026',
+      'THOR\r2026',
+      'THOR\x002026',
+      '--fullscreen',
+      '-s',
+    ]) {
+      expect(() => buildScrcpyArgs({ ...validBase, serial: badSerial })).toThrow(
+        /Invariant violation/,
+      );
+    }
+
+    for (const badDisplayId of [-1, 1.5, Number.NaN, Number.POSITIVE_INFINITY]) {
+      expect(() => buildScrcpyArgs({ ...validBase, displayId: badDisplayId })).toThrow(
+        /display-id/,
+      );
+    }
+
+    for (const badOrigin of [
+      { x: Number.NaN, y: 0 },
+      { x: 0, y: Number.POSITIVE_INFINITY },
+      { x: Number.NEGATIVE_INFINITY, y: 0 },
+    ]) {
+      expect(() => buildScrcpyArgs({ ...validBase, windowOrigin: badOrigin })).toThrow(
+        /windowOrigin/,
+      );
+    }
+
+    for (const badBitrate of [Number.NaN, Number.POSITIVE_INFINITY, 0, -12]) {
+      expect(() => buildScrcpyArgs({ ...validBase, bitrateMbps: badBitrate })).toThrow(
+        /bitrateMbps/,
+      );
+    }
+
+    // Valid TCP/IP and hyphenated emulator serials remain accepted
+    expect(buildScrcpyArgs({ ...validBase, serial: '192.168.1.50:5555' })).toContain(
+      '--serial=192.168.1.50:5555',
+    );
+    expect(buildScrcpyArgs({ ...validBase, serial: 'emulator-5554' })).toContain(
+      '--serial=emulator-5554',
+    );
   });
 });

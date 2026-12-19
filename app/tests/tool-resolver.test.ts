@@ -182,4 +182,102 @@ describe('Bundled ToolResolver & Path-With-Spaces Isolation', () => {
     expect(scrcpyCall?.args).toContain('--window-title=Thor Top Screen');
     expect(scrcpyCall?.args.some((arg) => arg.includes('"'))).toBe(false);
   });
+
+  it('handles TOCTOU ENOENT and EBUSY/EACCES during SHA-256 verification without rejecting', async () => {
+    const binDir = 'C:\\ThorDDD\\bin';
+
+    const makeToctouFs = (failByName: Record<string, NodeJS.ErrnoException>) => {
+      const mem = new InMemoryFileSystem();
+      mem.seedValidToolBinDir(binDir);
+      return {
+        exists: (p: string) => mem.exists(p),
+        stat: (p: string) => mem.stat(p),
+        readFile: (p: string) => mem.readFile(p),
+        writeFileAtomic: (p: string, c: string) => mem.writeFileAtomic(p, c),
+        mkdir: (p: string) => mem.mkdir(p),
+        rename: (a: string, b: string) => mem.rename(a, b),
+        unlink: (p: string) => mem.unlink(p),
+        computeSha256: async (filePath: string) => {
+          const base = path.basename(filePath);
+          const err = failByName[base];
+          if (err) {
+            throw err;
+          }
+          return mem.computeSha256(filePath);
+        },
+      };
+    };
+
+    const enoentErr = Object.assign(new Error('vanished'), { code: 'ENOENT' });
+    const ebusyErr = Object.assign(new Error('av lock'), { code: 'EBUSY' });
+    const eaccesErr = Object.assign(new Error('permission denied'), { code: 'EACCES' });
+
+    // Required DLL vanishes between stat and computeSha256 -> TOOLS_MISSING
+    const enoentReport = await new ToolResolver(makeToctouFs({ 'SDL3.dll': enoentErr })).verify({
+      binDirOverride: binDir,
+      verifySha256: true,
+    });
+    expect(enoentReport.ok).toBe(false);
+    expect(enoentReport.missingRequired).toContain('SDL3.dll');
+    expect(enoentReport.files.find((f) => f.filename === 'SDL3.dll')?.exists).toBe(false);
+    expect(classifyToolHealthError(enoentReport)?.code).toBe('TOOLS_MISSING');
+
+    // Required executable locked by antivirus -> TOOLS_CORRUPT
+    const ebusyReport = await new ToolResolver(makeToctouFs({ 'scrcpy.exe': ebusyErr })).verify({
+      binDirOverride: binDir,
+      verifySha256: true,
+      strictSha256: false,
+    });
+    expect(ebusyReport.ok).toBe(false);
+    expect(ebusyReport.corruptFiles).toContain('scrcpy.exe');
+    expect(ebusyReport.warnings.some((w) => w.includes('scrcpy.exe') && w.includes('EBUSY'))).toBe(
+      true,
+    );
+    expect(classifyToolHealthError(ebusyReport)?.code).toBe('TOOLS_CORRUPT');
+
+    // Optional VirtualDesktop11-24H2.exe vanishes or is locked -> graceful degradation
+    const vdLockedReport = await new ToolResolver(
+      makeToctouFs({ 'VirtualDesktop11-24H2.exe': eaccesErr }),
+    ).verify({
+      binDirOverride: binDir,
+      verifySha256: true,
+    });
+    expect(vdLockedReport.ok).toBe(true);
+    expect(vdLockedReport.virtualDesktopAvailable).toBe(false);
+    expect(
+      vdLockedReport.warnings.some(
+        (w) => w.includes('VirtualDesktop11-24H2.exe') && w.includes('EACCES'),
+      ),
+    ).toBe(true);
+
+    const vdVanishedReport = await new ToolResolver(
+      makeToctouFs({ 'VirtualDesktop11-24H2.exe': enoentErr }),
+    ).verify({
+      binDirOverride: binDir,
+      verifySha256: true,
+    });
+    expect(vdVanishedReport.ok).toBe(true);
+    expect(vdVanishedReport.virtualDesktopAvailable).toBe(false);
+
+    // License file respects requireLicense flag on EACCES
+    const optionalLicenseReport = await new ToolResolver(
+      makeToctouFs({ 'LICENSE.txt': eaccesErr }),
+    ).verify({
+      binDirOverride: binDir,
+      verifySha256: true,
+      requireLicense: false,
+    });
+    expect(optionalLicenseReport.ok).toBe(true);
+    expect(optionalLicenseReport.corruptFiles).toEqual([]);
+
+    const requiredLicenseReport = await new ToolResolver(
+      makeToctouFs({ 'LICENSE.txt': eaccesErr }),
+    ).verify({
+      binDirOverride: binDir,
+      verifySha256: true,
+      requireLicense: true,
+    });
+    expect(requiredLicenseReport.ok).toBe(false);
+    expect(requiredLicenseReport.corruptFiles).toContain('LICENSE.txt');
+  });
 });

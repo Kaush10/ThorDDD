@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import path from 'node:path';
 import type { LogBuffer } from './log-buffer';
 import type { Clock, FileSystemPort } from './ports';
@@ -44,7 +45,24 @@ function asNullableString(value: unknown, fallback: string | null): string | nul
   if (value === null) {
     return null;
   }
-  return typeof value === 'string' && value.trim().length > 0 ? value : fallback;
+  if (typeof value !== 'string') {
+    return fallback;
+  }
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : fallback;
+}
+
+function stripUndefinedFields(value: unknown): Record<string, unknown> {
+  if (!isRecord(value)) {
+    return {};
+  }
+  const result: Record<string, unknown> = {};
+  for (const [key, entry] of Object.entries(value)) {
+    if (entry !== undefined) {
+      result[key] = entry;
+    }
+  }
+  return result;
 }
 
 export function createDefaultSettings(): ThorSettings {
@@ -158,7 +176,7 @@ export function sanitizeSettings(raw: unknown): ThorSettings {
   const importedAt =
     typeof rawMigration.legacyConfigImportedAt === 'string' &&
     rawMigration.legacyConfigImportedAt.trim().length > 0
-      ? rawMigration.legacyConfigImportedAt
+      ? rawMigration.legacyConfigImportedAt.trim()
       : undefined;
 
   return {
@@ -275,7 +293,8 @@ export class SettingsStore {
 
   private async quarantineCorruptFile(reason: string): Promise<SettingsLoadResult> {
     const stamp = this.clock.isoNow().replace(/[:.]/g, '-');
-    const backupPath = path.join(this.dataDir, `settings.corrupt.${stamp}.json`);
+    const nonce = crypto.randomBytes(4).toString('hex');
+    const backupPath = path.join(this.dataDir, `settings.corrupt.${stamp}.${nonce}.json`);
     try {
       await this.fs.rename(this.filePath, backupPath);
     } catch {
@@ -304,24 +323,25 @@ export class SettingsStore {
     current: ThorSettings,
     patch: DeepPartial<ThorSettings>,
   ): Promise<ThorSettings> {
+    const patchRecord = isRecord(patch) ? patch : {};
     const mergedRaw: unknown = {
       ...current,
-      ...patch,
+      ...stripUndefinedFields(patchRecord),
       display: {
         ...current.display,
-        ...(patch.display ?? {}),
+        ...stripUndefinedFields(patchRecord.display),
       },
       stream: {
         ...current.stream,
-        ...(patch.stream ?? {}),
+        ...stripUndefinedFields(patchRecord.stream),
       },
       general: {
         ...current.general,
-        ...(patch.general ?? {}),
+        ...stripUndefinedFields(patchRecord.general),
       },
       migration: {
         ...current.migration,
-        ...(patch.migration ?? {}),
+        ...stripUndefinedFields(patchRecord.migration),
       },
     };
 
