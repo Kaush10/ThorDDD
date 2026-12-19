@@ -1,0 +1,69 @@
+import type {
+  AppBootstrapPayload,
+  DeepPartial,
+  EngineSnapshot,
+  LogEntry,
+  QualityPresetId,
+  ThorSettings,
+  WindowsMonitorInfo,
+} from './core/types';
+export const states = [
+  'onboarding-1',
+  'onboarding-2',
+  'onboarding-3',
+  'waiting',
+  'unauthorized',
+  'ready',
+  'active',
+  'error',
+  'settings',
+  'settings-video',
+  'settings-general',
+  'diagnostics',
+  'tray-active',
+  'tray-ready',
+] as const;
+export type Board = (typeof states)[number];
+export function parseBoard(value: string | null): Board {
+  const board = states.find((s) => s === value);
+  if (!board) throw Error('Unknown demo state');
+  return board;
+}
+export type Patch = DeepPartial<Pick<ThorSettings, 'general' | 'display' | 'stream'>>;
+export type Commands = {
+  getInitialState: () => Promise<AppBootstrapPayload>;
+  startDock: () => Promise<void>;
+  stopSession: () => Promise<void>;
+  emergencyRestore: () => Promise<void>;
+  recheckTools: () => Promise<void>;
+  pollDevicesOnce: () => Promise<void>;
+  dismissError: () => Promise<void>;
+  selectDevice: (serial: string) => Promise<void>;
+  updateSettings: (patch: Patch) => Promise<ThorSettings>;
+  applyPreset: (preset: QualityPresetId) => Promise<ThorSettings>;
+  completeOnboarding: () => Promise<void>;
+  reopenOnboarding: () => Promise<void>;
+  copyDiagnostics: () => Promise<string>;
+  openExternalHelp: (topic: 'usb-debugging') => Promise<void>;
+};
+export interface Events {
+  onStateChange: EngineSnapshot;
+  onLogsAppend: LogEntry[];
+  onDisplaysChanged: WindowsMonitorInfo[];
+  onSettingsChange: ThorSettings;
+  onThemeChange: 'dark' | 'light';
+}
+export type Bridge = Commands & {
+  [K in keyof Events]: (listener: (data: Events[K]) => void) => () => void;
+};
+declare global {
+  interface Window {
+    thorddd: Bridge;
+  }
+}
+export function elapsed(start: number, now = Date.now()) {
+  const seconds = Math.max(0, Math.floor((now - start) / 1000));
+  return [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, seconds % 60]
+    .map((n) => String(n).padStart(2, '0'))
+    .join(':');
+}
