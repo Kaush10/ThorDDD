@@ -5,8 +5,12 @@ import {
   FakeCommandRunner,
   FakeDisplayProvider,
   InMemoryFileSystem,
+  LineRingBuffer,
   SESSION_JOURNAL_FILENAME,
+  ScrcpySupervisor,
+  SleepAbortedError,
   ThorEngine,
+  type BundledToolPaths,
   type SessionJournal,
 } from '../src/core';
 
@@ -853,5 +857,408 @@ describe('Session Lifecycle & Chaos Matrix (#21–#28 + Safety Invariants)', () 
     await engine.recheckTools();
     const readySnap = await engine.pollDevicesOnce();
     expect(readySnap.state).toBe('Connecting');
+  });
+
+  it('does not trigger unhandled SleepAbortedError when scrcpy exits early during waitForStability and still propagates parent abort', async () => {
+    const clock = new FakeClock({ instantSleep: false });
+    const runner = new FakeCommandRunner({ clock });
+    const tools: BundledToolPaths = {
+      binDir: BIN_DIR,
+      adbPath: path.join(BIN_DIR, 'adb.exe'),
+      scrcpyPath: path.join(BIN_DIR, 'scrcpy.exe'),
+      scrcpyServerPath: path.join(BIN_DIR, 'scrcpy-server'),
+      virtualDesktopPath: path.join(BIN_DIR, 'VirtualDesktop11-24H2.exe'),
+    };
+    const supervisor = new ScrcpySupervisor({ runner, tools, clock });
+
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown) => {
+      unhandled.push(reason);
+    };
+    process.on('unhandledRejection', onUnhandled);
+    try {
+      const top = supervisor.spawnScreen('top', ['--display-id=0']);
+      const stabilityPromise = supervisor.waitForStability([top], 3_000);
+
+      // Crash scrcpy while waitForStability is actively sleeping
+      runner.spawned[0]!.crash(1, 'ERROR: stream terminated early');
+      const result = await stabilityPromise;
+      // Flush macrotask/microtask queues so any unhandled rejection fires
+      await new Promise((r) => setTimeout(r, 10));
+
+      expect(result.ok).toBe(false);
+      expect(result.exitedRole).toBe('top');
+      expect(result.exitCode).toBe(1);
+      expect(unhandled).toHaveLength(0);
+
+      // Parent AbortSignal abort must still reject cleanly with SleepAbortedError
+      const bottom = supervisor.spawnScreen('bottom', ['--display-id=4']);
+      const parentAbort = new AbortController();
+      const abortWait = supervisor.waitForStability([bottom], 3_000, parentAbort.signal);
+      parentAbort.abort();
+      await expect(abortWait).rejects.toBeInstanceOf(SleepAbortedError);
+
+      // Already-aborted parent AbortSignal must reject immediately with SleepAbortedError
+      const preAborted = new AbortController();
+      preAborted.abort();
+      await expect(
+        supervisor.waitForStability([bottom], 3_000, preAborted.signal),
+      ).rejects.toBeInstanceOf(SleepAbortedError);
+      await new Promise((r) => setTimeout(r, 10));
+      expect(unhandled).toHaveLength(0);
+    } finally {
+      process.off('unhandledRejection', onUnhandled);
+    }
+  });
+
+  it('re-checks live state and shutdown after listDevices() so mid-poll startDock/stopSession/emergencyRestore/shutdown never throw InvalidTransitionError or auto-dock', async () => {
+    // Case A: Mid-poll startDock() while listDevices() fails with AdbServerError
+    {
+      const { fs, clock, runner, displayProvider } = createHarness();
+      let pollCount = 0;
+      let releaseSecondPoll!: () => void;
+      const secondPollGate = new Promise<void>((resolve) => {
+        releaseSecondPoll = resolve;
+      });
+
+      runner.onExec(
+        (c) => c.basename === 'adb.exe' && c.args[0] === 'devices',
+        async () => {
+          pollCount += 1;
+          if (pollCount === 1) {
+            return { exitCode: 0, stdout: `List of devices attached\n${THOR_DEVICE_LINE}\n` };
+          }
+          await secondPollGate;
+          return { exitCode: 1, stderr: 'adb server version mismatch; cannot bind tcp:5037' };
+        },
+      );
+      runner.onExec(
+        (c) => c.basename === 'adb.exe' && c.args.includes('dumpsys'),
+        () => ({ exitCode: 0, stdout: DUMPSYS_WITH_DISPLAY_4 }),
+      );
+      runner.onExec(
+        (c) => c.basename === 'virtualdesktop11-24h2.exe' && c.args[0] === '/GetCurrentDesktop',
+        () => ({ exitCode: 0, stdout: "Current desktop: 'Desktop 1' (desktop number 0)\n" }),
+      );
+
+      const engine = new ThorEngine({
+        dataDir: DATA_DIR,
+        fs,
+        clock,
+        runner,
+        displayProvider,
+        toolResolveOptions: { binDirOverride: BIN_DIR },
+        autoStartPolling: false,
+      });
+
+      await engine.start();
+      await engine.pollDevicesOnce();
+      expect(engine.getSnapshot().state).toBe('Connecting');
+
+      const inFlightPoll = engine.pollDevicesOnce();
+      const dockPromise = engine.startDock();
+      expect(engine.getSnapshot().state).toBe('Docking');
+
+      // Release failing ADB poll while engine is Docking -> must NOT throw InvalidTransitionError
+      releaseSecondPoll();
+      const pollSnap = await inFlightPoll;
+      expect(pollSnap.state === 'Docking' || pollSnap.state === 'ActiveSession').toBe(true);
+      await dockPromise;
+      await engine.shutdown();
+    }
+
+    // Case B: Mid-poll shutdown() with autoDockOnConnect=true must never launch startDock()
+    {
+      const { fs, clock, runner, displayProvider } = createHarness();
+      let releasePoll!: () => void;
+      const pollGate = new Promise<void>((resolve) => {
+        releasePoll = resolve;
+      });
+
+      runner.onExec(
+        (c) => c.basename === 'adb.exe' && c.args[0] === 'devices',
+        async () => {
+          await pollGate;
+          return { exitCode: 0, stdout: `List of devices attached\n${THOR_DEVICE_LINE}\n` };
+        },
+      );
+
+      const engine = new ThorEngine({
+        dataDir: DATA_DIR,
+        fs,
+        clock,
+        runner,
+        displayProvider,
+        toolResolveOptions: { binDirOverride: BIN_DIR },
+        autoStartPolling: false,
+      });
+
+      await engine.start();
+      await engine.updateSettings({ general: { autoDockOnConnect: true } });
+
+      const inFlightPoll = engine.pollDevicesOnce();
+      await engine.shutdown();
+      releasePoll();
+
+      const snap = await inFlightPoll;
+      expect(snap.state).toBe('WaitingForDevice');
+      expect(runner.spawned).toHaveLength(0);
+    }
+
+    // Case C: Mid-poll emergencyRestore() transitions to CleaningUp while poll succeeds
+    {
+      const { fs, clock, runner, displayProvider } = createHarness();
+      let releasePoll!: () => void;
+      const pollGate = new Promise<void>((resolve) => {
+        releasePoll = resolve;
+      });
+      let releaseRestore!: () => void;
+      const restoreGate = new Promise<void>((resolve) => {
+        releaseRestore = resolve;
+      });
+
+      runner.onExecOnce(
+        (c) => c.basename === 'adb.exe' && c.args[0] === 'devices',
+        async () => {
+          await pollGate;
+          return {
+            exitCode: 0,
+            stdout: `List of devices attached\n${THOR_SERIAL} unauthorized usb:1-2 transport_id:1\n`,
+          };
+        },
+      );
+      runner.onExec(
+        (c) => c.basename === 'adb.exe' && c.args[0] === 'devices',
+        async () => {
+          await restoreGate;
+          return { exitCode: 0, stdout: 'List of devices attached\n' };
+        },
+      );
+
+      const engine = new ThorEngine({
+        dataDir: DATA_DIR,
+        fs,
+        clock,
+        runner,
+        displayProvider,
+        toolResolveOptions: { binDirOverride: BIN_DIR },
+        autoStartPolling: false,
+      });
+
+      await engine.start();
+      const inFlightPoll = engine.pollDevicesOnce();
+      const restorePromise = engine.emergencyRestore();
+      expect(engine.getSnapshot().state).toBe('CleaningUp');
+
+      releasePoll();
+      const pollSnap = await inFlightPoll;
+      expect(pollSnap.state).toBe('CleaningUp');
+
+      releaseRestore();
+      await restorePromise;
+    }
+  });
+
+  it('waits (bounded) for active docking unwind in stopSession() before cleanup and skips post-cleanup adb.listDevices() on shutdown', async () => {
+    // Part 1: stopSession() during Docking waits for in-flight VD step to unwind before running cleanup
+    {
+      const { fs, clock, runner, displayProvider } = createHarness({ instantSleep: false });
+      const events: string[] = [];
+      let releaseVdCreate!: () => void;
+      const vdCreateGate = new Promise<void>((resolve) => {
+        releaseVdCreate = resolve;
+      });
+      let vdCreateStarted = false;
+
+      runner.onExec(
+        (c) => c.basename === 'adb.exe' && c.args[0] === 'devices',
+        () => ({ exitCode: 0, stdout: `List of devices attached\n${THOR_DEVICE_LINE}\n` }),
+      );
+      runner.onExec(
+        (c) => c.basename === 'adb.exe' && c.args.includes('dumpsys'),
+        () => ({ exitCode: 0, stdout: DUMPSYS_WITH_DISPLAY_4 }),
+      );
+      runner.onExec(
+        (c) => c.basename === 'virtualdesktop11-24h2.exe' && c.args[0] === '/GetCurrentDesktop',
+        () => ({ exitCode: 0, stdout: "Current desktop: 'Desktop 1' (desktop number 0)\n" }),
+      );
+      runner.onExec(
+        (c) => c.basename === 'virtualdesktop11-24h2.exe' && c.args[0] === '/New',
+        async () => {
+          vdCreateStarted = true;
+          events.push('vd-create-start');
+          await vdCreateGate;
+          events.push('vd-create-finish');
+          return { exitCode: 0, stdout: 'Created desktop ThorDDD\n' };
+        },
+      );
+      runner.onExec(
+        (c) => c.basename === 'virtualdesktop11-24h2.exe' && c.args[0] === '/Remove:ThorDDD',
+        () => {
+          events.push('vd-remove');
+          return { exitCode: 0 };
+        },
+      );
+
+      const engine = new ThorEngine({
+        dataDir: DATA_DIR,
+        fs,
+        clock,
+        runner,
+        displayProvider,
+        toolResolveOptions: { binDirOverride: BIN_DIR },
+        autoStartPolling: false,
+      });
+
+      await engine.start();
+      await engine.pollDevicesOnce();
+
+      const dockPromise = engine.startDock();
+      // Advance wake settle (1000ms) so dock reaches VD creation
+      for (let i = 0; i < 6 && !vdCreateStarted; i += 1) {
+        await Promise.resolve();
+        clock.advanceBy(1_000);
+        await new Promise((r) => setTimeout(r, 2));
+      }
+      expect(vdCreateStarted).toBe(true);
+      expect(engine.getSnapshot().state).toBe('Docking');
+
+      const stopPromise = engine.stopSession('user-stop');
+      await Promise.resolve();
+      await new Promise((r) => setTimeout(r, 5));
+
+      // Cleanup must NOT have started VD removal while vdCreate is still unwinding
+      expect(events).toEqual(['vd-create-start']);
+
+      releaseVdCreate();
+      const [_, stopSnap] = await Promise.all([dockPromise, stopPromise]);
+      expect(stopSnap.state).toBe('Connecting');
+      expect(events).toEqual(['vd-create-start', 'vd-create-finish', 'vd-remove']);
+    }
+
+    // Part 1b: stopSession() unwind wait is bounded if docking hangs indefinitely
+    {
+      const { fs, clock, runner, displayProvider } = createHarness({ instantSleep: false });
+      let vdCreateStarted = false;
+
+      runner.onExec(
+        (c) => c.basename === 'adb.exe' && c.args[0] === 'devices',
+        () => ({ exitCode: 0, stdout: `List of devices attached\n${THOR_DEVICE_LINE}\n` }),
+      );
+      runner.onExec(
+        (c) => c.basename === 'adb.exe' && c.args.includes('dumpsys'),
+        () => ({ exitCode: 0, stdout: DUMPSYS_WITH_DISPLAY_4 }),
+      );
+      runner.onExec(
+        (c) => c.basename === 'virtualdesktop11-24h2.exe' && c.args[0] === '/GetCurrentDesktop',
+        () => ({ exitCode: 0, stdout: "Current desktop: 'Desktop 1' (desktop number 0)\n" }),
+      );
+      runner.onExec(
+        (c) => c.basename === 'virtualdesktop11-24h2.exe' && c.args[0] === '/New',
+        () => {
+          vdCreateStarted = true;
+          return new Promise(() => {}); // Hung step that never resolves
+        },
+      );
+
+      const engine = new ThorEngine({
+        dataDir: DATA_DIR,
+        fs,
+        clock,
+        runner,
+        displayProvider,
+        toolResolveOptions: { binDirOverride: BIN_DIR },
+        autoStartPolling: false,
+      });
+
+      await engine.start();
+      await engine.pollDevicesOnce();
+      void engine.startDock();
+
+      for (let i = 0; i < 6 && !vdCreateStarted; i += 1) {
+        await Promise.resolve();
+        clock.advanceBy(1_000);
+        await new Promise((r) => setTimeout(r, 2));
+      }
+      expect(vdCreateStarted).toBe(true);
+
+      const stopPromise = engine.stopSession('user-stop');
+      await Promise.resolve();
+      // Advance virtual clock past bounded unwind wait so stopSession proceeds to cleanup
+      clock.advanceBy(3_000);
+      const stopSnap = await stopPromise;
+      expect(stopSnap.state).toBe('Connecting');
+    }
+
+    // Part 2: shutdown() skips post-cleanup adb.listDevices()
+    {
+      const { fs, clock, runner, displayProvider } = createHarness();
+      runner.onExec(
+        (c) => c.basename === 'adb.exe' && c.args[0] === 'devices',
+        () => ({ exitCode: 0, stdout: `List of devices attached\n${THOR_DEVICE_LINE}\n` }),
+      );
+      runner.onExec(
+        (c) => c.basename === 'adb.exe' && c.args.includes('dumpsys'),
+        () => ({ exitCode: 0, stdout: DUMPSYS_WITH_DISPLAY_4 }),
+      );
+      runner.onExec(
+        (c) => c.basename === 'virtualdesktop11-24h2.exe' && c.args[0] === '/GetCurrentDesktop',
+        () => ({ exitCode: 0, stdout: "Current desktop: 'Desktop 1' (desktop number 0)\n" }),
+      );
+
+      const engine = new ThorEngine({
+        dataDir: DATA_DIR,
+        fs,
+        clock,
+        runner,
+        displayProvider,
+        toolResolveOptions: { binDirOverride: BIN_DIR },
+        autoStartPolling: false,
+      });
+
+      await engine.start();
+      await engine.pollDevicesOnce();
+      await engine.startDock();
+      expect(engine.getSnapshot().state).toBe('ActiveSession');
+
+      const devicesCallsBeforeShutdown = runner.calls.filter(
+        (c) => c.basename === 'adb.exe' && c.args[0] === 'devices',
+      ).length;
+
+      await engine.shutdown();
+
+      const devicesCallsAfterShutdown = runner.calls.filter(
+        (c) => c.basename === 'adb.exe' && c.args[0] === 'devices',
+      ).length;
+      expect(devicesCallsAfterShutdown).toBe(devicesCallsBeforeShutdown);
+    }
+  });
+
+  it('bounds LineRingBuffer remainder on CR-only progress streams and delimiter-less chunks', () => {
+    const ring = new LineRingBuffer(4);
+    for (let i = 1; i <= 500; i += 1) {
+      ring.pushChunk(`progress ${i}%\r`);
+    }
+
+    expect(ring.getLines()).toEqual([
+      'progress 497%',
+      'progress 498%',
+      'progress 499%',
+      'progress 500%',
+    ]);
+    expect(ring.getText().length).toBeLessThan(200);
+
+    // Split CRLF across chunk boundary must not insert blank lines or drop text
+    const crlfRing = new LineRingBuffer(4);
+    crlfRing.pushChunk('first\r');
+    crlfRing.pushChunk('\nsecond\r\nthird');
+    expect(crlfRing.getLines()).toEqual(['first', 'second', 'third']);
+
+    // Delimiter-less giant stream must stay bounded
+    const unboundedRing = new LineRingBuffer(4);
+    for (let i = 0; i < 20; i += 1) {
+      unboundedRing.pushChunk('x'.repeat(2_000));
+    }
+    expect(unboundedRing.getText().length).toBeLessThanOrEqual(4_096);
   });
 });

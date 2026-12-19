@@ -64,8 +64,13 @@ function createWindow(board?: Board) {
     },
   });
   win.removeMenu();
-  if (!board && process.platform === 'win32' && Number(release().split('.')[2]) >= 22621)
-    win.setBackgroundMaterial('mica');
+  if (!board && process.platform === 'win32' && Number(release().split('.')[2]) >= 22621) {
+    try {
+      win.setBackgroundMaterial('mica');
+    } catch {
+      // Ignore unsupported backdrop material on hosts that reject Mica
+    }
+  }
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   win.webContents.on('will-navigate', (event) => event.preventDefault());
   win.webContents.session.setPermissionRequestHandler((_contents, _permission, callback) =>
@@ -99,10 +104,12 @@ async function live() {
   });
   let closing = false;
   let dispose: (() => void) | undefined;
+  let detachListeners: (() => void) | undefined;
   app.on('before-quit', (e) => {
     e.preventDefault();
     if (closing) return;
     closing = true;
+    detachListeners?.();
     dispose?.();
     engine.shutdown().then(
       () => app.exit(0),
@@ -114,6 +121,7 @@ async function live() {
   nativeTheme.themeSource = engine.getSettings().general.theme;
   const win = createWindow();
   const open = () => {
+    if (closing || win.isDestroyed()) return;
     if (win.isMinimized()) win.restore();
     win.show();
     win.focus();
@@ -139,17 +147,34 @@ async function live() {
     nativeTheme.themeSource = s.general.theme;
     send('onSettingsChange', s);
   }
-  nativeTheme.on('updated', () => {
+  const onThemeUpdated = () => {
+    if (closing || win.isDestroyed()) return;
     win.setBackgroundColor(canvas());
     win.setTitleBarOverlay(overlay());
     send('onThemeChange', theme());
-  });
-  const displays = async () => send('onDisplaysChanged', await engine.getMonitors());
+  };
+  nativeTheme.on('updated', onThemeUpdated);
+  const displays = () => {
+    if (closing || win.isDestroyed()) return;
+    void Promise.resolve()
+      .then(() => engine.getMonitors())
+      .then((monitors) => send('onDisplaysChanged', monitors))
+      .catch(() => undefined);
+  };
   screen.on('display-added', displays);
   screen.on('display-removed', displays);
   screen.on('display-metrics-changed', displays);
-  engine.onStateChange((s) => send('onStateChange', s));
-  engine.onLogsAppend((logs) => send('onLogsAppend', logs));
+  const offState = engine.onStateChange((s) => send('onStateChange', s));
+  const offLogs = engine.onLogsAppend((logs) => send('onLogsAppend', logs));
+  detachListeners = () => {
+    nativeTheme.off('updated', onThemeUpdated);
+    screen.off('display-added', displays);
+    screen.off('display-removed', displays);
+    screen.off('display-metrics-changed', displays);
+    app.off('second-instance', open);
+    offState();
+    offLogs();
+  };
   const handlers = commands(engine, {
     version: app.getVersion(),
     theme,

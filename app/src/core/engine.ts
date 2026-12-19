@@ -121,9 +121,11 @@ export class ThorEngine {
   private lastDevices: DeviceInfo[] = [];
 
   private runtimeSession: ActiveRuntimeSession | null = null;
-  private dockAbortController: AbortController | null = null;
+  private activeDockControl: { abortController: AbortController; deferCleanup: boolean } | null =
+    null;
   private activeCleanupPromise: Promise<EngineSnapshot> | null = null;
   private activeDockPromise: Promise<EngineSnapshot> | null = null;
+  private pendingStopPromise: Promise<EngineSnapshot> | null = null;
   private pollInFlight: Promise<EngineSnapshot> | null = null;
   private stopPollingTimer: (() => void) | null = null;
   private currentPollIntervalMs: number | null = null;
@@ -423,18 +425,21 @@ export class ThorEngine {
     }
   }
 
+  private isPollableState(state: EngineSnapshot['state']): boolean {
+    return (
+      state === 'WaitingForDevice' ||
+      state === 'Unauthorized' ||
+      state === 'Connecting' ||
+      state === 'ActiveSession'
+    );
+  }
+
   private async executePollOnce(): Promise<EngineSnapshot> {
-    if (!this.adb || !this.toolHealth) {
+    if (this.isShutdown || !this.adb || !this.toolHealth) {
       return this.snapshot;
     }
 
-    const state = this.snapshot.state;
-    if (
-      state !== 'WaitingForDevice' &&
-      state !== 'Unauthorized' &&
-      state !== 'Connecting' &&
-      state !== 'ActiveSession'
-    ) {
+    if (!this.isPollableState(this.snapshot.state)) {
       return this.snapshot;
     }
 
@@ -442,15 +447,27 @@ export class ThorEngine {
     try {
       devices = await this.adb.listDevices();
     } catch (err) {
+      if (this.isShutdown) {
+        return this.snapshot;
+      }
       if (err instanceof AdbServerError) {
         this.logger.error('adb', err.message, { details: err.details });
-        if (state === 'WaitingForDevice' || state === 'Unauthorized' || state === 'Connecting') {
+        const liveState = this.snapshot.state;
+        if (
+          liveState === 'WaitingForDevice' ||
+          liveState === 'Unauthorized' ||
+          liveState === 'Connecting'
+        ) {
           return this.commit({
             type: 'POLL_FATAL',
             error: createCoreError('ADB_SERVER_FAILED', { details: err.details || err.message }),
           });
         }
       }
+      return this.snapshot;
+    }
+
+    if (this.isShutdown || !this.isPollableState(this.snapshot.state)) {
       return this.snapshot;
     }
 
@@ -505,7 +522,10 @@ export class ThorEngine {
       if (this.snapshot.state === 'Unauthorized') {
         return this.commit({ type: 'DEVICES_UPDATED', device: preferred, devices });
       }
-      return this.commit({ type: 'DEVICE_UNAUTHORIZED', device: preferred, devices });
+      if (this.snapshot.state === 'WaitingForDevice' || this.snapshot.state === 'Connecting') {
+        return this.commit({ type: 'DEVICE_UNAUTHORIZED', device: preferred, devices });
+      }
+      return this.snapshot;
     }
 
     if (preferred.status === 'device') {
@@ -523,6 +543,10 @@ export class ThorEngine {
           devices,
           ...(this.pendingRecovery ? { pendingRecovery: this.pendingRecovery } : {}),
         });
+      }
+
+      if (this.isShutdown) {
+        return this.snapshot;
       }
 
       // Check deferred Android restore before allowing normal docking
@@ -556,11 +580,14 @@ export class ThorEngine {
         ...(this.pendingRecovery ? { pendingRecovery: this.pendingRecovery } : {}),
       });
     }
-    return this.commit({
-      type: 'DEVICES_UPDATED',
-      devices,
-      ...(this.pendingRecovery ? { pendingRecovery: this.pendingRecovery } : {}),
-    });
+    if (this.snapshot.state === 'WaitingForDevice') {
+      return this.commit({
+        type: 'DEVICES_UPDATED',
+        devices,
+        ...(this.pendingRecovery ? { pendingRecovery: this.pendingRecovery } : {}),
+      });
+    }
+    return this.snapshot;
   }
 
   async selectDevice(serial: string): Promise<EngineSnapshot> {
@@ -646,7 +673,8 @@ export class ThorEngine {
     this.commit({ type: 'START_DOCK', step: 'writing-journal', progressPct: 5 });
 
     const abortController = new AbortController();
-    this.dockAbortController = abortController;
+    const dockControl = { abortController, deferCleanup: false };
+    this.activeDockControl = dockControl;
 
     const run = this.executeDockPipeline({
       device,
@@ -656,6 +684,7 @@ export class ThorEngine {
       scrcpySupervisor,
       vdManager,
       signal: abortController.signal,
+      isCleanupDeferred: () => dockControl.deferCleanup,
     });
 
     this.activeDockPromise = run;
@@ -665,8 +694,8 @@ export class ThorEngine {
       if (this.activeDockPromise === run) {
         this.activeDockPromise = null;
       }
-      if (this.dockAbortController === abortController) {
-        this.dockAbortController = null;
+      if (this.activeDockControl === dockControl) {
+        this.activeDockControl = null;
       }
     }
   }
@@ -679,6 +708,7 @@ export class ThorEngine {
     scrcpySupervisor: ScrcpySupervisor;
     vdManager: VirtualDesktopManager;
     signal: AbortSignal;
+    isCleanupDeferred: () => boolean;
   }): Promise<EngineSnapshot> {
     const { device, toolHealth, adb, displayDiscovery, scrcpySupervisor, vdManager, signal } = ctx;
     const serial = device.serial;
@@ -759,6 +789,7 @@ export class ThorEngine {
             ...draft,
             bottomDisplayId,
           }));
+          ensureNotAborted();
         }
       }
 
@@ -801,14 +832,16 @@ export class ThorEngine {
       if (this.settings.stream.useVirtualDesktop && toolHealth.virtualDesktopAvailable) {
         const vdRes = await vdManager.createAndSwitch({
           desktopName: DEFAULT_VIRTUAL_DESKTOP_NAME,
-          settleMs: this.timings.vdSettleMs,
+          settleMs: 0,
           signal,
         });
-        ensureNotAborted();
         if (vdRes.created && vdRes.createdName) {
           virtualDesktopActive = true;
           runtime.virtualDesktopName = vdRes.createdName;
           runtime.virtualDesktopOriginalIndex = vdRes.originalIndex ?? 0;
+        }
+        ensureNotAborted();
+        if (vdRes.created && vdRes.createdName) {
           if (runtime.journal) {
             runtime.journal = await this.journalStore.update(runtime.journal, (draft) => ({
               ...draft,
@@ -819,6 +852,11 @@ export class ThorEngine {
                 originalIndex: vdRes.originalIndex ?? 0,
               },
             }));
+            ensureNotAborted();
+          }
+          if (this.timings.vdSettleMs > 0) {
+            await this.clock.sleep(this.timings.vdSettleMs, signal);
+            ensureNotAborted();
           }
         }
       }
@@ -849,6 +887,7 @@ export class ThorEngine {
           ...draft,
           scrcpyPids: { ...draft.scrcpyPids, top: topProc.pid },
         }));
+        ensureNotAborted();
       }
 
       const topStability = await scrcpySupervisor.waitForStability(
@@ -877,6 +916,7 @@ export class ThorEngine {
           ...draft,
           scrcpyPids: { ...draft.scrcpyPids, bottom: bottomProc.pid },
         }));
+        ensureNotAborted();
       }
 
       const dualStability = await scrcpySupervisor.waitForStability(
@@ -944,6 +984,9 @@ export class ThorEngine {
       return this.snapshot;
     } catch (err) {
       if (err instanceof SleepAbortedError || signal.aborted) {
+        if (ctx.isCleanupDeferred()) {
+          return this.snapshot;
+        }
         if (this.activeCleanupPromise) {
           return await this.activeCleanupPromise;
         }
@@ -993,9 +1036,31 @@ export class ThorEngine {
     });
   }
 
+  private async abortAndAwaitDockUnwind(): Promise<void> {
+    if (this.activeDockControl) {
+      this.activeDockControl.deferCleanup = true;
+      this.activeDockControl.abortController.abort();
+    }
+    const pendingDock = this.activeDockPromise;
+    if (!pendingDock) {
+      return;
+    }
+    const timerController = new AbortController();
+    await Promise.race([
+      pendingDock.catch(() => undefined),
+      this.clock
+        .sleep(this.timings.gracefulKillTimeoutMs, timerController.signal)
+        .catch(() => undefined),
+    ]);
+    timerController.abort();
+  }
+
   async stopSession(reason: CleanupReason = 'user-stop'): Promise<EngineSnapshot> {
     if (this.activeCleanupPromise) {
       return this.activeCleanupPromise;
+    }
+    if (this.pendingStopPromise) {
+      return this.pendingStopPromise;
     }
 
     if (this.snapshot.state !== 'ActiveSession' && this.snapshot.state !== 'Docking') {
@@ -1005,8 +1070,29 @@ export class ThorEngine {
     const suppressAutoDock =
       reason === 'user-stop' || reason === 'hotkey-stop' || reason === 'app-quit';
 
-    if (this.snapshot.state === 'Docking' && this.dockAbortController) {
-      this.dockAbortController.abort();
+    if (this.snapshot.state === 'Docking') {
+      const stopTask = (async (): Promise<EngineSnapshot> => {
+        await this.abortAndAwaitDockUnwind();
+        if (this.activeCleanupPromise) {
+          return this.activeCleanupPromise;
+        }
+        if (this.snapshot.state !== 'ActiveSession' && this.snapshot.state !== 'Docking') {
+          return this.snapshot;
+        }
+        return this.runCleanup({
+          reason,
+          suppressAutoDock,
+        });
+      })();
+
+      this.pendingStopPromise = stopTask;
+      try {
+        return await stopTask;
+      } finally {
+        if (this.pendingStopPromise === stopTask) {
+          this.pendingStopPromise = null;
+        }
+      }
     }
 
     return this.runCleanup({
@@ -1027,8 +1113,11 @@ export class ThorEngine {
       }
     }
 
-    if (this.snapshot.state === 'Docking' && this.dockAbortController) {
-      this.dockAbortController.abort();
+    if (this.snapshot.state === 'Docking') {
+      await this.abortAndAwaitDockUnwind();
+      if (this.activeCleanupPromise) {
+        return this.activeCleanupPromise;
+      }
     }
 
     return this.runCleanup({
@@ -1270,9 +1359,9 @@ export class ThorEngine {
       }
     }
 
-    // Probe current devices to choose clean post-cleanup state
+    // Probe current devices to choose clean post-cleanup state (skip during shutdown)
     let liveDevices: DeviceInfo[] = [];
-    if (this.adb) {
+    if (this.adb && !this.isShutdown) {
       try {
         liveDevices = await this.adb.listDevices();
         this.lastDevices = liveDevices;
@@ -1400,9 +1489,11 @@ export class ThorEngine {
     if (
       this.snapshot.state === 'Docking' ||
       this.snapshot.state === 'ActiveSession' ||
-      this.activeCleanupPromise
+      this.activeCleanupPromise ||
+      this.pendingStopPromise
     ) {
-      const cleanup = this.activeCleanupPromise ?? this.stopSession('app-quit');
+      const cleanup =
+        this.activeCleanupPromise ?? this.pendingStopPromise ?? this.stopSession('app-quit');
       const timerController = new AbortController();
       await Promise.race([
         cleanup,

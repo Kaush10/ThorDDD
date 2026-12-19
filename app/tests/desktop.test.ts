@@ -1,4 +1,4 @@
-import { EventEmitter } from 'node:events';
+import { EventEmitter, getEventListeners } from 'node:events';
 import { describe, expect, it, vi } from 'vitest';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -119,6 +119,204 @@ describe('renderer', () => {
         expect(markup).toContain('End Session');
       }
       if (board === 'diagnostics') expect(markup.match(/class="warn"/g)).toHaveLength(1);
+    }
+  });
+});
+
+describe('main lifecycle & command-runner resource hygiene', () => {
+  it('guards nativeTheme post-destroy updates, catches displays errors, detaches listeners on before-quit, and tolerates Mica errors', async () => {
+    vi.resetModules();
+
+    const appEmitter = new EventEmitter();
+    const nativeThemeEmitter = Object.assign(new EventEmitter(), {
+      shouldUseDarkColors: false,
+      shouldUseDarkColorsForSystemIntegratedUI: false,
+      themeSource: 'system',
+    });
+    const screenEmitter = Object.assign(new EventEmitter(), {
+      getAllDisplays: vi.fn(() => []),
+      getPrimaryDisplay: vi.fn(() => ({ id: 1 })),
+      dipToScreenRect: vi.fn((_w: unknown, b: unknown) => b),
+    });
+
+    let destroyed = false;
+    const setBackgroundColor = vi.fn(() => {
+      if (destroyed) throw new Error('Object has been destroyed');
+    });
+    const setTitleBarOverlay = vi.fn(() => {
+      if (destroyed) throw new Error('Object has been destroyed');
+    });
+    const setBackgroundMaterial = vi.fn(() => {
+      throw new Error('Mica unsupported on host');
+    });
+    const webContentsSend = vi.fn();
+    const loadFile = vi.fn(async () => {});
+
+    class MockBrowserWindow extends EventEmitter {
+      webContents = {
+        setWindowOpenHandler: vi.fn(),
+        on: vi.fn(),
+        send: webContentsSend,
+        session: { setPermissionRequestHandler: vi.fn() },
+      };
+      removeMenu = vi.fn();
+      setBackgroundMaterial = setBackgroundMaterial;
+      setBackgroundColor = setBackgroundColor;
+      setTitleBarOverlay = setTitleBarOverlay;
+      isDestroyed = () => destroyed;
+      isMinimized = () => false;
+      restore = vi.fn();
+      show = vi.fn();
+      focus = vi.fn();
+      hide = vi.fn();
+      loadFile = loadFile;
+    }
+
+    const appMock = Object.assign(appEmitter, {
+      getAppPath: () => 'C:\\mock\\app',
+      getPath: () => 'C:\\mock\\userData',
+      getVersion: () => '1.0.0',
+      isPackaged: false,
+      commandLine: {
+        appendSwitch: vi.fn(),
+        hasSwitch: vi.fn(() => false),
+        getSwitchValue: vi.fn(() => ''),
+      },
+      disableHardwareAcceleration: vi.fn(),
+      requestSingleInstanceLock: vi.fn(() => true),
+      setLoginItemSettings: vi.fn(),
+      whenReady: () => Promise.resolve(),
+      quit: vi.fn(),
+      exit: vi.fn(),
+    });
+
+    const getMonitors = vi.fn(async () => {
+      throw new Error('display provider crashed');
+    });
+    const shutdown = vi.fn(async () => {});
+    const disposeTray = vi.fn();
+
+    vi.doMock('electron', () => ({
+      app: appMock,
+      BrowserWindow: MockBrowserWindow,
+      clipboard: { writeText: vi.fn() },
+      nativeTheme: nativeThemeEmitter,
+      screen: screenEmitter,
+      shell: { openExternal: vi.fn() },
+    }));
+    vi.doMock('node:os', () => ({
+      release: () => '10.0.22631',
+    }));
+    vi.doMock('../src/main/ipc', () => ({
+      registerIPC: vi.fn(),
+    }));
+    vi.doMock('../src/main/tray', () => ({
+      companion: vi.fn(() => disposeTray),
+    }));
+    vi.doMock('../src/core', async () => {
+      const actual = await vi.importActual<typeof import('../src/core')>('../src/core');
+      return {
+        ...actual,
+        ThorEngine: class {
+          async start() {
+            return { state: 'WaitingForDevice' };
+          }
+          getSettings() {
+            return createDefaultSettings();
+          }
+          getMonitors = getMonitors;
+          onStateChange = vi.fn(() => () => {});
+          onLogsAppend = vi.fn(() => () => {});
+          shutdown = shutdown;
+        },
+      };
+    });
+
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown) => unhandled.push(reason);
+    process.on('unhandledRejection', onUnhandled);
+    try {
+      await import('../src/main/index');
+      await vi.waitFor(() => {
+        expect(loadFile).toHaveBeenCalledTimes(1);
+      });
+
+      // Mica failure on Win11 >= 22621 must have been caught without aborting startup
+      if (process.platform === 'win32') {
+        expect(setBackgroundMaterial).toHaveBeenCalledWith('mica');
+      }
+
+      // Displays listener rejection must be caught with zero unhandledRejection
+      screenEmitter.emit('display-added');
+      await new Promise((r) => setTimeout(r, 15));
+      expect(getMonitors).toHaveBeenCalledTimes(1);
+      expect(unhandled).toHaveLength(0);
+
+      // Post-destroy nativeTheme update must be a safe no-op (no throw)
+      destroyed = true;
+      expect(() => nativeThemeEmitter.emit('updated')).not.toThrow();
+      expect(setBackgroundColor).not.toHaveBeenCalled();
+      expect(setTitleBarOverlay).not.toHaveBeenCalled();
+
+      // before-quit detaches nativeTheme & screen listeners
+      expect(nativeThemeEmitter.listenerCount('updated')).toBeGreaterThan(0);
+      expect(screenEmitter.listenerCount('display-added')).toBeGreaterThan(0);
+      expect(screenEmitter.listenerCount('display-removed')).toBeGreaterThan(0);
+      expect(screenEmitter.listenerCount('display-metrics-changed')).toBeGreaterThan(0);
+
+      appEmitter.emit('before-quit', { preventDefault: vi.fn() });
+      await vi.waitFor(() => {
+        expect(shutdown).toHaveBeenCalledTimes(1);
+      });
+
+      expect(disposeTray).toHaveBeenCalledTimes(1);
+      expect(nativeThemeEmitter.listenerCount('updated')).toBe(0);
+      expect(screenEmitter.listenerCount('display-added')).toBe(0);
+      expect(screenEmitter.listenerCount('display-removed')).toBe(0);
+      expect(screenEmitter.listenerCount('display-metrics-changed')).toBe(0);
+    } finally {
+      process.off('unhandledRejection', onUnhandled);
+      vi.doUnmock('electron');
+      vi.doUnmock('node:os');
+      vi.doUnmock('../src/main/ipc');
+      vi.doUnmock('../src/main/tray');
+      vi.doUnmock('../src/core');
+      vi.resetModules();
+    }
+  });
+
+  it('removes AbortSignal abort listener inside settle() when NodeCommandRunner.spawn() exits normally', async () => {
+    vi.resetModules();
+
+    const fakeChild = Object.assign(new EventEmitter(), {
+      pid: 4321,
+      stdout: Object.assign(new EventEmitter(), { setEncoding: vi.fn() }),
+      stderr: Object.assign(new EventEmitter(), { setEncoding: vi.fn() }),
+      kill: vi.fn(() => true),
+    });
+
+    vi.doMock('node:child_process', () => ({
+      execFile: vi.fn(),
+      spawn: vi.fn(() => fakeChild),
+    }));
+
+    try {
+      const { NodeCommandRunner } = await import('../src/core/command-runner');
+      const runner = new NodeCommandRunner();
+      const controller = new AbortController();
+      const removeSpy = vi.spyOn(controller.signal, 'removeEventListener');
+
+      const proc = runner.spawn('mock-tool.exe', ['--version'], { signal: controller.signal });
+      expect(getEventListeners(controller.signal, 'abort')).toHaveLength(1);
+
+      fakeChild.emit('close', 0, null);
+      const outcome = await proc.exited;
+      expect(outcome).toEqual({ exitCode: 0, signal: null });
+      expect(removeSpy).toHaveBeenCalledWith('abort', expect.any(Function));
+      expect(getEventListeners(controller.signal, 'abort')).toHaveLength(0);
+    } finally {
+      vi.doUnmock('node:child_process');
+      vi.resetModules();
     }
   });
 });
