@@ -1,0 +1,185 @@
+import { app, BrowserWindow, clipboard, nativeTheme, screen, shell } from 'electron';
+import { release } from 'node:os';
+import { dirname, join } from 'node:path';
+import { registerIPC } from './ipc';
+import { ThorEngine, type ThorSettings } from '../core';
+import { parseBoard, type Events, type Board } from '../shared';
+import { commands } from './commands';
+import { companion } from './tray';
+import { selfTest } from './self-test';
+import { capture } from './capture';
+
+const root = app.getAppPath();
+const assets = join(root, 'assets');
+const renderer = join(root, 'dist-renderer', 'index.html');
+const preload = join(root, 'dist-electron', 'preload', 'index.cjs');
+const options = {
+  appRoot: root,
+  isPackaged: app.isPackaged,
+  resourcesPath: process.resourcesPath,
+  env: {},
+};
+const capturing = app.commandLine.hasSwitch('capture-demo');
+if (capturing) {
+  app.on('window-all-closed', () => {});
+  app.commandLine.appendSwitch('force-device-scale-factor', '2');
+  app.disableHardwareAcceleration();
+}
+const theme = () => (nativeTheme.shouldUseDarkColors ? 'dark' : 'light');
+const canvas = () => (nativeTheme.shouldUseDarkColors ? '#141416' : '#F5F5F7');
+const overlay = () => ({
+  color: '#00000000',
+  symbolColor: nativeTheme.shouldUseDarkColors ? '#F5F5F7' : '#1D1D1F',
+  height: 44,
+});
+
+function createWindow(board?: Board) {
+  const tray = board?.startsWith('tray-');
+  const win = new BrowserWindow({
+    width: (tray ? 260 : 820) + (capturing ? 4 : 0),
+    height: (tray ? 208 : 580) + (capturing ? 4 : 0),
+    useContentSize: true,
+    show: false,
+    resizable: false,
+    maximizable: false,
+    fullscreenable: false,
+    frame: !tray && !capturing,
+    titleBarStyle: 'hidden',
+    titleBarOverlay: tray || capturing ? false : overlay(),
+    icon: join(assets, 'icon.ico'),
+    backgroundColor: canvas(),
+    autoHideMenuBar: true,
+    webPreferences: {
+      preload: board ? undefined : preload,
+      sandbox: true,
+      contextIsolation: true,
+      nodeIntegration: false,
+      webSecurity: true,
+      backgroundThrottling: !capturing,
+    },
+  });
+  win.removeMenu();
+  if (!board && process.platform === 'win32' && Number(release().split('.')[2]) >= 22621)
+    win.setBackgroundMaterial('mica');
+  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  win.webContents.on('will-navigate', (event) => event.preventDefault());
+  win.webContents.session.setPermissionRequestHandler((_contents, _permission, callback) =>
+    callback(false),
+  );
+  return win;
+}
+
+async function live() {
+  if (!app.requestSingleInstanceLock()) {
+    app.quit();
+    return;
+  }
+  const engine = new ThorEngine({
+    dataDir: app.getPath('userData'),
+    toolResolveOptions: options,
+    legacyConfigSearchPaths: [
+      join(app.isPackaged ? dirname(process.execPath) : join(root, '..'), 'config', 'settings.txt'),
+    ],
+    displayProvider: {
+      getMonitors: () =>
+        screen.getAllDisplays().map(({ id, label, bounds, scaleFactor }, i) => ({
+          id: String(id),
+          label: label || 'Display ' + (i + 1),
+          scaleFactor,
+          isPrimary: id === screen.getPrimaryDisplay().id,
+          dipBounds: bounds,
+          physicalBounds: screen.dipToScreenRect(null, bounds),
+        })),
+    },
+  });
+  let closing = false;
+  let dispose: (() => void) | undefined;
+  app.on('before-quit', (e) => {
+    e.preventDefault();
+    if (closing) return;
+    closing = true;
+    dispose?.();
+    engine.shutdown().then(
+      () => app.exit(0),
+      () => app.exit(1),
+    );
+  });
+  await engine.start();
+  if (closing) return;
+  nativeTheme.themeSource = engine.getSettings().general.theme;
+  const win = createWindow();
+  const open = () => {
+    if (win.isMinimized()) win.restore();
+    win.show();
+    win.focus();
+  };
+  app.on('second-instance', open);
+  win.on('close', (e) => {
+    e.preventDefault();
+    if (engine.getSettings().general.minimizeToTrayOnClose) win.hide();
+    else app.quit();
+  });
+  function send<K extends keyof Events>(event: K, data: Events[K]) {
+    if (!closing && !win.isDestroyed()) win.webContents.send('thor:' + event, data);
+  }
+  let login = engine.getSettings().general.launchAtLogin;
+  function settings(s: ThorSettings) {
+    if (login !== s.general.launchAtLogin) {
+      app.setLoginItemSettings({
+        openAtLogin: s.general.launchAtLogin,
+        args: app.isPackaged ? [] : [root],
+      });
+      login = s.general.launchAtLogin;
+    }
+    nativeTheme.themeSource = s.general.theme;
+    send('onSettingsChange', s);
+  }
+  nativeTheme.on('updated', () => {
+    win.setBackgroundColor(canvas());
+    win.setTitleBarOverlay(overlay());
+    send('onThemeChange', theme());
+  });
+  const displays = async () => send('onDisplaysChanged', await engine.getMonitors());
+  screen.on('display-added', displays);
+  screen.on('display-removed', displays);
+  screen.on('display-metrics-changed', displays);
+  engine.onStateChange((s) => send('onStateChange', s));
+  engine.onLogsAppend((logs) => send('onLogsAppend', logs));
+  const handlers = commands(engine, {
+    version: app.getVersion(),
+    theme,
+    settings,
+    copy: (text) => clipboard.writeText(text),
+    help: () => shell.openExternal('https://developer.android.com/studio/debug/dev-options#enable'),
+  });
+  registerIPC(win, renderer, handlers, () => closing);
+  dispose = companion(engine, assets, open, () => app.quit());
+  win.once('ready-to-show', open);
+  await win.loadFile(renderer);
+}
+
+app
+  .whenReady()
+  .then(async () => {
+    if (app.commandLine.hasSwitch('self-test')) {
+      const checks = await selfTest(options, renderer, preload);
+      const ok = Object.values(checks).every((check) => check.ok);
+      console.log(JSON.stringify({ ok, version: app.getVersion(), isPackaged: app.isPackaged, checks }));
+      app.exit(ok ? 0 : 1);
+    } else if (capturing) {
+      await capture(createWindow, renderer, join(root, 'out', 'captures'));
+      app.exit(0);
+    } else if (app.commandLine.hasSwitch('demo-state')) {
+      const board = parseBoard(app.commandLine.getSwitchValue('demo-state'));
+      nativeTheme.themeSource =
+        app.commandLine.getSwitchValue('demo-theme') === 'dark' ? 'dark' : 'light';
+      const win = createWindow(board);
+      win.once('ready-to-show', () => win.show());
+      await win.loadFile(renderer, { query: { demo: board, theme: theme() } });
+    } else await live();
+  })
+  .catch((error) => {
+    console.error(error);
+    if (capturing || app.commandLine.hasSwitch('self-test')) app.exit(1);
+    else app.quit();
+  });

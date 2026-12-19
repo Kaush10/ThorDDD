@@ -1,0 +1,700 @@
+import { createContext, useContext } from 'react';
+export const Theme = createContext<'light' | 'dark'>('light');
+export function AppIcon({
+  size = 64,
+  variant = 'color',
+  glyphColor = '#1D1D1F',
+  style,
+}: {
+  size?: number;
+  variant?: 'color' | 'glyph';
+  glyphColor?: string;
+} & { style?: React.CSSProperties }) {
+  const small = size < 24;
+  if (variant === 'glyph') {
+    return (
+      <svg
+        width={size}
+        height={size}
+        viewBox="0 0 256 256"
+        fill="none"
+        style={{ flexShrink: 0, ...style }}
+      >
+        <rect x="20" y="24" width="216" height="126" rx="26" fill={glyphColor} />
+        <rect
+          x="54"
+          y={small ? 168 : 172}
+          width="148"
+          height={small ? 70 : 62}
+          rx="20"
+          fill={glyphColor}
+        />
+      </svg>
+    );
+  }
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 256 256"
+      fill="none"
+      style={{ flexShrink: 0, ...style }}
+    >
+      <defs>
+        <linearGradient
+          id="thorChassis"
+          x1="128"
+          y1="12"
+          x2="128"
+          y2="244"
+          gradientUnits="userSpaceOnUse"
+        >
+          <stop offset="0" stopColor="#2C2E33" />
+          <stop offset="1" stopColor="#131417" />
+        </linearGradient>
+        <linearGradient
+          id="thorLower"
+          x1="128"
+          y1="154"
+          x2="128"
+          y2="208"
+          gradientUnits="userSpaceOnUse"
+        >
+          <stop offset="0" stopColor="#2997FF" />
+          <stop offset="1" stopColor="#0071E3" />
+        </linearGradient>
+      </defs>
+      <rect x="12" y="12" width="232" height="232" rx="54" fill="url(#thorChassis)" />
+      <rect
+        x="13"
+        y="13"
+        width="230"
+        height="230"
+        rx="53"
+        stroke="rgba(255,255,255,0.12)"
+        strokeWidth="2"
+      />
+      <rect
+        x={small ? 40 : 46}
+        y={small ? 40 : 44}
+        width={small ? 176 : 164}
+        height={small ? 100 : 92}
+        rx="14"
+        fill="#F5F5F7"
+      />
+      {!small && <rect x="98" y="144" width="60" height="4" rx="2" fill="rgba(255,255,255,0.30)" />}
+      <rect
+        x={small ? 62 : 68}
+        y={small ? 154 : 156}
+        width={small ? 132 : 120}
+        height={small ? 62 : 52}
+        rx="12"
+        fill="url(#thorLower)"
+      />
+    </svg>
+  );
+}
+
+export function Button({
+  label = 'Start Dual-Screen',
+  variant = 'primary',
+  size = 'large',
+  disabled = false,
+  minWidth = 0,
+  leading,
+  onClick,
+  style,
+}: {
+  label?: string;
+  variant?: 'primary' | 'secondary' | 'destructive' | 'plain' | 'link';
+  size?: 'large' | 'regular';
+  disabled?: boolean;
+  minWidth?: number;
+  leading?: React.ReactNode;
+} & { onClick: () => void; style?: React.CSSProperties }) {
+  const dark = useContext(Theme) === 'dark';
+  const c = {
+    accent: 'var(--accent)',
+    onAccent: 'var(--on-accent)',
+    fill2: dark ? 'var(--hover)' : 'var(--surface)',
+    text: 'var(--text-primary)',
+    text2: 'var(--text-secondary)',
+    hairline: 'var(--hairline)',
+    redBg: 'var(--red-bg)',
+    red: 'var(--red)',
+  };
+  const large = size === 'large';
+  const textOnly = variant === 'plain' || variant === 'link';
+  const fills: Record<typeof variant, React.CSSProperties> = {
+    primary: { background: c.accent, color: c.onAccent },
+    secondary: {
+      background: c.fill2,
+      color: c.text,
+      borderWidth: 1,
+      borderStyle: 'solid',
+      borderColor: c.hairline,
+      boxShadow: dark ? 'inset 0 1px 0 rgba(255,255,255,0.04)' : '0 1px 1px rgba(0,0,0,0.04)',
+    },
+    destructive: { background: c.redBg, color: c.red },
+    plain: { color: c.text2 },
+    link: { color: c.accent },
+  };
+  return (
+    <button
+      disabled={disabled}
+      onClick={onClick}
+      style={{
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        gap: 8,
+        flexShrink: 0,
+        boxSizing: 'border-box',
+        height: textOnly ? 'auto' : large ? 38 : 30,
+        minWidth: minWidth || undefined,
+        paddingLeft: textOnly ? 0 : large ? 20 : 12,
+        paddingRight: textOnly ? 0 : large ? 20 : 12,
+        borderRadius: 'var(--radius-button)',
+        opacity: disabled ? 0.4 : 1,
+        ...fills[variant],
+        ...style,
+      }}
+    >
+      {leading}
+      <span
+        style={{
+          fontFamily: 'var(--font-ui)',
+          fontSize: 13,
+          lineHeight: '18px',
+          fontWeight: variant === 'plain' ? 400 : 600,
+          whiteSpace: 'nowrap',
+        }}
+      >
+        {label}
+      </span>
+    </button>
+  );
+}
+
+export function StatusPill({
+  label = 'Ayn Thor · Ready',
+  tone = 'green',
+  live = false,
+  filled = true,
+  style,
+}: {
+  label?: string;
+  tone?: 'green' | 'amber' | 'red' | 'accent' | 'neutral';
+  live?: boolean;
+  filled?: boolean;
+} & { style?: React.CSSProperties }) {
+  const tones = {
+    green: { fg: 'var(--green)', dot: 'var(--green-dot)', bg: 'var(--green-bg)' },
+    amber: { fg: 'var(--amber)', dot: 'var(--amber-dot)', bg: 'var(--amber-bg)' },
+    red: { fg: 'var(--red)', dot: 'var(--red-dot)', bg: 'var(--red-bg)' },
+    accent: { fg: 'var(--accent)', dot: 'var(--accent)', bg: 'var(--accent-soft)' },
+    neutral: { fg: 'var(--text-secondary)', dot: 'var(--text-tertiary)', bg: 'var(--recessed)' },
+  };
+  const c = tones[tone];
+  return (
+    <div
+      style={{
+        display: 'flex',
+        alignItems: 'center',
+        gap: 7,
+        flexShrink: 0,
+        height: 24,
+        paddingLeft: filled ? 10 : 0,
+        paddingRight: filled ? 11 : 0,
+        borderRadius: 'var(--radius-pill)',
+        background: filled ? c.bg : 'transparent',
+        ...style,
+      }}
+    >
+      <div
+        style={{
+          width: 7,
+          height: 7,
+          flexShrink: 0,
+          borderRadius: 'var(--radius-pill)',
+          background: c.dot,
+          boxShadow: live ? `0 0 0 3px ${c.bg}` : 'none',
+        }}
+      />
+      <span
+        style={{
+          fontFamily: 'var(--font-ui)',
+          fontSize: 12,
+          lineHeight: '16px',
+          fontWeight: 600,
+          color: c.fg,
+          whiteSpace: 'nowrap',
+        }}
+      >
+        {label}
+      </span>
+    </div>
+  );
+}
+
+export function Toggle({
+  on = true,
+  disabled = false,
+  onChange,
+  label,
+  style,
+}: {
+  on?: boolean;
+  disabled?: boolean;
+} & { onChange: (value: boolean) => void; label: string; style?: React.CSSProperties }) {
+  const dark = useContext(Theme) === 'dark';
+  const track = on ? 'var(--accent)' : dark ? 'rgba(120, 120, 128, 0.36)' : 'rgba(120, 120, 128, 0.20)';
+  return (
+    <button
+      role="switch"
+      aria-checked={on}
+      aria-label={label}
+      onClick={() => onChange(!on)}
+      disabled={disabled}
+      style={{
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: on ? 'flex-end' : 'flex-start',
+        flexShrink: 0,
+        width: 36,
+        height: 20,
+        padding: 2,
+        boxSizing: 'border-box',
+        borderRadius: 'var(--radius-pill)',
+        background: track,
+        opacity: disabled ? 0.4 : 1,
+        ...style,
+      }}
+    >
+      <div
+        style={{
+          width: 16,
+          height: 16,
+          borderRadius: 'var(--radius-pill)',
+          background: '#FFFFFF',
+          boxShadow: '0 1px 2px rgba(0,0,0,0.20), 0 0 0 0.5px rgba(0,0,0,0.04)',
+        }}
+      />
+    </button>
+  );
+}
+
+export function Segmented({
+  options = ['Companion', 'Preferences', 'Diagnostics'],
+  value = 'Companion',
+  stretch = false,
+  segmentWidth = 0,
+  onChange,
+  disabled,
+  style,
+}: {
+  options?: string[];
+  value?: string;
+  stretch?: boolean;
+  segmentWidth?: number;
+} & { onChange: (value: string) => void; disabled?: boolean; style?: React.CSSProperties }) {
+  const dark = useContext(Theme) === 'dark';
+  const c = {
+    track: 'var(--recessed)',
+    sel: dark ? '#3A3A3F' : 'var(--surface)',
+    text: 'var(--text-primary)',
+    text2: 'var(--text-secondary)',
+  };
+  return (
+    <div
+      style={{
+        display: 'flex',
+        alignItems: 'center',
+        gap: 2,
+        padding: 2,
+        flexShrink: 0,
+        alignSelf: stretch ? 'stretch' : 'auto',
+        borderRadius: 'var(--radius-button)',
+        background: c.track,
+        ...style,
+      }}
+    >
+      {options.map((o) => {
+        const selected = o === value;
+        return (
+          <button
+            disabled={disabled}
+            aria-pressed={selected}
+            onClick={() => onChange(o)}
+            key={o}
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              height: 26,
+              paddingLeft: 14,
+              paddingRight: 14,
+              flexGrow: stretch ? 1 : 0,
+              flexBasis: stretch ? 0 : 'auto',
+              width: segmentWidth || undefined,
+              boxSizing: 'border-box',
+              borderRadius: 6,
+              background: selected ? c.sel : 'transparent',
+              boxShadow: selected
+                ? dark
+                  ? 'inset 0 0.5px 0 rgba(255,255,255,0.10), 0 1px 2px rgba(0,0,0,0.30)'
+                  : '0 1px 2px rgba(0,0,0,0.08), 0 0 0 0.5px rgba(0,0,0,0.04)'
+                : 'none',
+            }}
+          >
+            <span
+              style={{
+                fontFamily: 'var(--font-ui)',
+                fontSize: 12,
+                lineHeight: '16px',
+                fontWeight: selected ? 600 : 500,
+                color: selected ? c.text : c.text2,
+                whiteSpace: 'nowrap',
+              }}
+            >
+              {o}
+            </span>
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+export function TitleBar({
+  section = 'Companion',
+  onChange,
+  disabled,
+  style,
+}: {
+  section?: 'onboarding' | 'Companion' | 'Preferences' | 'Diagnostics';
+} & { onChange: (value: string) => void; disabled?: boolean; style?: React.CSSProperties }) {
+  const text = 'var(--text-primary)';
+  return (
+    <div
+      className="titlebar"
+      style={{
+        display: 'flex',
+        alignItems: 'center',
+        alignSelf: 'stretch',
+        height: 44,
+        flexShrink: 0,
+        ...style,
+      }}
+    >
+      <div
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          gap: 8,
+          width: 138,
+          flexShrink: 0,
+          paddingLeft: 16,
+          boxSizing: 'border-box',
+        }}
+      >
+        <AppIcon size={18} />
+        <span
+          style={{
+            fontFamily: 'var(--font-ui)',
+            fontSize: 13,
+            lineHeight: '18px',
+            fontWeight: 600,
+            color: text,
+            letterSpacing: '-0.005em',
+          }}
+        >
+          ThorDDD
+        </span>
+      </div>
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', flexGrow: 1 }}>
+        {section !== 'onboarding' && (
+          <Segmented disabled={disabled} onChange={onChange} value={section} segmentWidth={104} />
+        )}
+      </div>
+      <div style={{ display: 'flex', alignItems: 'center', width: 138, height: 44, flexShrink: 0 }} />
+    </div>
+  );
+}
+export function Surface({
+  variant = 'group',
+  padding = 0,
+  gap = 0,
+  direction = 'column',
+  children,
+  style,
+}: {
+  variant?: 'hero' | 'group' | 'amber' | 'red';
+  padding?: number;
+  gap?: number;
+  direction?: 'column' | 'row';
+  children?: React.ReactNode;
+} & { style?: React.CSSProperties }) {
+  const dark = useContext(Theme) === 'dark';
+  const fills = dark
+    ? {
+        hero: {
+          background: 'var(--surface)',
+          borderColor: 'var(--hairline)',
+          boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.05), 0 4px 16px rgba(0,0,0,0.32)',
+        },
+        group: {
+          background: 'var(--surface)',
+          borderColor: 'var(--hairline)',
+          boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.04)',
+        },
+        amber: {
+          background: 'var(--amber-bg)',
+          borderColor: 'rgba(255, 159, 10, 0.22)',
+          boxShadow: 'none',
+        },
+        red: { background: 'var(--red-bg)', borderColor: 'rgba(255, 69, 58, 0.22)', boxShadow: 'none' },
+      }
+    : {
+        hero: {
+          background: 'var(--surface)',
+          borderColor: 'var(--hairline)',
+          boxShadow: '0 1px 2px rgba(0,0,0,0.04), 0 4px 16px rgba(0,0,0,0.03)',
+        },
+        group: {
+          background: 'var(--surface)',
+          borderColor: 'var(--hairline)',
+          boxShadow: '0 1px 2px rgba(0,0,0,0.03)',
+        },
+        amber: {
+          background: 'var(--amber-bg)',
+          borderColor: 'rgba(255, 159, 10, 0.24)',
+          boxShadow: 'none',
+        },
+        red: { background: 'var(--red-bg)', borderColor: 'rgba(255, 59, 48, 0.20)', boxShadow: 'none' },
+      };
+  return (
+    <div
+      style={{
+        display: 'flex',
+        flexDirection: direction,
+        gap,
+        padding,
+        alignSelf: 'stretch',
+        boxSizing: 'border-box',
+        overflow: 'clip',
+        borderRadius: variant === 'hero' ? 'var(--radius-hero)' : 'var(--radius-group)',
+        borderWidth: 1,
+        borderStyle: 'solid',
+        ...fills[variant],
+        ...style,
+      }}
+    >
+      {children}
+    </div>
+  );
+}
+
+export function PrefRow({
+  label = 'Auto-dock when plugged in',
+  subtitle = '',
+  divider = false,
+  disabled = false,
+  trailing,
+  leading,
+  dividerInset = leading ? 52 : 16,
+  style,
+}: {
+  label?: string;
+  subtitle?: string;
+  divider?: boolean;
+  disabled?: boolean;
+  trailing?: React.ReactNode;
+  leading?: React.ReactNode;
+  dividerInset?: number;
+} & { style?: React.CSSProperties }) {
+  const c = { text: 'var(--text-primary)', text2: 'var(--text-secondary)', sep: 'var(--separator)' };
+  return (
+    <div
+      style={{
+        position: 'relative',
+        display: 'flex',
+        alignItems: 'center',
+        gap: 12,
+        alignSelf: 'stretch',
+        flexShrink: 0,
+        height: subtitle ? 56 : 44,
+        paddingLeft: 16,
+        paddingRight: 16,
+        boxSizing: 'border-box',
+        opacity: disabled ? 0.4 : 1,
+        ...style,
+      }}
+    >
+      {divider && (
+        <div
+          style={{
+            position: 'absolute',
+            left: dividerInset,
+            right: 0,
+            top: 0,
+            height: 1,
+            background: c.sep,
+          }}
+        />
+      )}
+      {leading}
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 1, flexGrow: 1, minWidth: 0 }}>
+        <span
+          style={{
+            fontFamily: 'var(--font-ui)',
+            fontSize: 13,
+            lineHeight: '18px',
+            fontWeight: 500,
+            color: c.text,
+            whiteSpace: 'nowrap',
+          }}
+        >
+          {label}
+        </span>
+        {subtitle && (
+          <span
+            style={{
+              fontFamily: 'var(--font-ui)',
+              fontSize: 12,
+              lineHeight: '16px',
+              fontWeight: 400,
+              color: c.text2,
+              whiteSpace: 'nowrap',
+            }}
+          >
+            {subtitle}
+          </span>
+        )}
+      </div>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>{trailing}</div>
+    </div>
+  );
+}
+
+export function ValueControl({
+  label = 'Maximum 99M',
+  variant = 'popup',
+  width = 0,
+  options,
+  onChange,
+  name,
+  style,
+}: {
+  label?: string;
+  variant?: 'popup' | 'disclosure' | 'field' | 'kbd';
+  width?: number;
+} & {
+  options?: string[];
+  onChange?: (value: string) => void;
+  name?: string;
+  style?: React.CSSProperties;
+}) {
+  const dark = useContext(Theme) === 'dark';
+  const c = {
+    text: 'var(--text-primary)',
+    text2: 'var(--text-secondary)',
+    text3: 'var(--text-tertiary)',
+    btn: dark ? 'var(--hover)' : 'var(--surface)',
+    well: dark ? 'var(--recessed)' : 'var(--canvas)',
+    hairline: 'var(--hairline)',
+  };
+  const isKbd = variant === 'kbd';
+  const boxed = variant !== 'disclosure';
+  return (
+    <div
+      className="control"
+      style={{
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: variant === 'field' ? 'flex-end' : 'space-between',
+        gap: variant === 'disclosure' ? 4 : 8,
+        flexShrink: 0,
+        width: width || undefined,
+        height: isKbd ? 20 : 26,
+        paddingLeft: !boxed ? 0 : isKbd ? 6 : 10,
+        paddingRight: !boxed ? 0 : isKbd ? 6 : variant === 'popup' ? 6 : 10,
+        boxSizing: 'border-box',
+        borderRadius: isKbd ? 5 : 'var(--radius-input)',
+        background: !boxed ? 'transparent' : variant === 'popup' ? c.btn : c.well,
+        borderWidth: boxed ? 1 : 0,
+        borderStyle: 'solid',
+        borderColor: c.hairline,
+        boxShadow: isKbd
+          ? `inset 0 -1px 0 ${c.hairline}`
+          : variant === 'popup' && !dark
+            ? '0 1px 1px rgba(0,0,0,0.04)'
+            : 'none',
+        ...style,
+      }}
+    >
+      <span
+        style={{
+          fontFamily: variant === 'field' || isKbd ? 'var(--font-mono)' : 'var(--font-ui)',
+          fontSize: isKbd ? 11 : variant === 'field' ? 12 : 13,
+          lineHeight: isKbd ? '14px' : '18px',
+          fontWeight: isKbd ? 600 : 400,
+          color: variant === 'disclosure' ? c.text2 : c.text,
+          whiteSpace: 'nowrap',
+        }}
+      >
+        {variant === 'field' ? (
+          <input
+            key={label}
+            aria-label={name}
+            inputMode="numeric"
+            defaultValue={label}
+            onBlur={(e) => {
+              const input = e.currentTarget;
+              if (input.value !== label && /^\d+$/.test(input.value)) onChange?.(input.value);
+              input.value = label;
+            }}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') e.currentTarget.blur();
+              if (e.key === 'Escape') {
+                e.currentTarget.value = label;
+                e.currentTarget.blur();
+              }
+            }}
+          />
+        ) : (
+          label
+        )}
+      </span>
+      {variant === 'popup' && (
+        <svg width="14" height="14" viewBox="0 0 14 14" fill="none">
+          <path
+            d="M4.5 5.5L7 3L9.5 5.5M4.5 8.5L7 11L9.5 8.5"
+            stroke={c.text2}
+            strokeWidth="1.3"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        </svg>
+      )}
+      {variant === 'disclosure' && (
+        <svg width="12" height="12" viewBox="0 0 12 12" fill="none">
+          <path
+            d="M4.5 2.5L8 6L4.5 9.5"
+            stroke={c.text3}
+            strokeWidth="1.4"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        </svg>
+      )}
+      {options && (
+        <select aria-label={name} value={label} onChange={(e) => onChange?.(e.target.value)}>
+          {options.map((o) => (
+            <option key={o}>{o}</option>
+          ))}
+        </select>
+      )}
+    </div>
+  );
+}

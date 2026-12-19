@@ -13,11 +13,28 @@
   "scripts": {
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "test:watch": "vitest"
+    "test:watch": "vitest",
+    "build": "vite build && node scripts/build.mjs",
+    "capture:demo": "npm run build && node scripts/verify.mjs --capture-demo",
+    "self-test": "node scripts/verify.mjs --self-test",
+    "icons": "node scripts/icons.mjs",
+    "test:desktop": "npm run build && node scripts/verify.mjs --smoke"
   },
   "devDependencies": {
+    "@resvg/resvg-js": "^2.6.2",
     "@types/node": "^22.13.0",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "electron": "^42.11.18",
+    "esbuild": "^0.28.2",
+    "prettier": "^3.10.3",
     "typescript": "^5.7.3",
-    "vitest": "^3.0.7"
-  }
+    "vite": "^7.3.8",
+    "vitest": "^4.1.12"
+  },
+  "dependencies": {
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "main": "dist-electron/main/index.cjs"
 }
