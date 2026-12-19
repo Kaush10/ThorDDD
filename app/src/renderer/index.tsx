@@ -3,7 +3,7 @@ import { createRoot } from 'react-dom/client';
 import type { AppBootstrapPayload, ThorSettings } from '../core/types';
 import { applyPresetToSettings, inferMatchingPreset } from '../core/presets';
 import { parseBoard, type Board } from '../shared';
-import { companionBoard, fixture, presetId, type UI } from './model';
+import { companionBoard, fixture, presetId, safeCall, subscribeToBridge, type UI } from './model';
 import { Theme, TitleBar } from './kit';
 import { Companion } from './Companion';
 import { Preferences } from './Preferences';
@@ -20,7 +20,6 @@ declare global {
 const query = new URLSearchParams(location.search);
 const demo = query.has('demo') ? parseBoard(query.get('demo')) : null;
 const theme = query.get('theme') === 'dark' ? 'dark' : 'light';
-const api = window.thorddd;
 function App({ initial }: { initial: AppBootstrapPayload }) {
   const [data, set] = useState(initial);
   const [route, go] = useState<Board>(
@@ -49,18 +48,7 @@ function App({ initial }: { initial: AppBootstrapPayload }) {
       );
       return;
     }
-    const off = [
-      api.onStateChange((snapshot) => set((d) => ({ ...d, snapshot }))),
-      api.onSettingsChange((settings) => set((d) => ({ ...d, settings }))),
-      api.onThemeChange((resolvedTheme) => set((d) => ({ ...d, resolvedTheme }))),
-      api.onDisplaysChanged((monitors) => set((d) => ({ ...d, monitors }))),
-      api.onLogsAppend((logs) =>
-        set((d) => ({ ...d, recentLogs: d.recentLogs.concat(logs).slice(-1000) })),
-      ),
-    ];
-    // Reconcile any events between bootstrap and subscription.
-    void api.getInitialState().then(set);
-    return () => off.forEach((unsubscribe) => unsubscribe());
+    return subscribeToBridge(window.thorddd, set);
   }, []);
   // Only a new approval request should advance setup after the user goes Back.
   useEffect(() => {
@@ -77,7 +65,7 @@ function App({ initial }: { initial: AppBootstrapPayload }) {
       snapshot.state === 'ActiveSession' ||
       (route !== 'onboarding-1' && snapshot.state === 'Connecting')
     ) {
-      void api.completeOnboarding();
+      safeCall(() => window.thorddd?.completeOnboarding());
       go('ready');
     }
   }, [route, snapshot.state, setup]);
@@ -91,7 +79,9 @@ function App({ initial }: { initial: AppBootstrapPayload }) {
           snapshot: fixture(next, d.resolvedTheme, d.settings).snapshot,
           demoState: next,
         }));
-      if (!demo && next.startsWith('onboarding') && !setup) void api.reopenOnboarding();
+      if (!demo && next.startsWith('onboarding') && !setup) {
+        safeCall(() => window.thorddd?.reopenOnboarding());
+      }
       if (
         !demo &&
         next === 'onboarding-2' &&
@@ -103,7 +93,7 @@ function App({ initial }: { initial: AppBootstrapPayload }) {
     },
     update: (patch) => {
       if (!demo) {
-        void api.updateSettings(patch);
+        safeCall(() => window.thorddd?.updateSettings(patch));
         return;
       }
       const stream = { ...settings.stream, ...patch.stream };
@@ -123,7 +113,7 @@ function App({ initial }: { initial: AppBootstrapPayload }) {
     preset: (name) => {
       const id = presetId(name);
       if (demo) set((d) => ({ ...d, settings: applyPresetToSettings(d.settings, id) }));
-      else void api.applyPreset(id);
+      else safeCall(() => window.thorddd?.applyPreset(id));
     },
   };
   const tray = board.startsWith('tray-');
@@ -163,7 +153,11 @@ function App({ initial }: { initial: AppBootstrapPayload }) {
   );
 }
 async function mount() {
-  const initial = demo ? fixture(demo, theme, __DEMO_DEFAULTS__) : await api.getInitialState();
-  createRoot(document.getElementById('root')!).render(<App initial={initial} />);
+  const rootEl = document.getElementById('root');
+  if (!rootEl) return;
+  const bridge = window.thorddd;
+  if (!demo && !bridge) return;
+  const initial = demo ? fixture(demo, theme, __DEMO_DEFAULTS__) : await bridge.getInitialState();
+  createRoot(rootEl).render(<App initial={initial} />);
 }
-void mount();
+void mount().catch(() => {});

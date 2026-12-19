@@ -6,9 +6,13 @@ export function createBridge(ipc: Pick<IpcRenderer, 'invoke' | 'on' | 'removeLis
   }
   function subscribe<K extends keyof Events>(key: K) {
     return (listener: (value: Events[K]) => void) => {
+      if (typeof listener !== 'function') return () => {};
+      let active = true;
       const receive = (_: unknown, value: Events[K]) => listener(value);
       ipc.on('thor:' + key, receive);
       return () => {
+        if (!active) return;
+        active = false;
         ipc.removeListener('thor:' + key, receive);
       };
     };

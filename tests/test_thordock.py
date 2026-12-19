@@ -1,6 +1,7 @@
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 import time
 import unittest
@@ -777,6 +778,160 @@ class ThorDockReliabilityTests(ThorDockTestBase):
             self.assertTrue(
                 _is_pid_alive(unrelated.pid),
                 "Teardown killed an unrelated scrcpy.exe process instead of only tracked PIDs!",
+            )
+        finally:
+            _kill_pid_tree(unrelated.pid)
+            unrelated.wait(timeout=5)
+
+    def test_24_launch_scrcpy_commandlinetoargvw_quoting(self):
+        sb = self.create_sandbox(scenario={"adb_devices": "THOR_001:device"})
+        ps_script = sb["app_dir"] / "scripts" / "launch-scrcpy.ps1"
+        scrcpy_exe = sb["bin_dir"] / "scrcpy.exe"
+        adb_exe = sb["bin_dir"] / "adb.exe"
+
+        tricky_title = r'Thor "Top" \dir' + "\\"
+        tricky_serial = 'SER"NOSPACE'
+        env = self.build_env(
+            sb,
+            extra_env={
+                "THORDOCK_SCRCPY": str(scrcpy_exe),
+                "THORDOCK_ADB_PATH": str(adb_exe),
+                "THORDOCK_ACTIVE_SERIAL": tricky_serial,
+                "THORDOCK_DISPLAY_ID": "0",
+                "THORDOCK_WIN_TITLE": tricky_title,
+                "THORDOCK_WIN_Y": "0",
+                "THORDOCK_BITRATE": "48M",
+                "THORDOCK_AUDIO_CODEC": "opus",
+                "THORDOCK_NO_AUDIO": "0",
+                "THORDOCK_ENABLE_GAMEPAD": "0",
+            },
+        )
+        res = subprocess.run(
+            [
+                "powershell.exe",
+                "-NoProfile",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-File",
+                str(ps_script),
+            ],
+            capture_output=True,
+            text=True,
+            env=env,
+            timeout=15,
+        )
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        launched_pid = int(res.stdout.strip().splitlines()[-1])
+        try:
+            deadline = time.time() + 5.0
+            scrcpy_events = []
+            while time.time() < deadline:
+                scrcpy_events = [e for e in self.read_events(sb) if e["tool"] == "scrcpy"]
+                if scrcpy_events:
+                    break
+                time.sleep(0.05)
+            self.assertTrue(scrcpy_events, "Mock scrcpy never logged its launch arguments")
+            args = scrcpy_events[0]["args"]
+            self.assertIn(f"--serial={tricky_serial}", args, f"Quote-without-whitespace corrupted: {args}")
+            self.assertIn(f"--window-title={tricky_title}", args, f"Trailing backslash/quote corrupted: {args}")
+            self.assertIn("--fullscreen", args, f"Subsequent flags swallowed by broken quoting: {args}")
+        finally:
+            _kill_pid_tree(launched_pid)
+
+    def test_25_watchdog_quoting_pid_reuse_guard_and_display_id_validation(self):
+        sb = self.create_sandbox(scenario={"adb_devices": "THOR_001:device"})
+        watchdog_ps = sb["app_dir"] / "scripts" / "cleanup-watchdog.ps1"
+
+        # Part A: Verify Quote-Arg in cleanup-watchdog.ps1 follows Windows CommandLineToArgvW rules
+        ps_quote_check = (
+            "$src = Get-Content -LiteralPath $env:WD_SCRIPT -Raw; "
+            "$m = [regex]::Match($src, 'function Quote-Arg[\\s\\S]*?\\r?\\n\\}'); "
+            "if (-not $m.Success) { throw 'Quote-Arg not found' }; "
+            "Invoke-Expression $m.Value; "
+            "$cases = @('', 'plain', 'C:\\My Dir\\', 'a\"b', 'a\\\"b\\'); "
+            "$cases | ForEach-Object { Quote-Arg $_ }"
+        )
+        env_q = self.build_env(sb, extra_env={"WD_SCRIPT": str(watchdog_ps)})
+        res_q = subprocess.run(
+            ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", ps_quote_check],
+            capture_output=True,
+            text=True,
+            env=env_q,
+            timeout=15,
+        )
+        self.assertEqual(res_q.returncode, 0, res_q.stdout + res_q.stderr)
+        quoted_lines = res_q.stdout.splitlines()
+        self.assertEqual(len(quoted_lines), 5, quoted_lines)
+        self.assertEqual(quoted_lines[0], '""')
+        self.assertEqual(quoted_lines[2], r'"C:\My Dir\\"')
+        self.assertEqual(quoted_lines[3], r'"a\"b"')
+        self.assertEqual(quoted_lines[4], r'"a\\\"b\\"')
+
+        # Part B: Verify watchdog does NOT kill a reused non-scrcpy PID and sanitizes invalid BOTTOM_DISPLAY_ID
+        unrelated = subprocess.Popen(
+            [sys.executable, "-c", "import time; time.sleep(20)"],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        self._spawned_procs.append(unrelated)
+        short_parent = subprocess.Popen(
+            [sys.executable, "-c", "import time; time.sleep(0.2)"],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        self._spawned_procs.append(short_parent)
+
+        state_file = sb["root"] / "watchdog_state.txt"
+        done_file = sb["root"] / "watchdog_done.flag"
+        state_file.write_text(
+            "\n".join(
+                [
+                    f"TOP_PID={unrelated.pid}",
+                    "ANDROID_MODIFIED=1",
+                    f"ADB_PATH={sb['bin_dir'] / 'adb.exe'}",
+                    "ACTIVE_SERIAL=THOR_001",
+                    "BOTTOM_DISPLAY_ID=4;evil",
+                    "VD_CREATED=0",
+                ]
+            ),
+            encoding="utf-8",
+        )
+
+        try:
+            res_w = subprocess.run(
+                [
+                    "powershell.exe",
+                    "-NoProfile",
+                    "-ExecutionPolicy",
+                    "Bypass",
+                    "-File",
+                    str(watchdog_ps),
+                    "-WatchParentPid",
+                    str(short_parent.pid),
+                    "-StateFile",
+                    str(state_file),
+                    "-DoneFile",
+                    str(done_file),
+                ],
+                capture_output=True,
+                text=True,
+                env=self.build_env(sb),
+                timeout=15,
+            )
+            self.assertEqual(res_w.returncode, 0, res_w.stdout + res_w.stderr)
+            self.assertTrue(
+                _is_pid_alive(unrelated.pid),
+                "Watchdog blindly killed an unrelated non-scrcpy process via PID reuse!",
+            )
+            adb_events = [e["args"] for e in self.read_events(sb) if e["tool"] == "adb"]
+            joined_adb = [" ".join(a) for a in adb_events]
+            self.assertTrue(
+                any("wm size reset -d 4" in line for line in joined_adb),
+                f"Watchdog did not sanitize invalid BOTTOM_DISPLAY_ID to 4: {joined_adb}",
+            )
+            self.assertFalse(
+                any("4;evil" in line for line in joined_adb),
+                f"Watchdog passed unsanitized BOTTOM_DISPLAY_ID to adb: {joined_adb}",
             )
         finally:
             _kill_pid_tree(unrelated.pid)

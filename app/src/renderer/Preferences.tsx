@@ -1,8 +1,18 @@
-import { QUALITY_PRESET_MAP } from '../core/presets';
 import type { ThemePreference } from '../core/types';
 import { Keys } from './Companion';
 import { Button, PrefRow, Segmented, Surface, Toggle, ValueControl } from './kit';
-import { audio, presets, resolution, targets, type UI } from './model';
+import {
+  audio,
+  presets,
+  resolution,
+  resolveAudioCodec,
+  resolveAudioLabel,
+  resolveMonitorNumber,
+  resolvePresetLabel,
+  resolveThemeLabel,
+  targets,
+  type UI,
+} from './model';
 
 const icons = [
   <svg
@@ -135,7 +145,7 @@ function Displays({ ui }: { ui: UI }) {
           {[top, bottom].map((m, i) => (
             <div key={i} className="column">
               <b>
-                {monitors.indexOf(m) + 1} · {i ? 'Bottom' : 'Top screen'}
+                {resolveMonitorNumber(monitors, m, i)} · {i ? 'Bottom' : 'Top screen'}
               </b>
               <code>{resolution(m)}</code>
             </div>
@@ -243,7 +253,7 @@ function Video({ ui }: { ui: UI }) {
       <h2>Quality preset</h2>
       <Segmented
         options={presets}
-        value={QUALITY_PRESET_MAP[preset].label}
+        value={resolvePresetLabel(preset)}
         stretch
         onChange={ui.preset}
       />
@@ -288,17 +298,12 @@ function Video({ ui }: { ui: UI }) {
             <ValueControl
               name="Audio"
               width={120}
-              label={audio[v.audioCodec]}
+              label={resolveAudioLabel(v.audioCodec)}
               options={Object.values(audio)}
-              onChange={(name) =>
-                update({
-                  stream: {
-                    audioCodec: (Object.keys(audio) as (keyof typeof audio)[]).find(
-                      (key) => audio[key] === name,
-                    ),
-                  },
-                })
-              }
+              onChange={(name) => {
+                const audioCodec = resolveAudioCodec(name);
+                if (audioCodec) update({ stream: { audioCodec } });
+              }}
             />
           }
         />
@@ -365,7 +370,7 @@ function General({ ui }: { ui: UI }) {
           trailing={
             <Segmented
               options={['System', 'Light', 'Dark']}
-              value={g.theme[0]!.toUpperCase() + g.theme.slice(1)}
+              value={resolveThemeLabel(g.theme)}
               segmentWidth={72}
               onChange={(name) => update({ general: { theme: name.toLowerCase() as ThemePreference } })}
             />

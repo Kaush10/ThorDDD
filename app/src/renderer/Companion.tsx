@@ -1,9 +1,18 @@
-import { useEffect, useState } from 'react';
-import { QUALITY_PRESET_MAP } from '../core/presets';
+import { useEffect, useRef, useState } from 'react';
 import { elapsed } from '../shared';
 import { Button, PrefRow, StatusPill, Surface, Toggle, ValueControl } from './kit';
 import { ThorPlate } from './ThorPlate';
-import { audio, presets, resolution, targets, type UI } from './model';
+import {
+  presets,
+  recoveryBannerKey,
+  resolution,
+  resolveAudioLabel,
+  resolvePresetLabel,
+  runCompanionRetry,
+  safeCall,
+  targets,
+  type UI,
+} from './model';
 
 export function Keys() {
   return (
@@ -30,28 +39,30 @@ export function Companion({ ui }: { ui: UI }) {
     go,
     isDemoMode: demo,
   } = ui;
-  const [dismissed, dismiss] = useState(false);
+  const [dismissedKey, setDismissedKey] = useState<string | null>(null);
+  const retrying = useRef(false);
   const waiting = board === 'waiting';
   const ready = board === 'ready';
   const approval = board === 'unauthorized';
   const session = s.state === 'ActiveSession' ? s.session : null;
   const error = s.state === 'Error' ? s.error : null;
   const recovery = s.state === 'WaitingForDevice' ? s.pendingRecovery : null;
+  const recoveryKey = recoveryBannerKey(recovery, demo);
+  const dismissed = recoveryKey !== null && dismissedKey === recoveryKey;
   const banner = waiting && !dismissed && (demo || recovery?.pendingAndroidRestore);
   const device = session?.device ?? ('device' in s ? s.device : null);
   const running = s.state === 'Docking' || s.state === 'CleaningUp';
   const codec = v.videoCodec === 'h264' ? 'H.264' : 'H.265';
-  const sound = v.audioCodec === 'none' ? 'Audio off' : audio[v.audioCodec] + ' audio';
+  const sound = v.audioCodec === 'none' ? 'Audio off' : resolveAudioLabel(v.audioCodec) + ' audio';
   const desktop = session?.virtualDesktopActive ?? v.useVirtualDesktop;
-  const quality = QUALITY_PRESET_MAP[preset].label;
+  const quality = resolvePresetLabel(preset);
   const rate = session?.effectiveBitrates;
-  const retry = async () => {
-    if (demo) return go('ready');
-    if (s.state === 'Error' && (!s.toolHealth?.ok || error?.code === 'ADB_SERVER_FAILED'))
-      return window.thorddd.recheckTools();
-    await window.thorddd.dismissError();
-    if (error?.code === 'SCRCPY_CRASHED' || error?.code === 'SCRCPY_LAUNCH_FAILED')
-      await window.thorddd.startDock();
+  const retry = () => {
+    if (demo) {
+      go('ready');
+      return;
+    }
+    void runCompanionRetry(s, window.thorddd, retrying);
   };
   return (
     <main className="column">
@@ -82,7 +93,7 @@ export function Companion({ ui }: { ui: UI }) {
               soon as you plug in.
             </span>
           </div>
-          <Button label="Dismiss" variant="plain" onClick={() => dismiss(true)} />
+          <Button label="Dismiss" variant="plain" onClick={() => setDismissedKey(recoveryKey)} />
         </Surface>
       )}
       <Surface variant="hero" direction="row" style={{ flexGrow: 1, minHeight: 0 }}>
@@ -199,7 +210,7 @@ export function Companion({ ui }: { ui: UI }) {
                   label="Check Again"
                   variant="secondary"
                   minWidth={210}
-                  onClick={() => (demo ? go('ready') : window.thorddd.pollDevicesOnce())}
+                  onClick={() => (demo ? go('ready') : safeCall(() => window.thorddd?.pollDevicesOnce()))}
                 />
                 <span style={{ width: 300 }}>
                   No prompt? Replug USB, or turn USB debugging off and on again in Developer options.
@@ -211,7 +222,7 @@ export function Companion({ ui }: { ui: UI }) {
                   label="End Session"
                   variant="destructive"
                   minWidth={210}
-                  onClick={() => (demo ? go('ready') : window.thorddd.stopSession())}
+                  onClick={() => (demo ? go('ready') : safeCall(() => window.thorddd?.stopSession()))}
                 />
                 <div className="row" style={{ gap: 4 }}>
                   <span style={{ paddingRight: 2 }}>Press</span>
@@ -228,7 +239,7 @@ export function Companion({ ui }: { ui: UI }) {
                     (s.state === 'Connecting' && s.pendingRecovery?.pendingAndroidRestore)
                   }
                   minWidth={210}
-                  onClick={() => (demo ? go('active') : window.thorddd.startDock())}
+                  onClick={() => (demo ? go('active') : safeCall(() => window.thorddd?.startDock()))}
                 />
                 {waiting ? (
                   <button className="help" onClick={() => go('onboarding-2')}>
