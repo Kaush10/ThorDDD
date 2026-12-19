@@ -4,10 +4,16 @@ import type { LogEntry, LogLevel, LogScope, ToolHealthReport, WindowsMonitorInfo
 
 export type LogAppendListener = (entries: LogEntry[]) => void;
 
-const USER_PATH_PATTERN = /([A-Za-z]:\\Users\\)([^\\/\r\n]+)/gi;
+const DEFAULT_LOG_CAPACITY = 1000;
+const WINDOWS_USER_PATH_PATTERN =
+  /([A-Za-z]:(?:\\\\|\\|\/)Users(?:\\\\|\\|\/))([^\\/\r\n\s"'`}\]),;]+)/gi;
+const POSIX_USER_PATH_PATTERN =
+  /(?<![A-Za-z0-9_:])(\/(?:[Uu]sers|home)\/)([^\\/\r\n\s"'`}\]),;]+)/g;
 
 export function sanitizeDiagnosticText(input: string): string {
-  return input.replace(USER_PATH_PATTERN, '$1<user>');
+  return input
+    .replace(WINDOWS_USER_PATH_PATTERN, '$1<user>')
+    .replace(POSIX_USER_PATH_PATTERN, '$1<user>');
 }
 
 export class LogBuffer {
@@ -18,7 +24,11 @@ export class LogBuffer {
   private readonly listeners = new Set<LogAppendListener>();
 
   constructor(options?: { capacity?: number; clock?: Clock }) {
-    this.capacity = Math.max(1, options?.capacity ?? 1000);
+    const requestedCapacity = options?.capacity;
+    this.capacity =
+      typeof requestedCapacity === 'number' && Number.isFinite(requestedCapacity)
+        ? Math.max(1, Math.floor(requestedCapacity))
+        : DEFAULT_LOG_CAPACITY;
     this.clock = options?.clock ?? new SystemClock();
   }
 
@@ -40,8 +50,12 @@ export class LogBuffer {
     if (this.entries.length > this.capacity) {
       this.entries.splice(0, this.entries.length - this.capacity);
     }
-    for (const listener of this.listeners) {
-      listener([entry]);
+    for (const listener of [...this.listeners]) {
+      try {
+        listener([entry]);
+      } catch {
+        // Isolate subscriber errors so logging never breaks ADB/cleanup paths
+      }
     }
     return entry;
   }

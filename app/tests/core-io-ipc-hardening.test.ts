@@ -1,0 +1,445 @@
+import fsPromises from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { describe, expect, it, vi } from 'vitest';
+import type { BrowserWindow } from 'electron';
+import {
+  AdbClient,
+  buildBundledToolPaths,
+  DEFAULT_VIRTUAL_DESKTOP_NAME,
+  FakeClock,
+  FakeCommandRunner,
+  isValidSessionJournal,
+  LogBuffer,
+  NodeFileSystemPort,
+  parseCurrentDesktopResult,
+  sanitizeDiagnosticText,
+  SleepAbortedError,
+  SystemClock,
+  VirtualDesktopManager,
+  type SessionJournal,
+} from '../src/core';
+import type { Commands } from '../src/shared';
+
+function makeValidJournal(overrides: Partial<SessionJournal> = {}): SessionJournal {
+  return {
+    schemaVersion: 1,
+    sessionId: 'session-1',
+    dirty: true,
+    pendingAndroidRestore: true,
+    pendingDesktopCleanup: false,
+    deviceSerial: 'THOR2026A01',
+    bottomDisplayId: 4,
+    originalStayOnValue: 0,
+    appliedOverrides: { width: 720, height: 1920, density: 200 },
+    scrcpyPids: { top: 1001, bottom: 1002 },
+    virtualDesktop: { enabled: true, createdName: 'ThorDDD', originalIndex: 0 },
+    createdAt: '2026-12-19T00:00:00.000Z',
+    updatedAt: '2026-12-19T00:00:00.000Z',
+    ...overrides,
+  };
+}
+
+describe('Core I/O, Parsers, Journal, LogBuffer, IPC & Self-Test Hardening', () => {
+  it('SystemClock.sleep guards NaN, Infinity, and negative values while honoring AbortSignal', async () => {
+    const clock = new SystemClock();
+    await expect(clock.sleep(Number.NaN)).resolves.toBeUndefined();
+    await expect(clock.sleep(Number.POSITIVE_INFINITY)).resolves.toBeUndefined();
+    await expect(clock.sleep(Number.NEGATIVE_INFINITY)).resolves.toBeUndefined();
+    await expect(clock.sleep(0)).resolves.toBeUndefined();
+    await expect(clock.sleep(-50)).resolves.toBeUndefined();
+
+    const controller = new AbortController();
+    controller.abort();
+    await expect(clock.sleep(Number.NaN, controller.signal)).rejects.toThrow(SleepAbortedError);
+  });
+
+  it('NodeFileSystemPort.writeFileAtomic retries transient Windows rename locks and cleans up temp files on close/rename failure', async () => {
+    const tempDir = await fsPromises.mkdtemp(path.join(os.tmpdir(), 'thorddd-w4-io-'));
+    try {
+      const targetFile = path.join(tempDir, 'state.json');
+      const clock = new FakeClock({ instantSleep: true });
+      const nodeFs = new NodeFileSystemPort({
+        clock,
+        renameMaxAttempts: 4,
+        renameBaseDelayMs: 25,
+      });
+
+      // 1. Transient EPERM then EBUSY then success
+      const realRename = fsPromises.rename.bind(fsPromises);
+      let renameCalls = 0;
+      const renameSpy = vi.spyOn(fsPromises, 'rename').mockImplementation(async (oldP, newP) => {
+        renameCalls += 1;
+        if (renameCalls === 1) {
+          throw Object.assign(new Error('operation not permitted'), { code: 'EPERM' });
+        }
+        if (renameCalls === 2) {
+          throw Object.assign(new Error('resource busy'), { code: 'EBUSY' });
+        }
+        return realRename(oldP, newP);
+      });
+
+      const startNow = clock.now();
+      await nodeFs.writeFileAtomic(targetFile, '{"ok":true}\n');
+      expect(renameCalls).toBe(3);
+      // 25ms + 50ms exponential backoff
+      expect(clock.now() - startNow).toBe(75);
+      expect(await fsPromises.readFile(targetFile, 'utf8')).toBe('{"ok":true}\n');
+      renameSpy.mockRestore();
+
+      // 2. Exhausted EACCES retries must unlink temp file and rethrow
+      const alwaysEacces = vi.spyOn(fsPromises, 'rename').mockImplementation(async () => {
+        throw Object.assign(new Error('permission denied'), { code: 'EACCES' });
+      });
+      await expect(nodeFs.writeFileAtomic(targetFile, '{"fail":1}\n')).rejects.toThrow(
+        'permission denied',
+      );
+      expect(alwaysEacces).toHaveBeenCalledTimes(4);
+      alwaysEacces.mockRestore();
+      expect((await fsPromises.readdir(tempDir)).filter((f) => f.includes('.tmp.'))).toEqual([]);
+
+      // 3. handle.close() throwing must still unlink temp file
+      const realOpen = fsPromises.open.bind(fsPromises);
+      const openSpy = vi.spyOn(fsPromises, 'open').mockImplementation(async (...args) => {
+        const handle = await realOpen(...args);
+        const origClose = handle.close.bind(handle);
+        vi.spyOn(handle, 'close').mockImplementationOnce(async () => {
+          await origClose();
+          throw new Error('simulated close failure');
+        });
+        return handle;
+      });
+      await expect(nodeFs.writeFileAtomic(targetFile, '{"closeFail":true}\n')).rejects.toThrow(
+        'simulated close failure',
+      );
+      openSpy.mockRestore();
+      expect((await fsPromises.readdir(tempDir)).filter((f) => f.includes('.tmp.'))).toEqual([]);
+    } finally {
+      await fsPromises.rm(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  it('isValidSessionJournal enforces finite safe integer bounds and non-empty serial when dirty', () => {
+    expect(isValidSessionJournal(makeValidJournal())).toBe(true);
+    expect(isValidSessionJournal(makeValidJournal({ dirty: false, deviceSerial: '' }))).toBe(true);
+
+    const invalidCases: unknown[] = [
+      makeValidJournal({ bottomDisplayId: -1 }),
+      makeValidJournal({ bottomDisplayId: 1.5 }),
+      makeValidJournal({ originalStayOnValue: Number.NaN }),
+      makeValidJournal({ originalStayOnValue: Number.POSITIVE_INFINITY }),
+      makeValidJournal({ originalStayOnValue: -1 }),
+      makeValidJournal({ appliedOverrides: { width: 0, height: 1920, density: 200 } }),
+      makeValidJournal({ appliedOverrides: { width: 720, height: -10, density: 200 } }),
+      makeValidJournal({ appliedOverrides: { width: 720, height: 1920, density: Number.NaN } }),
+      makeValidJournal({ scrcpyPids: { top: 0 } }),
+      makeValidJournal({ scrcpyPids: { bottom: -42 } }),
+      makeValidJournal({ scrcpyPids: { top: 12.34 } }),
+      makeValidJournal({ virtualDesktop: { enabled: true, originalIndex: -1 } }),
+      makeValidJournal({ virtualDesktop: { enabled: true, originalIndex: 1.5 } }),
+      makeValidJournal({ dirty: true, deviceSerial: '' }),
+      makeValidJournal({ dirty: true, deviceSerial: '   ' }),
+    ];
+
+    for (const candidate of invalidCases) {
+      expect(isValidSessionJournal(candidate)).toBe(false);
+    }
+  });
+
+  it('VirtualDesktopManager allows desktops named Error/Failed, rejects COM errors on cleanup stdout, and sanitizes desktopName', async () => {
+    expect(
+      parseCurrentDesktopResult({
+        exitCode: 0,
+        stdout: "Current desktop: 'Error Triage' (desktop number 2)\n",
+        stderr: '',
+        timedOut: false,
+        durationMs: 5,
+      }),
+    ).toEqual({ ok: true, index: 2 });
+
+    expect(
+      parseCurrentDesktopResult({
+        exitCode: 0,
+        stdout: "Current desktop: 'Build Failed' (desktop number 1)\n",
+        stderr: '',
+        timedOut: false,
+        durationMs: 5,
+      }),
+    ).toEqual({ ok: true, index: 1 });
+
+    expect(
+      parseCurrentDesktopResult({
+        exitCode: 0,
+        stdout: 'System.Runtime.InteropServices.COMException: Access denied\n',
+        stderr: '',
+        timedOut: false,
+        durationMs: 5,
+      }),
+    ).toEqual({ ok: false, index: 0 });
+
+    const tools = buildBundledToolPaths('C:\\ThorDDD\\bin');
+    const clock = new FakeClock({ instantSleep: true });
+    const runner = new FakeCommandRunner({ clock });
+
+    runner.onExec(
+      (c) => c.args[0] === '/GetCurrentDesktop',
+      () => ({ exitCode: 0, stdout: "Current desktop: 'Error Triage' (desktop number 2)\n" }),
+    );
+    runner.onExec(
+      (c) => c.args[0] === '/New',
+      () => ({ exitCode: 0, stdout: "New desktop 'ThorDDD' created (desktop number 3)\n" }),
+    );
+    runner.onExec(
+      (c) => Boolean(c.args[0]?.startsWith('/Switch:')),
+      () => ({ exitCode: 0, stdout: "Switched to desktop 'Error Triage' (desktop number 2)\n" }),
+    );
+    runner.onExec(
+      (c) => Boolean(c.args[0]?.startsWith('/Remove:')),
+      () => ({
+        exitCode: 1,
+        stdout: 'COMException: Error removing desktop number 3\n',
+        stderr: '',
+      }),
+    );
+
+    const vd = new VirtualDesktopManager({ runner, tools, clock });
+    const created = await vd.createAndSwitch({ desktopName: '  \r\n\t  ', settleMs: 0 });
+    expect(created).toMatchObject({
+      created: true,
+      createdName: DEFAULT_VIRTUAL_DESKTOP_NAME,
+      originalIndex: 2,
+    });
+
+    const cleanup = await vd.restoreAndRemove({
+      originalIndex: 2,
+      desktopName: '  \u0000\r\n ',
+    });
+    expect(cleanup.switched).toBe(true);
+    expect(cleanup.removed).toBe(false);
+    expect(cleanup.warnings).toHaveLength(1);
+
+    const removeCall = runner.calls.find((c) => c.args[0]?.startsWith('/Remove:'));
+    expect(removeCall?.args).toEqual([`/Remove:${DEFAULT_VIRTUAL_DESKTOP_NAME}`]);
+
+    await vd.restoreAndRemove({ originalIndex: 0, desktopName: ' My\r\nDock\t ' });
+    const sanitizedRemove = runner.calls.filter((c) => c.args[0]?.startsWith('/Remove:'))[1];
+    expect(sanitizedRemove?.args).toEqual(['/Remove:MyDock']);
+  });
+
+  it('AdbClient.applyDisplayOverrides aborts early on pre-aborted signal and on disconnect during wm density reset', async () => {
+    const tools = buildBundledToolPaths('C:\\ThorDDD\\bin');
+    const clock = new FakeClock({ instantSleep: true });
+    const runner = new FakeCommandRunner({ clock });
+    const adb = new AdbClient({ runner, tools, clock });
+
+    const preAborted = new AbortController();
+    preAborted.abort();
+    await expect(
+      adb.applyDisplayOverrides(
+        'THOR2026A01',
+        4,
+        { width: 720, height: 1920, density: 200 },
+        { signal: preAborted.signal },
+      ),
+    ).rejects.toThrow(SleepAbortedError);
+    expect(runner.calls).toHaveLength(0);
+
+    runner.onExec(
+      (c) => c.args.includes('density') && c.args.includes('reset'),
+      () => ({ exitCode: 1, stderr: 'error: closed' }),
+    );
+    const res = await adb.applyDisplayOverrides('THOR2026A01', 4, {
+      width: 720,
+      height: 1920,
+      density: 200,
+    });
+    expect(res).toMatchObject({ ok: false, attempts: 1, deviceDisconnected: true });
+    expect(runner.calls).toHaveLength(2);
+  });
+
+  it('LogBuffer guards non-finite capacity, isolates throwing listeners, and redacts all OS/URL user paths', () => {
+    const clock = new FakeClock();
+    const nanLogs = new LogBuffer({ capacity: Number.NaN, clock });
+    const infLogs = new LogBuffer({ capacity: Number.POSITIVE_INFINITY, clock });
+
+    const received: string[] = [];
+    nanLogs.onAppend(() => {
+      throw new Error('destroyed renderer IPC');
+    });
+    nanLogs.onAppend((batch) => {
+      for (const entry of batch) received.push(entry.message);
+    });
+
+    expect(() =>
+      nanLogs.warn('adb', 'Failed reading C:/Users/Alice/AppData', {
+        path: 'C:\\Users\\Bob\\AppData\\Local',
+      }),
+    ).not.toThrow();
+    expect(received).toEqual(['Failed reading C:/Users/Alice/AppData']);
+    expect(nanLogs.getEntries()).toHaveLength(1);
+
+    infLogs.info('engine', 'Loaded /Users/Carol/app and /home/dave/bin');
+    expect(infLogs.getEntries()).toHaveLength(1);
+
+    const report = nanLogs.formatDiagnosticsReport();
+    expect(report).not.toContain('Alice');
+    expect(report).not.toContain('Bob');
+    expect(report).toContain('C:/Users/<user>/AppData');
+    expect(report).toContain('C:\\\\Users\\\\<user>\\\\AppData\\\\Local');
+
+    expect(
+      sanitizeDiagnosticText(
+        'file:///C:/Users/Eve/index.html /Users/Frank/work /home/grace/.ssh',
+      ),
+    ).toBe('file:///C:/Users/<user>/index.html /Users/<user>/work /home/<user>/.ssh');
+  });
+
+  it('registerIPC guards destroyed window/webContents and returns an idempotent unregister disposer', async () => {
+    vi.resetModules();
+    const registered = new Map<string, (event: unknown, ...args: unknown[]) => unknown>();
+    const handle = vi.fn((channel: string, fn: (event: unknown, ...args: unknown[]) => unknown) => {
+      if (registered.has(channel)) {
+        throw new Error(`Attempted to register a second handler for '${channel}'`);
+      }
+      registered.set(channel, fn);
+    });
+    const removeHandler = vi.fn((channel: string) => {
+      registered.delete(channel);
+    });
+
+    vi.doMock('electron', () => ({
+      ipcMain: { handle, removeHandler },
+    }));
+
+    try {
+      const { registerIPC } = await import('../src/main/ipc');
+      const rendererPath = path.join(os.tmpdir(), 'thor-renderer', 'index.html');
+      const rendererUrl = new URL(`file:///${rendererPath.replace(/\\/g, '/').replace(/^\/+/, '')}`).href;
+
+      let winDestroyed = false;
+      let wcDestroyed = false;
+      const mainFrame = { url: rendererUrl };
+      const mainFrameGetter = vi.fn(() => {
+        if (winDestroyed || wcDestroyed) {
+          throw new Error('Object has been destroyed');
+        }
+        return mainFrame;
+      });
+
+      const mockWin = {
+        isDestroyed: () => winDestroyed,
+        webContents: {
+          isDestroyed: () => wcDestroyed,
+          get mainFrame() {
+            return mainFrameGetter();
+          },
+        },
+      } as unknown as BrowserWindow;
+
+      const ping = vi.fn((value: string) => `pong:${value}`);
+      const handlers = { ping } as unknown as Commands;
+
+      const dispose = registerIPC(mockWin, rendererPath, handlers, () => false);
+      const handler = registered.get('thor:ping');
+      expect(handler).toBeDefined();
+
+      // Valid request works
+      expect(handler!({ senderFrame: mainFrame }, 'ok')).toBe('pong:ok');
+      expect(ping).toHaveBeenCalledWith('ok');
+
+      // Destroyed BrowserWindow throws 'Invalid request' without touching mainFrame
+      mainFrameGetter.mockClear();
+      winDestroyed = true;
+      expect(() => handler!({ senderFrame: mainFrame }, 'ok')).toThrow('Invalid request');
+      expect(mainFrameGetter).not.toHaveBeenCalled();
+
+      // Destroyed webContents throws 'Invalid request' without touching mainFrame
+      winDestroyed = false;
+      wcDestroyed = true;
+      expect(() => handler!({ senderFrame: mainFrame }, 'ok')).toThrow('Invalid request');
+      expect(mainFrameGetter).not.toHaveBeenCalled();
+
+      // Disposer unregisters handlers idempotently and allows re-registration
+      dispose();
+      dispose();
+      expect(removeHandler).toHaveBeenCalledTimes(1);
+      expect(removeHandler).toHaveBeenCalledWith('thor:ping');
+      expect(registered.size).toBe(0);
+
+      wcDestroyed = false;
+      const disposeAgain = registerIPC(mockWin, rendererPath, handlers, () => false);
+      expect(registered.has('thor:ping')).toBe(true);
+      disposeAgain();
+    } finally {
+      vi.doUnmock('electron');
+      vi.resetModules();
+    }
+  });
+
+  it('selfTest removes dataDir recursively even when stray .corrupt or .tmp files remain', async () => {
+    vi.resetModules();
+    let capturedDataDir = '';
+
+    vi.doMock('../src/core', async () => {
+      const actual = await vi.importActual<typeof import('../src/core')>('../src/core');
+      return {
+        ...actual,
+        ToolResolver: class {
+          async verify() {
+            return {
+              ok: true,
+              virtualDesktopAvailable: true,
+              files: [{ sha256Match: true }],
+              missingRequired: [],
+              corruptFiles: [],
+              warnings: [],
+              paths: actual.buildBundledToolPaths('C:\\mock\\bin'),
+            };
+          }
+        },
+        ThorEngine: class {
+          private readonly dir: string;
+          constructor(opts: { dataDir: string }) {
+            this.dir = opts.dataDir;
+            capturedDataDir = opts.dataDir;
+          }
+          async start() {
+            // Simulate stray corrupt & tmp files created during run
+            await fsPromises.writeFile(
+              path.join(this.dir, 'session-journal.corrupt.2026-12-19.abcd1234.json'),
+              '{corrupt',
+            );
+            await fsPromises.writeFile(path.join(this.dir, 'settings.json.tmp.1234'), '{tmp');
+            return { state: 'WaitingForDevice' };
+          }
+          async pollDevicesOnce() {
+            return { state: 'Connecting' };
+          }
+          async startDock() {
+            return { state: 'ActiveSession' };
+          }
+          async stopSession() {
+            return { state: 'Connecting' };
+          }
+          async shutdown() {}
+        },
+      };
+    });
+
+    try {
+      const { selfTest } = await import('../src/main/self-test');
+      const result = await selfTest(
+        { appRoot: 'C:\\mock', isPackaged: false },
+        'C:\\mock\\renderer.html',
+        'C:\\mock\\preload.cjs',
+      );
+      expect(result.tools.ok).toBe(true);
+      expect(result.engineSmoke.ok).toBe(true);
+      expect(capturedDataDir.length).toBeGreaterThan(0);
+      await expect(fsPromises.stat(capturedDataDir)).rejects.toThrow();
+    } finally {
+      vi.doUnmock('../src/core');
+      vi.resetModules();
+    }
+  });
+});

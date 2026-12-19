@@ -30,7 +30,7 @@ export class SystemClock implements Clock {
     if (signal?.aborted) {
       return Promise.reject(new SleepAbortedError());
     }
-    if (ms <= 0) {
+    if (!Number.isFinite(ms) || ms <= 0) {
       return Promise.resolve();
     }
     return new Promise<void>((resolve, reject) => {
@@ -69,7 +69,39 @@ export interface FileSystemPort {
   computeSha256(filePath: string): Promise<string>;
 }
 
+const TRANSIENT_RENAME_ERROR_CODES = new Set(['EPERM', 'EACCES', 'EBUSY']);
+const DEFAULT_ATOMIC_RENAME_MAX_ATTEMPTS = 5;
+const DEFAULT_ATOMIC_RENAME_BASE_DELAY_MS = 20;
+
+function isTransientRenameError(err: unknown): boolean {
+  if (typeof err !== 'object' || err === null || !('code' in err)) {
+    return false;
+  }
+  const code = (err as { code?: unknown }).code;
+  return typeof code === 'string' && TRANSIENT_RENAME_ERROR_CODES.has(code);
+}
+
 export class NodeFileSystemPort implements FileSystemPort {
+  private readonly clock: Clock;
+  private readonly renameMaxAttempts: number;
+  private readonly renameBaseDelayMs: number;
+
+  constructor(options?: {
+    clock?: Clock;
+    renameMaxAttempts?: number;
+    renameBaseDelayMs?: number;
+  }) {
+    this.clock = options?.clock ?? new SystemClock();
+    this.renameMaxAttempts =
+      typeof options?.renameMaxAttempts === 'number' && Number.isFinite(options.renameMaxAttempts)
+        ? Math.max(1, Math.floor(options.renameMaxAttempts))
+        : DEFAULT_ATOMIC_RENAME_MAX_ATTEMPTS;
+    this.renameBaseDelayMs =
+      typeof options?.renameBaseDelayMs === 'number' && Number.isFinite(options.renameBaseDelayMs)
+        ? Math.max(0, options.renameBaseDelayMs)
+        : DEFAULT_ATOMIC_RENAME_BASE_DELAY_MS;
+  }
+
   async exists(filePath: string): Promise<boolean> {
     try {
       await fs.access(filePath);
@@ -102,22 +134,36 @@ export class NodeFileSystemPort implements FileSystemPort {
     const nonce = crypto.randomBytes(4).toString('hex');
     const tmpPath = `${filePath}.tmp.${process.pid}.${Date.now()}.${nonce}`;
     const handle = await fs.open(tmpPath, 'w');
+    let closeAttempted = false;
     try {
       const buffer = Buffer.from(content, 'utf8');
       await handle.writeFile(buffer);
       await handle.sync();
+      closeAttempted = true;
+      await handle.close();
     } catch (err) {
-      await handle.close().catch(() => undefined);
+      if (!closeAttempted) {
+        await handle.close().catch(() => undefined);
+      }
       await fs.unlink(tmpPath).catch(() => undefined);
       throw err;
     }
-    await handle.close();
-    try {
-      await fs.rename(tmpPath, filePath);
-    } catch (err) {
-      await fs.unlink(tmpPath).catch(() => undefined);
-      throw err;
+    let lastRenameError: unknown;
+    for (let attempt = 0; attempt < this.renameMaxAttempts; attempt += 1) {
+      try {
+        await fs.rename(tmpPath, filePath);
+        return;
+      } catch (err) {
+        lastRenameError = err;
+        if (!isTransientRenameError(err) || attempt + 1 >= this.renameMaxAttempts) {
+          break;
+        }
+        const delayMs = this.renameBaseDelayMs * 2 ** attempt;
+        await this.clock.sleep(delayMs);
+      }
     }
+    await fs.unlink(tmpPath).catch(() => undefined);
+    throw lastRenameError;
   }
 
   async mkdir(dirPath: string): Promise<void> {

@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import path from 'node:path';
 import type { LogBuffer } from './log-buffer';
 import type { Clock, FileSystemPort } from './ports';
@@ -8,6 +9,14 @@ export const SESSION_JOURNAL_FILENAME = 'session-journal.json';
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function isNonNegativeSafeInt(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
+}
+
+function isPositiveSafeInt(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value > 0;
 }
 
 export function isValidSessionJournal(value: unknown): value is SessionJournal {
@@ -23,9 +32,9 @@ export function isValidSessionJournal(value: unknown): value is SessionJournal {
     typeof value.pendingAndroidRestore !== 'boolean' ||
     typeof value.pendingDesktopCleanup !== 'boolean' ||
     typeof value.deviceSerial !== 'string' ||
-    typeof value.bottomDisplayId !== 'number' ||
-    !Number.isInteger(value.bottomDisplayId) ||
-    typeof value.originalStayOnValue !== 'number' ||
+    (value.dirty && value.deviceSerial.trim().length === 0) ||
+    !isNonNegativeSafeInt(value.bottomDisplayId) ||
+    !isNonNegativeSafeInt(value.originalStayOnValue) ||
     typeof value.createdAt !== 'string' ||
     typeof value.updatedAt !== 'string'
   ) {
@@ -36,9 +45,9 @@ export function isValidSessionJournal(value: unknown): value is SessionJournal {
     return false;
   }
   if (
-    typeof value.appliedOverrides.width !== 'number' ||
-    typeof value.appliedOverrides.height !== 'number' ||
-    typeof value.appliedOverrides.density !== 'number'
+    !isPositiveSafeInt(value.appliedOverrides.width) ||
+    !isPositiveSafeInt(value.appliedOverrides.height) ||
+    !isPositiveSafeInt(value.appliedOverrides.density)
   ) {
     return false;
   }
@@ -47,8 +56,8 @@ export function isValidSessionJournal(value: unknown): value is SessionJournal {
     return false;
   }
   if (
-    (value.scrcpyPids.top !== undefined && typeof value.scrcpyPids.top !== 'number') ||
-    (value.scrcpyPids.bottom !== undefined && typeof value.scrcpyPids.bottom !== 'number')
+    (value.scrcpyPids.top !== undefined && !isPositiveSafeInt(value.scrcpyPids.top)) ||
+    (value.scrcpyPids.bottom !== undefined && !isPositiveSafeInt(value.scrcpyPids.bottom))
   ) {
     return false;
   }
@@ -61,7 +70,7 @@ export function isValidSessionJournal(value: unknown): value is SessionJournal {
     (value.virtualDesktop.createdName !== undefined &&
       typeof value.virtualDesktop.createdName !== 'string') ||
     (value.virtualDesktop.originalIndex !== undefined &&
-      typeof value.virtualDesktop.originalIndex !== 'number')
+      !isNonNegativeSafeInt(value.virtualDesktop.originalIndex))
   ) {
     return false;
   }
@@ -121,7 +130,8 @@ export class SessionJournalStore {
 
   private async quarantineCorruptFile(reason: string): Promise<JournalLoadResult> {
     const stamp = this.clock.isoNow().replace(/[:.]/g, '-');
-    const backupPath = path.join(this.dataDir, `session-journal.corrupt.${stamp}.json`);
+    const nonce = crypto.randomBytes(4).toString('hex');
+    const backupPath = path.join(this.dataDir, `session-journal.corrupt.${stamp}.${nonce}.json`);
     try {
       await this.fs.rename(this.filePath, backupPath);
     } catch {

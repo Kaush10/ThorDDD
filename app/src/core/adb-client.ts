@@ -1,7 +1,7 @@
 import type { CommandRunner, ExecResult } from './command-runner';
 import type { LogBuffer } from './log-buffer';
 import type { Clock } from './ports';
-import { SystemClock } from './ports';
+import { SleepAbortedError, SystemClock } from './ports';
 import { buildToolChildEnv } from './tool-resolver';
 import type { AdbDeviceStatus, BundledToolPaths, DeviceInfo } from './types';
 
@@ -23,6 +23,8 @@ const STATUS_RANK: Readonly<Record<AdbDeviceStatus, number>> = {
 };
 
 const THOR_SIGNATURE_PATTERN = /thor|ayn/i;
+const ADB_SERIAL_PATTERN = /^[A-Za-z0-9._:@-]+$/;
+const ADB_METADATA_TOKEN_PATTERN = /^[A-Za-z0-9_]+:.+/;
 const DEVICE_UNREACHABLE_PATTERN =
   /device\s+['"]?[^'"]+['"]?\s+not\s+found|no\s+devices\/emulators\s+found|device\s+offline|device\s+unauthorized|cannot\s+connect|closed/i;
 
@@ -78,10 +80,17 @@ export function parseAdbDevicesOutput(stdout: string): DeviceInfo[] {
 
   for (let i = 0; i < lines.length; i += 1) {
     const line = lines[i]?.trim() ?? '';
+    const lowerLine = line.toLowerCase();
     if (
       line.length === 0 ||
       line.startsWith('*') ||
-      line.toLowerCase().startsWith('list of devices')
+      lowerLine.startsWith('list of devices') ||
+      lowerLine.startsWith('adb ') ||
+      lowerLine.startsWith('adb.exe ') ||
+      lowerLine.startsWith('cannot ') ||
+      lowerLine.startsWith('error:') ||
+      lowerLine.startsWith('warning:') ||
+      lowerLine.startsWith('daemon ')
     ) {
       continue;
     }
@@ -89,14 +98,22 @@ export function parseAdbDevicesOutput(stdout: string): DeviceInfo[] {
     const tokens = line.split(/\s+/);
     const serial = tokens[0];
     const rawStatus = tokens[1];
-    if (!serial || !rawStatus) {
+    if (!serial || !rawStatus || !ADB_SERIAL_PATTERN.test(serial) || serial.endsWith(':')) {
       continue;
     }
 
     const normalizedStatus = rawStatus.toLowerCase() as AdbDeviceStatus;
-    const status: AdbDeviceStatus = KNOWN_STATUSES.has(normalizedStatus)
-      ? normalizedStatus
-      : 'unknown';
+    const isKnownStatus = KNOWN_STATUSES.has(normalizedStatus);
+    if (!isKnownStatus) {
+      const hasTabDelimiter = line.includes('\t');
+      const hasOnlyMetadataTail =
+        tokens.length > 2 && tokens.slice(2).every((token) => ADB_METADATA_TOKEN_PATTERN.test(token));
+      if (!hasTabDelimiter && !hasOnlyMetadataTail) {
+        continue;
+      }
+    }
+
+    const status: AdbDeviceStatus = isKnownStatus ? normalizedStatus : 'unknown';
 
     let product: string | undefined;
     let model: string | undefined;
@@ -300,7 +317,14 @@ export class AdbClient {
     serial: string,
     options?: { settleMs?: number; signal?: AbortSignal },
   ): Promise<{ ok: boolean; deviceDisconnected: boolean; errorMessage?: string }> {
+    if (options?.signal?.aborted) {
+      throw new SleepAbortedError('Wake and dismiss keyguard aborted');
+    }
+
     const stayRes = await this.setStayOnWhilePluggedIn(serial, 7, options?.signal);
+    if (options?.signal?.aborted) {
+      throw new SleepAbortedError('Wake and dismiss keyguard aborted');
+    }
     if (stayRes.exitCode !== 0 || stayRes.timedOut) {
       return {
         ok: false,
@@ -309,14 +333,39 @@ export class AdbClient {
       };
     }
 
-    await this.execDevice(serial, ['shell', 'input', 'keyevent', '224'], {
+    const wakeRes = await this.execDevice(serial, ['shell', 'input', 'keyevent', '224'], {
       timeoutMs: 5_000,
       signal: options?.signal,
     });
-    await this.execDevice(serial, ['shell', 'wm', 'dismiss-keyguard'], {
+    if (options?.signal?.aborted) {
+      throw new SleepAbortedError('Wake and dismiss keyguard aborted');
+    }
+    if ((wakeRes.exitCode !== 0 || wakeRes.timedOut) && isDeviceUnreachableResult(wakeRes)) {
+      return {
+        ok: false,
+        deviceDisconnected: true,
+        errorMessage: wakeRes.stderr.trim() || `input keyevent 224 exited ${String(wakeRes.exitCode)}`,
+      };
+    }
+
+    const dismissRes = await this.execDevice(serial, ['shell', 'wm', 'dismiss-keyguard'], {
       timeoutMs: 5_000,
       signal: options?.signal,
     });
+    if (options?.signal?.aborted) {
+      throw new SleepAbortedError('Wake and dismiss keyguard aborted');
+    }
+    if (
+      (dismissRes.exitCode !== 0 || dismissRes.timedOut) &&
+      isDeviceUnreachableResult(dismissRes)
+    ) {
+      return {
+        ok: false,
+        deviceDisconnected: true,
+        errorMessage:
+          dismissRes.stderr.trim() || `wm dismiss-keyguard exited ${String(dismissRes.exitCode)}`,
+      };
+    }
 
     const settleMs = options?.settleMs ?? 1_000;
     if (settleMs > 0) {
@@ -341,20 +390,65 @@ export class AdbClient {
     let lastError = 'Unknown display override failure';
 
     for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
-      await this.execDevice(serial, ['shell', 'wm', 'size', 'reset', '-d', displayArg], {
-        timeoutMs: 5_000,
-        signal: options?.signal,
-      });
-      await this.execDevice(serial, ['shell', 'wm', 'density', 'reset', '-d', displayArg], {
-        timeoutMs: 5_000,
-        signal: options?.signal,
-      });
+      if (options?.signal?.aborted) {
+        throw new SleepAbortedError('Display override aborted');
+      }
+
+      const sizeResetRes = await this.execDevice(
+        serial,
+        ['shell', 'wm', 'size', 'reset', '-d', displayArg],
+        {
+          timeoutMs: 5_000,
+          signal: options?.signal,
+        },
+      );
+      if (options?.signal?.aborted) {
+        throw new SleepAbortedError('Display override aborted');
+      }
+      if (
+        (sizeResetRes.exitCode !== 0 || sizeResetRes.timedOut) &&
+        isDeviceUnreachableResult(sizeResetRes)
+      ) {
+        return {
+          ok: false,
+          attempts: attempt,
+          deviceDisconnected: true,
+          errorMessage: sizeResetRes.stderr.trim() || 'Device disconnected during wm size reset',
+        };
+      }
+
+      const densityResetRes = await this.execDevice(
+        serial,
+        ['shell', 'wm', 'density', 'reset', '-d', displayArg],
+        {
+          timeoutMs: 5_000,
+          signal: options?.signal,
+        },
+      );
+      if (options?.signal?.aborted) {
+        throw new SleepAbortedError('Display override aborted');
+      }
+      if (
+        (densityResetRes.exitCode !== 0 || densityResetRes.timedOut) &&
+        isDeviceUnreachableResult(densityResetRes)
+      ) {
+        return {
+          ok: false,
+          attempts: attempt,
+          deviceDisconnected: true,
+          errorMessage:
+            densityResetRes.stderr.trim() || 'Device disconnected during wm density reset',
+        };
+      }
 
       const sizeRes = await this.execDevice(
         serial,
         ['shell', 'wm', 'size', sizeArg, '-d', displayArg],
         { timeoutMs: 5_000, signal: options?.signal },
       );
+      if (options?.signal?.aborted) {
+        throw new SleepAbortedError('Display override aborted');
+      }
 
       if (sizeRes.exitCode !== 0 || sizeRes.timedOut) {
         if (isDeviceUnreachableResult(sizeRes)) {
@@ -381,6 +475,9 @@ export class AdbClient {
         ['shell', 'wm', 'density', densityArg, '-d', displayArg],
         { timeoutMs: 5_000, signal: options?.signal },
       );
+      if (options?.signal?.aborted) {
+        throw new SleepAbortedError('Display override aborted');
+      }
 
       if (densityRes.exitCode !== 0 || densityRes.timedOut) {
         if (isDeviceUnreachableResult(densityRes)) {

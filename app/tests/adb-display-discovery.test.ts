@@ -11,6 +11,8 @@ import {
   InMemoryFileSystem,
   normalizeStayOnRestoreValue,
   parseAdbDevicesOutput,
+  parseDumpsysDisplay,
+  SleepAbortedError,
   ThorEngine,
 } from '../src/core';
 
@@ -274,5 +276,126 @@ describe('ADB Client & Display Discovery', () => {
     expect(normalizeStayOnRestoreValue('7')).toBe(0);
     expect(normalizeStayOnRestoreValue('null\n')).toBe(0);
     expect(normalizeStayOnRestoreValue('')).toBe(0);
+  });
+
+  it('parses Android 14/15 dumpsys display blocks with nested braces and resets stale section context', () => {
+    const android15Dumpsys = [
+      'DISPLAY MANAGER (dumpsys display)',
+      'Logical Displays: size=2',
+      '  Display 0:',
+      '    mBaseDisplayInfo=DisplayInfo{"Primary OLED", displayId 0, HdrCapabilities{mSupportedHdrTypes=[2, 3], mMaxLuminance=800.0}, DisplayCutout{insets=Rect(0, 0 - 0, 0)}, real 1920 x 1080, density 400, flags FLAG_DEFAULT_DISPLAY, type INTERNAL}',
+      '  Display 4:',
+      '    mBaseDisplayInfo=DisplayInfo{"Lower OLED", displayId 4, HdrCapabilities{mSupportedHdrTypes=[2], mMaxLuminance=500.0}, DisplayCutout{insets=Rect(0, 0 - 0, 0)}, real 1080 x 1240, density 320, flags FLAG_SECURE, type INTERNAL}',
+      '',
+      '  Display States: size=1',
+      '    Display Id=4',
+      '    Display State=ON',
+      '    DisplayDeviceInfo{"Lower OLED": uniqueId="local:4630946446083148421", HdrCapabilities{mSupportedHdrTypes=[2]}, real 1080 x 1240, density 320, type INTERNAL, state ON}',
+      '',
+      'Display Devices: size=1',
+      '  DisplayDeviceInfo{"Unrelated Virtual Device": uniqueId="virtual:test", real 640 x 480, density 160, type VIRTUAL, state ON}',
+    ].join('\n');
+
+    const parsed = parseDumpsysDisplay(android15Dumpsys);
+    expect(parsed).toHaveLength(2);
+    expect(parsed[0]).toMatchObject({
+      id: 0,
+      name: 'Primary OLED',
+      type: 'INTERNAL',
+      width: 1920,
+      height: 1080,
+      densityDpi: 400,
+      isDefault: true,
+    });
+    expect(parsed[1]).toMatchObject({
+      id: 4,
+      name: 'Lower OLED',
+      type: 'INTERNAL',
+      width: 1080,
+      height: 1240,
+      densityDpi: 320,
+      isDefault: false,
+    });
+  });
+
+  it('short-circuits discoverBottomDisplay when signal aborts during dumpsys without running Tier 3', async () => {
+    const tools = buildBundledToolPaths('C:\\ThorDDD\\bin');
+    const runner = new FakeCommandRunner();
+    const controller = new AbortController();
+
+    runner.onExec(
+      (c) => c.basename === 'adb.exe' && c.args.includes('dumpsys'),
+      () => {
+        controller.abort();
+        return { exitCode: null, stdout: '', stderr: 'Aborted' };
+      },
+    );
+
+    const adb = new AdbClient({ runner, tools });
+    const discovery = new DisplayDiscoveryService({ adb, runner, tools });
+
+    await expect(
+      discovery.discoverBottomDisplay('THOR2026A01', createDefaultSettings(), controller.signal),
+    ).rejects.toThrow(SleepAbortedError);
+
+    expect(runner.calls.some((c) => c.basename === 'scrcpy.exe')).toBe(false);
+  });
+
+  it('filters ADB daemon warning/banner lines in parseAdbDevicesOutput while retaining valid devices', () => {
+    const raw = [
+      '* daemon not running; starting now at tcp:5037',
+      'adb server version (41) doesn\'t match this client (40); killing...',
+      'cannot connect to daemon at tcp:5037: Connection refused',
+      'error: protocol fault (couldn\'t read status): Connection reset by peer',
+      'daemon started successfully',
+      'List of devices attached',
+      'THOR2026A01\tdevice product:ayn_thor model:Ayn_Thor device:thor transport_id:1',
+      'SIDE0001\tsideload',
+      '192.168.1.50:5555\tdevice',
+      '',
+    ].join('\n');
+
+    const devices = parseAdbDevicesOutput(raw);
+    expect(devices.map((d) => ({ serial: d.serial, status: d.status }))).toEqual([
+      { serial: 'THOR2026A01', status: 'device' },
+      { serial: '192.168.1.50:5555', status: 'device' },
+      { serial: 'SIDE0001', status: 'unknown' },
+    ]);
+  });
+
+  it('detects USB disconnect during wakeAndDismissKeyguard and pre-reset applyDisplayOverrides without wasted calls', async () => {
+    const tools = buildBundledToolPaths('C:\\ThorDDD\\bin');
+    const clock = new FakeClock({ instantSleep: false });
+    const runner = new FakeCommandRunner({ clock });
+
+    runner.onExec(
+      (c) => c.args.includes('keyevent') && c.args.includes('224'),
+      () => ({ exitCode: 1, stderr: "error: device 'THOR2026A01' not found" }),
+    );
+
+    const adb = new AdbClient({ runner, tools, clock });
+    const wakeRes = await adb.wakeAndDismissKeyguard('THOR2026A01', { settleMs: 1_000 });
+    expect(wakeRes.ok).toBe(false);
+    expect(wakeRes.deviceDisconnected).toBe(true);
+    expect(runner.calls.some((c) => c.args.includes('dismiss-keyguard'))).toBe(false);
+
+    const runner2 = new FakeCommandRunner({ clock });
+    runner2.onExec(
+      (c) => c.args.includes('size') && c.args.includes('reset'),
+      () => ({ exitCode: 1, stderr: 'error: device offline' }),
+    );
+    const adb2 = new AdbClient({ runner: runner2, tools, clock });
+    const overrideRes = await adb2.applyDisplayOverrides(
+      'THOR2026A01',
+      4,
+      { width: 720, height: 1920, density: 200 },
+      { maxAttempts: 5, retryDelayMs: 500 },
+    );
+    expect(overrideRes).toMatchObject({
+      ok: false,
+      attempts: 1,
+      deviceDisconnected: true,
+    });
+    expect(runner2.calls).toHaveLength(1);
   });
 });

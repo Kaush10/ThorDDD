@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, writeFileSync, unlinkSync, rmdirSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -9,8 +9,6 @@ import {
   SettingsStore,
   ThorEngine,
   ToolResolver,
-  SESSION_JOURNAL_FILENAME,
-  SETTINGS_FILENAME,
   type ToolResolveOptions,
 } from '../core';
 
@@ -80,13 +78,10 @@ export async function selfTest(options: ToolResolveOptions, renderer: string, pr
       },
     };
   } finally {
-    await engine.shutdown();
-    for (const file of [
-      legacy,
-      join(dataDir, SETTINGS_FILENAME),
-      join(dataDir, SESSION_JOURNAL_FILENAME),
-    ])
-      if (existsSync(file)) unlinkSync(file);
-    rmdirSync(dataDir);
+    try {
+      await engine.shutdown();
+    } finally {
+      rmSync(dataDir, { recursive: true, force: true });
+    }
   }
 }
