@@ -184,7 +184,7 @@ export function parseLegacySettings(rawContent: string): LegacyParseResult {
         break;
       }
       case 'BOTTOM_DISPLAY_ID': {
-        const parsed = parseIntegerInRange(rawVal, 0, 64);
+        const parsed = parseIntegerInRange(rawVal, 1, 64);
         if (parsed === null) {
           warnings.push(`Line ${lineNum}: invalid BOTTOM_DISPLAY_ID '${rawVal}'.`);
         } else {
