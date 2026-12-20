@@ -41,9 +41,9 @@ import type {
 } from './types';
 import { DEFAULT_VIRTUAL_DESKTOP_NAME, VirtualDesktopManager } from './virtual-desktop';
 
-export type SnapshotListener = (snapshot: EngineSnapshot) => void;
+type SnapshotListener = (snapshot: EngineSnapshot) => void;
 
-export interface EngineTimingConfig {
+interface EngineTimingConfig {
   wakeSettleMs?: number;
   displayRetryDelayMs?: number;
   displayMaxAttempts?: number;
@@ -53,7 +53,7 @@ export interface EngineTimingConfig {
   gracefulKillTimeoutMs?: number;
 }
 
-export interface ThorEngineOptions {
+interface ThorEngineOptions {
   dataDir: string;
   displayProvider: WindowsDisplayProvider;
   runner?: CommandRunner;
@@ -62,23 +62,18 @@ export interface ThorEngineOptions {
   logger?: LogBuffer;
   toolResolveOptions?: ToolVerifyOptions;
   legacyConfigSearchPaths?: string[];
-  pollIntervalMs?: number;
-  unauthorizedPollIntervalMs?: number;
   autoStartPolling?: boolean;
   timings?: EngineTimingConfig;
-  sessionIdFactory?: () => string;
 }
 
 interface InternalCleanupOptions {
   reason: CleanupReason;
   postCleanupError?: CoreError;
   suppressAutoDock?: boolean;
-  forceUnconditionalReset?: boolean;
   targetSerial?: string;
 }
 
 interface ActiveRuntimeSession {
-  sessionId: string;
   device: DeviceInfo;
   bottomDisplayId: number;
   originalStayOnValue: number;
@@ -100,11 +95,8 @@ export class ThorEngine {
   private readonly journalStore: SessionJournalStore;
   private readonly toolResolveOptions: ToolVerifyOptions;
   private readonly legacyConfigSearchPaths: string[];
-  private readonly pollIntervalMs: number;
-  private readonly unauthorizedPollIntervalMs: number;
   private readonly autoStartPolling: boolean;
   private readonly timings: Required<EngineTimingConfig>;
-  private readonly sessionIdFactory: () => string;
 
   private snapshot: EngineSnapshot = { state: 'Idle' };
   private settings: ThorSettings = createDefaultSettings();
@@ -118,7 +110,6 @@ export class ThorEngine {
   private lastRecoveryNotice: RecoveryNotice | null = null;
   private selectedSerial: string | null = null;
   private suppressAutoDockForSerial: string | null = null;
-  private lastDevices: DeviceInfo[] = [];
 
   private runtimeSession: ActiveRuntimeSession | null = null;
   private activeDockControl: { abortController: AbortController; deferCleanup: boolean } | null =
@@ -136,26 +127,15 @@ export class ThorEngine {
   constructor(options: ThorEngineOptions) {
     this.clock = options.clock ?? new SystemClock();
     this.fs = options.fs ?? new NodeFileSystemPort();
-    this.runner = options.runner ?? new NodeCommandRunner(this.clock);
+    this.runner = options.runner ?? new NodeCommandRunner();
     this.displayProvider = options.displayProvider;
     this.logger = options.logger ?? new LogBuffer({ clock: this.clock });
     this.toolResolver = new ToolResolver(this.fs);
-    this.settingsStore = new SettingsStore({
-      dataDir: options.dataDir,
-      fs: this.fs,
-      clock: this.clock,
-      logger: this.logger,
-    });
-    this.journalStore = new SessionJournalStore({
-      dataDir: options.dataDir,
-      fs: this.fs,
-      clock: this.clock,
-      logger: this.logger,
-    });
+    const storage = { dataDir: options.dataDir, fs: this.fs, clock: this.clock, logger: this.logger };
+    this.settingsStore = new SettingsStore(storage);
+    this.journalStore = new SessionJournalStore(storage);
     this.toolResolveOptions = options.toolResolveOptions ?? {};
     this.legacyConfigSearchPaths = options.legacyConfigSearchPaths ?? [];
-    this.pollIntervalMs = options.pollIntervalMs ?? 1_500;
-    this.unauthorizedPollIntervalMs = options.unauthorizedPollIntervalMs ?? 1_000;
     this.autoStartPolling = options.autoStartPolling ?? true;
     this.timings = {
       wakeSettleMs: options.timings?.wakeSettleMs ?? 1_000,
@@ -166,7 +146,6 @@ export class ThorEngine {
       bottomReadyMs: options.timings?.bottomReadyMs ?? 3_000,
       gracefulKillTimeoutMs: options.timings?.gracefulKillTimeoutMs ?? 2_500,
     };
-    this.sessionIdFactory = options.sessionIdFactory ?? (() => crypto.randomUUID());
   }
 
   getSnapshot(): EngineSnapshot {
@@ -183,10 +162,6 @@ export class ThorEngine {
 
   getLastRecoveryNotice(): RecoveryNotice | null {
     return this.lastRecoveryNotice;
-  }
-
-  getPendingJournal(): SessionJournal | null {
-    return this.pendingRecovery;
   }
 
   async getMonitors(): Promise<WindowsMonitorInfo[]> {
@@ -216,30 +191,11 @@ export class ThorEngine {
 
   private wireToolServices(report: ToolHealthReport): void {
     this.toolHealth = report;
-    this.adb = new AdbClient({
-      runner: this.runner,
-      tools: report.paths,
-      clock: this.clock,
-      logger: this.logger,
-    });
-    this.displayDiscovery = new DisplayDiscoveryService({
-      adb: this.adb,
-      runner: this.runner,
-      tools: report.paths,
-      logger: this.logger,
-    });
-    this.scrcpySupervisor = new ScrcpySupervisor({
-      runner: this.runner,
-      tools: report.paths,
-      clock: this.clock,
-      logger: this.logger,
-    });
-    this.vdManager = new VirtualDesktopManager({
-      runner: this.runner,
-      tools: report.paths,
-      clock: this.clock,
-      logger: this.logger,
-    });
+    const deps = { runner: this.runner, tools: report.paths, clock: this.clock, logger: this.logger };
+    this.adb = new AdbClient(deps);
+    this.displayDiscovery = new DisplayDiscoveryService({ ...deps, adb: this.adb });
+    this.scrcpySupervisor = new ScrcpySupervisor(deps);
+    this.vdManager = new VirtualDesktopManager(deps);
   }
 
   private stopPolling(): void {
@@ -251,25 +207,13 @@ export class ThorEngine {
   }
 
   private syncPollingCadence(): void {
-    if (!this.autoStartPolling || this.isShutdown) {
-      this.stopPolling();
-      return;
-    }
-
     const state = this.snapshot.state;
-    const shouldPoll =
-      state === 'WaitingForDevice' ||
-      state === 'Unauthorized' ||
-      state === 'Connecting' ||
-      state === 'ActiveSession';
-
-    if (!shouldPoll) {
+    if (!this.autoStartPolling || this.isShutdown || !this.isPollableState(state)) {
       this.stopPolling();
       return;
     }
 
-    const desiredMs =
-      state === 'Unauthorized' ? this.unauthorizedPollIntervalMs : this.pollIntervalMs;
+    const desiredMs = state === 'Unauthorized' ? 1_000 : 1_500;
 
     if (this.stopPollingTimer && this.currentPollIntervalMs === desiredMs) {
       return;
@@ -303,10 +247,9 @@ export class ThorEngine {
     this.commit({ type: trigger });
 
     // 1. Load settings + run one-time legacy config/settings.txt import
-    const loaded = await this.settingsStore.loadWithStatus();
-    this.settings = loaded.settings;
+    this.settings = await this.settingsStore.load();
 
-    if (!this.settings.migration.legacyConfigImported && this.legacyConfigSearchPaths.length > 0) {
+    if (this.legacyConfigSearchPaths.length > 0) {
       const migrated = await importLegacySettingsOnce({
         settings: this.settings,
         searchPaths: this.legacyConfigSearchPaths,
@@ -338,9 +281,9 @@ export class ThorEngine {
     });
 
     // 3. Inspect crash-recovery journal & clean local stale host artifacts immediately
-    const journalRes = await this.journalStore.loadWithStatus();
-    if (journalRes.journal?.dirty) {
-      await this.cleanStaleLocalArtifactsFromJournal(journalRes.journal, report);
+    const journal = await this.journalStore.load();
+    if (journal?.dirty) {
+      await this.cleanStaleLocalArtifactsFromJournal(journal, report);
     } else {
       this.pendingRecovery = null;
     }
@@ -367,12 +310,8 @@ export class ThorEngine {
       `Detected dirty session journal from previous run (${dirtyJournal.sessionId}); cleaning local host state.`,
     );
 
-    const stalePids = [dirtyJournal.scrcpyPids.top, dirtyJournal.scrcpyPids.bottom].filter(
-      (pid): pid is number => typeof pid === 'number' && Number.isInteger(pid) && pid > 0,
-    );
-
-    for (const pid of stalePids) {
-      await this.scrcpySupervisor?.forceKillVerifiedScrcpyPid(pid);
+    for (const pid of [dirtyJournal.scrcpyPids.top, dirtyJournal.scrcpyPids.bottom]) {
+      if (pid) await this.scrcpySupervisor?.forceKillVerifiedScrcpyPid(pid);
     }
 
     if (
@@ -386,15 +325,7 @@ export class ThorEngine {
       });
     }
 
-    const updated = await this.journalStore.update(dirtyJournal, (draft) => ({
-      ...draft,
-      scrcpyPids: {},
-      pendingDesktopCleanup: false,
-      virtualDesktop: {
-        enabled: draft.virtualDesktop.enabled,
-      },
-      dirty: draft.pendingAndroidRestore,
-    }));
+    const updated = await this.journalStore.finishHostCleanup(dirtyJournal);
 
     if (updated.pendingAndroidRestore) {
       this.pendingRecovery = updated;
@@ -435,11 +366,7 @@ export class ThorEngine {
   }
 
   private async executePollOnce(): Promise<EngineSnapshot> {
-    if (this.isShutdown || !this.adb || !this.toolHealth) {
-      return this.snapshot;
-    }
-
-    if (!this.isPollableState(this.snapshot.state)) {
+    if (this.isShutdown || !this.adb || !this.isPollableState(this.snapshot.state)) {
       return this.snapshot;
     }
 
@@ -452,12 +379,7 @@ export class ThorEngine {
       }
       if (err instanceof AdbServerError) {
         this.logger.error('adb', err.message, { details: err.details });
-        const liveState = this.snapshot.state;
-        if (
-          liveState === 'WaitingForDevice' ||
-          liveState === 'Unauthorized' ||
-          liveState === 'Connecting'
-        ) {
+        if ('devices' in this.snapshot) {
           return this.commit({
             type: 'POLL_FATAL',
             error: createCoreError('ADB_SERVER_FAILED', { details: err.details || err.message }),
@@ -470,8 +392,6 @@ export class ThorEngine {
     if (this.isShutdown || !this.isPollableState(this.snapshot.state)) {
       return this.snapshot;
     }
-
-    this.lastDevices = devices;
 
     // Clear auto-dock suppression latch once the previously stopped serial physically unplugs
     if (
@@ -493,98 +413,52 @@ export class ThorEngine {
     }
 
     const preferred = selectPreferredDevice(devices, this.selectedSerial);
-
-    if (!preferred) {
-      this.selectedSerial = null;
-      if (this.snapshot.state === 'Unauthorized' || this.snapshot.state === 'Connecting') {
-        return this.commit({
-          type: 'DEVICE_LOST',
-          devices,
-          ...(this.pendingRecovery ? { pendingRecovery: this.pendingRecovery } : {}),
-        });
-      }
-      if (this.snapshot.state === 'WaitingForDevice') {
-        return this.commit({
-          type: 'DEVICES_UPDATED',
-          devices,
-          ...(this.pendingRecovery ? { pendingRecovery: this.pendingRecovery } : {}),
-        });
-      }
-      return this.snapshot;
+    this.selectedSerial = preferred?.serial ?? null;
+    if (!preferred || !['device', 'unauthorized', 'authorizing'].includes(preferred.status)) {
+      return this.commit({
+        type: this.snapshot.state === 'WaitingForDevice' ? 'DEVICES_UPDATED' : 'DEVICE_LOST',
+        devices,
+        ...(this.pendingRecovery ? { pendingRecovery: this.pendingRecovery } : {}),
+      });
     }
 
-    // Keep selected serial aligned with preferred device if none explicitly pinned or pinned disappeared
-    if (!this.selectedSerial || !devices.some((d) => d.serial === this.selectedSerial)) {
-      this.selectedSerial = preferred.serial;
-    }
-
-    if (preferred.status === 'unauthorized' || preferred.status === 'authorizing') {
-      if (this.snapshot.state === 'Unauthorized') {
-        return this.commit({ type: 'DEVICES_UPDATED', device: preferred, devices });
-      }
-      if (this.snapshot.state === 'WaitingForDevice' || this.snapshot.state === 'Connecting') {
-        return this.commit({ type: 'DEVICE_UNAUTHORIZED', device: preferred, devices });
-      }
-      return this.snapshot;
-    }
-
-    if (preferred.status === 'device') {
-      if (this.snapshot.state === 'WaitingForDevice' || this.snapshot.state === 'Unauthorized') {
-        this.commit({
-          type: 'DEVICE_AUTHORIZED',
-          device: preferred,
-          devices,
-          ...(this.pendingRecovery ? { pendingRecovery: this.pendingRecovery } : {}),
-        });
-      } else if (this.snapshot.state === 'Connecting') {
-        this.commit({
-          type: 'DEVICES_UPDATED',
-          device: preferred,
-          devices,
-          ...(this.pendingRecovery ? { pendingRecovery: this.pendingRecovery } : {}),
-        });
-      }
-
-      if (this.isShutdown) {
-        return this.snapshot;
-      }
-
+    this.commitSelection(preferred, devices);
+    if (preferred.status === 'device' && !this.isShutdown && this.snapshot.state === 'Connecting') {
       // Check deferred Android restore before allowing normal docking
       if (
-        this.snapshot.state === 'Connecting' &&
         this.pendingRecovery?.pendingAndroidRestore &&
         (this.pendingRecovery.deviceSerial === '' ||
           this.pendingRecovery.deviceSerial === preferred.serial)
       ) {
-        return this.runCrashRecoveryForDevice(preferred);
+        return this.runCleanup({ reason: 'crash-recovery', targetSerial: preferred.serial });
       }
 
       // Check opt-in auto-dock with anti-bounce latch (Invariant #7)
       if (
-        this.snapshot.state === 'Connecting' &&
         this.settings.general.autoDockOnConnect &&
         !this.pendingRecovery?.pendingAndroidRestore &&
         this.suppressAutoDockForSerial !== preferred.serial
       ) {
         return this.startDock();
       }
-
-      return this.snapshot;
     }
+    return this.snapshot;
+  }
 
-    // Device is offline / recovery / unknown -> treat as not ready (WaitingForDevice)
-    if (this.snapshot.state === 'Connecting' || this.snapshot.state === 'Unauthorized') {
+  private commitSelection(device: DeviceInfo, devices: DeviceInfo[]): EngineSnapshot {
+    if (device.status === 'device') {
       return this.commit({
-        type: 'DEVICE_LOST',
+        type: this.snapshot.state === 'Connecting' ? 'DEVICES_UPDATED' : 'DEVICE_AUTHORIZED',
+        device,
         devices,
         ...(this.pendingRecovery ? { pendingRecovery: this.pendingRecovery } : {}),
       });
     }
-    if (this.snapshot.state === 'WaitingForDevice') {
+    if (device.status === 'unauthorized' || device.status === 'authorizing') {
       return this.commit({
-        type: 'DEVICES_UPDATED',
+        type: this.snapshot.state === 'Unauthorized' ? 'DEVICES_UPDATED' : 'DEVICE_UNAUTHORIZED',
+        device,
         devices,
-        ...(this.pendingRecovery ? { pendingRecovery: this.pendingRecovery } : {}),
       });
     }
     return this.snapshot;
@@ -592,69 +466,15 @@ export class ThorEngine {
 
   async selectDevice(serial: string): Promise<EngineSnapshot> {
     const trimmed = serial.trim();
-    if (!trimmed) {
-      return this.snapshot;
-    }
+    if (!trimmed || !('devices' in this.snapshot)) return this.snapshot;
     this.selectedSerial = trimmed;
-    const match = this.lastDevices.find((d) => d.serial === trimmed);
-    if (!match) {
-      return this.pollDevicesOnce();
-    }
-    if (
-      this.snapshot.state === 'Connecting' ||
-      this.snapshot.state === 'Unauthorized' ||
-      this.snapshot.state === 'WaitingForDevice'
-    ) {
-      if (match.status === 'device') {
-        if (this.snapshot.state === 'Connecting') {
-          return this.commit({
-            type: 'DEVICES_UPDATED',
-            device: match,
-            devices: this.lastDevices,
-            ...(this.pendingRecovery ? { pendingRecovery: this.pendingRecovery } : {}),
-          });
-        }
-        return this.commit({
-          type: 'DEVICE_AUTHORIZED',
-          device: match,
-          devices: this.lastDevices,
-          ...(this.pendingRecovery ? { pendingRecovery: this.pendingRecovery } : {}),
-        });
-      }
-      if (match.status === 'unauthorized' || match.status === 'authorizing') {
-        if (this.snapshot.state === 'Unauthorized') {
-          return this.commit({
-            type: 'DEVICES_UPDATED',
-            device: match,
-            devices: this.lastDevices,
-          });
-        }
-        return this.commit({
-          type: 'DEVICE_UNAUTHORIZED',
-          device: match,
-          devices: this.lastDevices,
-        });
-      }
-    }
-    return this.snapshot;
-  }
-
-  private async runCrashRecoveryForDevice(device: DeviceInfo): Promise<EngineSnapshot> {
-    return this.runCleanup({
-      reason: 'crash-recovery',
-      targetSerial: device.serial,
-      suppressAutoDock: false,
-    });
+    const { devices } = this.snapshot;
+    const match = devices.find((d) => d.serial === trimmed);
+    return match ? this.commitSelection(match, devices) : this.pollDevicesOnce();
   }
 
   async startDock(): Promise<EngineSnapshot> {
-    if (this.activeDockPromise) {
-      throw new InvalidTransitionError(this.snapshot.state, 'Docking', 'START_DOCK');
-    }
-    if (this.snapshot.state !== 'Connecting') {
-      throw new InvalidTransitionError(this.snapshot.state, 'Docking', 'START_DOCK');
-    }
-    if (this.activeCleanupPromise) {
+    if (this.activeDockPromise || this.activeCleanupPromise || this.snapshot.state !== 'Connecting') {
       throw new InvalidTransitionError(this.snapshot.state, 'Docking', 'START_DOCK');
     }
 
@@ -712,14 +532,13 @@ export class ThorEngine {
   }): Promise<EngineSnapshot> {
     const { device, toolHealth, adb, displayDiscovery, scrcpySupervisor, vdManager, signal } = ctx;
     const serial = device.serial;
-    const sessionId = this.sessionIdFactory();
+    const sessionId = crypto.randomUUID();
     let bottomDisplayId =
       this.settings.display.bottomDisplayIdMode === 'manual'
         ? this.settings.display.bottomDisplayIdOverride
         : 4;
 
     const runtime: ActiveRuntimeSession = {
-      sessionId,
       device,
       bottomDisplayId,
       originalStayOnValue: 0,
@@ -784,13 +603,8 @@ export class ThorEngine {
       if (discovered.id !== bottomDisplayId) {
         bottomDisplayId = discovered.id;
         runtime.bottomDisplayId = bottomDisplayId;
-        if (runtime.journal) {
-          runtime.journal = await this.journalStore.update(runtime.journal, (draft) => ({
-            ...draft,
-            bottomDisplayId,
-          }));
-          ensureNotAborted();
-        }
+        runtime.journal = await this.journalStore.writeAtomic({ ...runtime.journal, bottomDisplayId });
+        ensureNotAborted();
       }
 
       // Step 5: Apply secondary display overrides with retry loop
@@ -828,37 +642,30 @@ export class ThorEngine {
         step: 'creating-virtual-desktop',
         progressPct: 65,
       });
-      let virtualDesktopActive = false;
       if (this.settings.stream.useVirtualDesktop && toolHealth.virtualDesktopAvailable) {
         const vdRes = await vdManager.createAndSwitch({
           desktopName: DEFAULT_VIRTUAL_DESKTOP_NAME,
-          settleMs: 0,
           signal,
         });
         if (vdRes.created && vdRes.createdName) {
-          virtualDesktopActive = true;
           runtime.virtualDesktopName = vdRes.createdName;
           runtime.virtualDesktopOriginalIndex = vdRes.originalIndex ?? 0;
-        }
-        ensureNotAborted();
-        if (vdRes.created && vdRes.createdName) {
-          if (runtime.journal) {
-            runtime.journal = await this.journalStore.update(runtime.journal, (draft) => ({
-              ...draft,
-              pendingDesktopCleanup: true,
-              virtualDesktop: {
-                enabled: true,
-                createdName: vdRes.createdName,
-                originalIndex: vdRes.originalIndex ?? 0,
-              },
-            }));
-            ensureNotAborted();
-          }
+          ensureNotAborted();
+          runtime.journal = await this.journalStore.writeAtomic({
+            ...runtime.journal,
+            pendingDesktopCleanup: true,
+            virtualDesktop: {
+              enabled: true,
+              createdName: runtime.virtualDesktopName,
+              originalIndex: runtime.virtualDesktopOriginalIndex,
+            },
+          });
+          ensureNotAborted();
           if (this.timings.vdSettleMs > 0) {
             await this.clock.sleep(this.timings.vdSettleMs, signal);
-            ensureNotAborted();
           }
         }
+        ensureNotAborted();
       }
 
       // Resolve Windows monitor layout
@@ -882,11 +689,11 @@ export class ThorEngine {
       this.commit({ type: 'DOCK_STEP_PROGRESS', step: 'launching-top-screen', progressPct: 75 });
       const topProc = scrcpySupervisor.spawnScreen('top', topArgs);
       runtime.topProc = topProc;
-      if (runtime.journal && topProc.pid > 0) {
-        runtime.journal = await this.journalStore.update(runtime.journal, (draft) => ({
-          ...draft,
-          scrcpyPids: { ...draft.scrcpyPids, top: topProc.pid },
-        }));
+      if (topProc.pid > 0) {
+        runtime.journal = await this.journalStore.writeAtomic({
+          ...runtime.journal,
+          scrcpyPids: { ...runtime.journal.scrcpyPids, top: topProc.pid },
+        });
         ensureNotAborted();
       }
 
@@ -911,11 +718,11 @@ export class ThorEngine {
       });
       const bottomProc = scrcpySupervisor.spawnScreen('bottom', bottomArgs);
       runtime.bottomProc = bottomProc;
-      if (runtime.journal && bottomProc.pid > 0) {
-        runtime.journal = await this.journalStore.update(runtime.journal, (draft) => ({
-          ...draft,
-          scrcpyPids: { ...draft.scrcpyPids, bottom: bottomProc.pid },
-        }));
+      if (bottomProc.pid > 0) {
+        runtime.journal = await this.journalStore.writeAtomic({
+          ...runtime.journal,
+          scrcpyPids: { ...runtime.journal.scrcpyPids, bottom: bottomProc.pid },
+        });
         ensureNotAborted();
       }
 
@@ -953,7 +760,7 @@ export class ThorEngine {
         bottomPid: bottomProc.pid,
         topAlive: topProc.alive,
         bottomAlive: bottomProc.alive,
-        virtualDesktopActive,
+        virtualDesktopActive: Boolean(runtime.virtualDesktopName),
         monitorAssignment,
         effectiveBitrates: {
           topMbps: this.settings.stream.topBitrateMbps,
@@ -964,7 +771,7 @@ export class ThorEngine {
       this.commit({
         type: 'DOCK_READY',
         session: activeContext,
-        journalDirty: Boolean(runtime.journal?.dirty),
+        journalDirty: runtime.journal.dirty,
       });
 
       this.logger.info(
@@ -1122,7 +929,6 @@ export class ThorEngine {
 
     return this.runCleanup({
       reason: 'emergency-restore',
-      forceUnconditionalReset: true,
       suppressAutoDock: true,
     });
   }
@@ -1133,9 +939,13 @@ export class ThorEngine {
     }
 
     // Transition synchronously into CleaningUp before any await (Invariant #5)
-    const event = this.buildCleanupEntryEvent(options);
     if (this.snapshot.state !== 'CleaningUp') {
-      this.commit(event);
+      this.commit({
+        type: 'STOP_SESSION',
+        reason: options.reason,
+        deviceSerial: options.targetSerial,
+        toolHealth: this.toolHealth ?? undefined,
+      });
     }
 
     const promise = this.executeCleanupPipeline(options);
@@ -1147,40 +957,10 @@ export class ThorEngine {
     });
   }
 
-  private buildCleanupEntryEvent(options: InternalCleanupOptions): StateMachineEvent {
-    switch (options.reason) {
-      case 'hotkey-stop':
-        return { type: 'HOTKEY_STOP', step: 'Stopping active dual-screen session…' };
-      case 'stream-exited':
-        return { type: 'STREAM_EXITED', step: 'Closing remaining screen and restoring defaults…' };
-      case 'usb-disconnected':
-        return { type: 'USB_LOST', step: 'USB disconnected; cleaning up local session…' };
-      case 'app-quit':
-        return { type: 'APP_QUIT', step: 'Cleaning up before exit…' };
-      case 'dock-rollback':
-        return { type: 'DOCK_STEP_FAILED', reason: 'dock-rollback', step: 'Rolling back partial dock session…' };
-      case 'crash-recovery':
-        return {
-          type: 'CRASH_RECOVERY_RUN',
-          deviceSerial: options.targetSerial,
-          step: 'Restoring Ayn Thor display defaults from interrupted session…',
-        };
-      case 'emergency-restore':
-        return {
-          type: 'EMERGENCY_RESTORE',
-          deviceSerial: options.targetSerial,
-          ...(this.toolHealth ? { toolHealth: this.toolHealth } : {}),
-          step: 'Restoring Ayn Thor display defaults…',
-        };
-      case 'user-stop':
-      default:
-        return { type: 'STOP_SESSION', reason: 'user-stop', step: 'Ending dual-screen session…' };
-    }
-  }
-
   private async executeCleanupPipeline(options: InternalCleanupOptions): Promise<EngineSnapshot> {
+    const emergency = options.reason === 'emergency-restore';
     const runtime = this.runtimeSession;
-    const journal = runtime?.journal ?? this.pendingRecovery;
+    let journal = runtime?.journal ?? this.pendingRecovery;
     const targetSerial =
       options.targetSerial ??
       runtime?.device.serial ??
@@ -1195,7 +975,7 @@ export class ThorEngine {
         ? this.settings.display.bottomDisplayIdOverride
         : 4);
 
-    const restoreStayOn = options.forceUnconditionalReset
+    const restoreStayOn = emergency
       ? 0
       : (runtime?.originalStayOnValue ?? journal?.originalStayOnValue ?? 0);
 
@@ -1218,24 +998,12 @@ export class ThorEngine {
 
     // Also check any stale PIDs stored on the journal that weren't in runtime handles
     if (journal) {
-      const handledPids = new Set<number>();
-      if (runtime?.topProc?.pid) handledPids.add(runtime.topProc.pid);
-      if (runtime?.bottomProc?.pid) handledPids.add(runtime.bottomProc.pid);
-
       for (const pid of [journal.scrcpyPids.top, journal.scrcpyPids.bottom]) {
-        if (pid && !handledPids.has(pid)) {
+        if (pid && pid !== runtime?.topProc?.pid && pid !== runtime?.bottomProc?.pid) {
           await this.scrcpySupervisor?.forceKillVerifiedScrcpyPid(pid);
         }
       }
-    }
-
-    // Clear PIDs in journal immediately after terminating processes
-    let workingJournal: SessionJournal | null = journal;
-    if (workingJournal) {
-      workingJournal = await this.journalStore.update(workingJournal, (draft) => ({
-        ...draft,
-        scrcpyPids: {},
-      }));
+      journal = await this.journalStore.writeAtomic({ ...journal, scrcpyPids: {} });
     }
 
     // Phase C.2: Restore Android Display & Power State
@@ -1245,7 +1013,7 @@ export class ThorEngine {
     });
 
     let effectiveSerial = targetSerial;
-    if (!effectiveSerial && options.forceUnconditionalReset && this.adb) {
+    if (!effectiveSerial && emergency && this.adb) {
       try {
         const live = await this.adb.listDevices();
         const ready = live.find((d) => d.status === 'device');
@@ -1260,7 +1028,7 @@ export class ThorEngine {
     let androidRestoreSucceeded = false;
     let androidDeviceUnreachable = false;
 
-    if (effectiveSerial && this.adb && (workingJournal?.pendingAndroidRestore || runtime || options.forceUnconditionalReset)) {
+    if (effectiveSerial && this.adb && (journal?.pendingAndroidRestore || runtime || emergency)) {
       const restoreRes = await this.adb.restoreDeviceDefaults(
         effectiveSerial,
         bottomDisplayId,
@@ -1283,25 +1051,25 @@ export class ThorEngine {
       }
 
       // Invariant #6: Only clear pendingAndroidRestore when ALL 3 restore commands exit 0!
-      if (workingJournal) {
-        workingJournal = await this.journalStore.update(workingJournal, (draft) => ({
-          ...draft,
-          pendingAndroidRestore: androidRestoreSucceeded ? false : draft.pendingAndroidRestore,
-        }));
+      if (journal && androidRestoreSucceeded) {
+        journal = await this.journalStore.writeAtomic({
+          ...journal,
+          pendingAndroidRestore: false,
+        });
       }
-    } else if (!workingJournal?.pendingAndroidRestore) {
+    } else if (!journal?.pendingAndroidRestore) {
       androidRestoreSucceeded = true;
     }
 
     // Phase C.3: Restore Windows Virtual Desktop (ONLY if created by this session/journal, or unconditional emergency restore)
     const vdNameToRemove =
       runtime?.virtualDesktopName ??
-      (workingJournal?.pendingDesktopCleanup ? workingJournal.virtualDesktop.createdName : undefined) ??
-      (options.forceUnconditionalReset ? DEFAULT_VIRTUAL_DESKTOP_NAME : undefined);
+      (journal?.pendingDesktopCleanup ? journal.virtualDesktop.createdName : undefined) ??
+      (emergency ? DEFAULT_VIRTUAL_DESKTOP_NAME : undefined);
 
     const vdOriginalIndex =
       runtime?.virtualDesktopOriginalIndex ??
-      workingJournal?.virtualDesktop.originalIndex ??
+      journal?.virtualDesktop.originalIndex ??
       0;
 
     if (vdNameToRemove && this.toolHealth?.virtualDesktopAvailable && this.vdManager) {
@@ -1315,26 +1083,15 @@ export class ThorEngine {
       });
     }
 
-    if (workingJournal) {
-      workingJournal = await this.journalStore.update(workingJournal, (draft) => {
-        const nextPendingDesktop = false;
-        const nextDirty = draft.pendingAndroidRestore || nextPendingDesktop;
-        return {
-          ...draft,
-          pendingDesktopCleanup: nextPendingDesktop,
-          dirty: nextDirty,
-          virtualDesktop: {
-            enabled: draft.virtualDesktop.enabled,
-          },
-        };
-      });
+    if (journal) {
+      journal = await this.journalStore.finishHostCleanup(journal);
     }
 
     // Finalize runtime session & pendingRecovery state
     this.runtimeSession = null;
 
-    if (workingJournal?.dirty && workingJournal.pendingAndroidRestore) {
-      this.pendingRecovery = workingJournal;
+    if (journal?.dirty && journal.pendingAndroidRestore) {
+      this.pendingRecovery = journal;
       this.lastRecoveryNotice = {
         kind: 'pending-usb-restore',
         message:
@@ -1350,7 +1107,7 @@ export class ThorEngine {
             "Restored your Ayn Thor's display defaults after the previous session ended unexpectedly.",
           timestamp: this.clock.isoNow(),
         };
-      } else if (options.reason === 'emergency-restore' && androidRestoreSucceeded) {
+      } else if (emergency && androidRestoreSucceeded) {
         this.lastRecoveryNotice = {
           kind: 'emergency-restored',
           message: 'Ayn Thor display defaults restored.',
@@ -1364,7 +1121,6 @@ export class ThorEngine {
     if (this.adb && !this.isShutdown) {
       try {
         liveDevices = await this.adb.listDevices();
-        this.lastDevices = liveDevices;
       } catch {
         liveDevices = [];
       }
@@ -1443,7 +1199,6 @@ export class ThorEngine {
     if (this.adb) {
       try {
         devices = await this.adb.listDevices();
-        this.lastDevices = devices;
       } catch {
         devices = [];
       }

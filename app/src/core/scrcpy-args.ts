@@ -1,6 +1,6 @@
 import type { AudioCodec, ThorSettings, VideoCodec } from './types';
 
-export interface ScrcpyScreenArgsInput {
+interface ScrcpyScreenArgsInput {
   role: 'top' | 'bottom';
   serial: string;
   displayId: number;
@@ -13,7 +13,7 @@ export interface ScrcpyScreenArgsInput {
   gamepadUhid: boolean;
 }
 
-export function buildCodecOptionsString(operatingRateFps: 60 | 120): string {
+function buildCodecOptionsString(operatingRateFps: 60 | 120): string {
   return [
     'low-latency=1',
     'priority=0',
@@ -100,29 +100,29 @@ export function buildDualScrcpyArgs(params: {
   fullscreen: boolean;
   settings: ThorSettings;
 }): { topArgs: string[]; bottomArgs: string[] } {
-  const { settings } = params;
+  const { stream } = params.settings;
+  const shared = {
+    serial: params.serial,
+    fullscreen: params.fullscreen,
+    videoCodec: stream.videoCodec,
+    operatingRateFps: stream.operatingRateFps,
+  };
   return {
     topArgs: buildScrcpyArgs({
+      ...shared,
       role: 'top',
-      serial: params.serial,
       displayId: 0,
       windowOrigin: params.topWindowOrigin,
-      fullscreen: params.fullscreen,
-      bitrateMbps: settings.stream.topBitrateMbps,
-      videoCodec: settings.stream.videoCodec,
-      operatingRateFps: settings.stream.operatingRateFps,
-      audioCodec: settings.stream.audioCodec,
-      gamepadUhid: settings.stream.gamepadUhid,
+      bitrateMbps: stream.topBitrateMbps,
+      audioCodec: stream.audioCodec,
+      gamepadUhid: stream.gamepadUhid,
     }),
     bottomArgs: buildScrcpyArgs({
+      ...shared,
       role: 'bottom',
-      serial: params.serial,
       displayId: params.bottomDisplayId,
       windowOrigin: params.bottomWindowOrigin,
-      fullscreen: params.fullscreen,
-      bitrateMbps: settings.stream.bottomBitrateMbps,
-      videoCodec: settings.stream.videoCodec,
-      operatingRateFps: settings.stream.operatingRateFps,
+      bitrateMbps: stream.bottomBitrateMbps,
       audioCodec: 'none',
       gamepadUhid: false,
     }),

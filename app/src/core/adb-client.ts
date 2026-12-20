@@ -45,41 +45,23 @@ export class AdbSerialRequiredError extends Error {
   }
 }
 
-export interface AdbRestoreResult {
+interface AdbRestoreResult {
   allCriticalSucceeded: boolean;
-  sizeResetOk: boolean;
-  densityResetOk: boolean;
-  stayOnResetOk: boolean;
-  sleepSentOk: boolean;
   deviceUnreachable: boolean;
   errors: string[];
 }
 
-export interface ApplyDisplayOverridesResult {
+interface ApplyDisplayOverridesResult {
   ok: boolean;
   attempts: number;
   deviceDisconnected: boolean;
   errorMessage?: string;
 }
 
-export function isLikelyThorDevice(fields: {
-  serial: string;
-  product?: string;
-  model?: string;
-  device?: string;
-}): boolean {
-  const combined = [fields.serial, fields.product, fields.model, fields.device]
-    .filter(Boolean)
-    .join(' ');
-  return THOR_SIGNATURE_PATTERN.test(combined);
-}
-
 export function parseAdbDevicesOutput(stdout: string): DeviceInfo[] {
-  const parsed: Array<{ device: DeviceInfo; originalIndex: number }> = [];
-  const lines = stdout.split(/\r?\n/);
-
-  for (let i = 0; i < lines.length; i += 1) {
-    const line = lines[i]?.trim() ?? '';
+  const parsed: DeviceInfo[] = [];
+  for (const raw of stdout.split(/\r?\n/)) {
+    const line = raw.trim();
     const lowerLine = line.toLowerCase();
     if (
       line.length === 0 ||
@@ -142,31 +124,23 @@ export function parseAdbDevicesOutput(stdout: string): DeviceInfo[] {
       }
     }
 
-    const info: DeviceInfo = {
+    parsed.push({
       serial,
       status,
       ...(product ? { product } : {}),
       ...(model ? { model } : {}),
       ...(device ? { device } : {}),
       ...(transportId ? { transportId } : {}),
-      isLikelyThor: isLikelyThorDevice({ serial, product, model, device }),
-    };
-
-    parsed.push({ device: info, originalIndex: i });
+      isLikelyThor: THOR_SIGNATURE_PATTERN.test([serial, product, model, device].join(' ')),
+    });
   }
 
-  parsed.sort((a, b) => {
-    if (a.device.isLikelyThor !== b.device.isLikelyThor) {
-      return a.device.isLikelyThor ? -1 : 1;
-    }
-    const statusDiff = STATUS_RANK[a.device.status] - STATUS_RANK[b.device.status];
-    if (statusDiff !== 0) {
-      return statusDiff;
-    }
-    return a.originalIndex - b.originalIndex;
-  });
-
-  return parsed.map((item) => item.device);
+  // Stable sort preserves adb order for devices tied on both criteria.
+  return parsed.sort((a, b) =>
+    a.isLikelyThor === b.isLikelyThor
+      ? STATUS_RANK[a.status] - STATUS_RANK[b.status]
+      : a.isLikelyThor ? -1 : 1,
+  );
 }
 
 export function selectPreferredDevice(
@@ -194,7 +168,7 @@ export function normalizeStayOnRestoreValue(rawStdout: string): number {
   return value;
 }
 
-export function isDeviceUnreachableResult(result: ExecResult): boolean {
+function isDeviceUnreachableResult(result: ExecResult): boolean {
   if (result.exitCode === null && !result.timedOut) {
     return true;
   }
@@ -220,14 +194,6 @@ export class AdbClient {
     this.logger = deps.logger;
   }
 
-  private assertSerial(serial: string): string {
-    const trimmed = serial.trim();
-    if (trimmed.length === 0) {
-      throw new AdbSerialRequiredError();
-    }
-    return trimmed;
-  }
-
   private execAdb(
     args: string[],
     options?: { timeoutMs?: number; signal?: AbortSignal },
@@ -245,7 +211,8 @@ export class AdbClient {
     deviceArgs: string[],
     options?: { timeoutMs?: number; signal?: AbortSignal },
   ): Promise<ExecResult> {
-    const pinnedSerial = this.assertSerial(serial);
+    const pinnedSerial = serial.trim();
+    if (!pinnedSerial) throw new AdbSerialRequiredError();
     return this.execAdb(['-s', pinnedSerial, ...deviceArgs], options);
   }
 
@@ -263,14 +230,6 @@ export class AdbClient {
     return parseAdbDevicesOutput(res.stdout);
   }
 
-  async getState(serial: string, signal?: AbortSignal): Promise<string | null> {
-    const res = await this.execDevice(serial, ['get-state'], { timeoutMs: 5_000, signal });
-    if (res.exitCode !== 0 || res.timedOut) {
-      return null;
-    }
-    return res.stdout.trim() || null;
-  }
-
   async getStayOnWhilePluggedIn(serial: string, signal?: AbortSignal): Promise<number> {
     const res = await this.execDevice(
       serial,
@@ -283,15 +242,14 @@ export class AdbClient {
     return normalizeStayOnRestoreValue(res.stdout);
   }
 
-  async setStayOnWhilePluggedIn(
+  private setStayOnWhilePluggedIn(
     serial: string,
     value: number,
     signal?: AbortSignal,
   ): Promise<ExecResult> {
-    const clamped = Math.max(0, Math.min(7, Math.trunc(value)));
     return this.execDevice(
       serial,
-      ['shell', 'settings', 'put', 'global', 'stay_on_while_plugged_in', String(clamped)],
+      ['shell', 'settings', 'put', 'global', 'stay_on_while_plugged_in', String(value)],
       { timeoutMs: 5_000, signal },
     );
   }
@@ -301,15 +259,12 @@ export class AdbClient {
     bottomDisplayId: number,
     signal?: AbortSignal,
   ): Promise<void> {
-    await this.execDevice(serial, ['shell', 'wm', 'size', 'reset', '-d', String(bottomDisplayId)], {
-      timeoutMs: 5_000,
-      signal,
-    });
-    await this.execDevice(
-      serial,
-      ['shell', 'wm', 'density', 'reset', '-d', String(bottomDisplayId)],
-      { timeoutMs: 5_000, signal },
-    );
+    for (const setting of ['size', 'density']) {
+      await this.execDevice(serial, ['shell', 'wm', setting, 'reset', '-d', String(bottomDisplayId)], {
+        timeoutMs: 5_000,
+        signal,
+      });
+    }
     await this.setStayOnWhilePluggedIn(serial, 0, signal);
   }
 
@@ -333,38 +288,21 @@ export class AdbClient {
       };
     }
 
-    const wakeRes = await this.execDevice(serial, ['shell', 'input', 'keyevent', '224'], {
-      timeoutMs: 5_000,
-      signal: options?.signal,
-    });
-    if (options?.signal?.aborted) {
-      throw new SleepAbortedError('Wake and dismiss keyguard aborted');
-    }
-    if ((wakeRes.exitCode !== 0 || wakeRes.timedOut) && isDeviceUnreachableResult(wakeRes)) {
-      return {
-        ok: false,
-        deviceDisconnected: true,
-        errorMessage: wakeRes.stderr.trim() || `input keyevent 224 exited ${String(wakeRes.exitCode)}`,
-      };
-    }
-
-    const dismissRes = await this.execDevice(serial, ['shell', 'wm', 'dismiss-keyguard'], {
-      timeoutMs: 5_000,
-      signal: options?.signal,
-    });
-    if (options?.signal?.aborted) {
-      throw new SleepAbortedError('Wake and dismiss keyguard aborted');
-    }
-    if (
-      (dismissRes.exitCode !== 0 || dismissRes.timedOut) &&
-      isDeviceUnreachableResult(dismissRes)
-    ) {
-      return {
-        ok: false,
-        deviceDisconnected: true,
-        errorMessage:
-          dismissRes.stderr.trim() || `wm dismiss-keyguard exited ${String(dismissRes.exitCode)}`,
-      };
+    for (const args of [['input', 'keyevent', '224'], ['wm', 'dismiss-keyguard']]) {
+      const res = await this.execDevice(serial, ['shell', ...args], {
+        timeoutMs: 5_000,
+        signal: options?.signal,
+      });
+      if (options?.signal?.aborted) {
+        throw new SleepAbortedError('Wake and dismiss keyguard aborted');
+      }
+      if ((res.exitCode !== 0 || res.timedOut) && isDeviceUnreachableResult(res)) {
+        return {
+          ok: false,
+          deviceDisconnected: true,
+          errorMessage: res.stderr.trim() || `${args.join(' ')} exited ${String(res.exitCode)}`,
+        };
+      }
     }
 
     const settleMs = options?.settleMs ?? 1_000;
@@ -384,124 +322,49 @@ export class AdbClient {
     const maxAttempts = Math.max(1, options?.maxAttempts ?? 5);
     const retryDelayMs = Math.max(0, options?.retryDelayMs ?? 1_000);
     const displayArg = String(bottomDisplayId);
-    const sizeArg = `${overrides.width}x${overrides.height}`;
-    const densityArg = String(overrides.density);
-
+    const steps = [
+      ['size', 'reset'],
+      ['density', 'reset'],
+      ['size', `${overrides.width}x${overrides.height}`],
+      ['density', String(overrides.density)],
+    ] as const;
     let lastError = 'Unknown display override failure';
 
     for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
-      if (options?.signal?.aborted) {
-        throw new SleepAbortedError('Display override aborted');
-      }
+      if (options?.signal?.aborted) throw new SleepAbortedError('Display override aborted');
 
-      const sizeResetRes = await this.execDevice(
-        serial,
-        ['shell', 'wm', 'size', 'reset', '-d', displayArg],
-        {
+      let retry = false;
+      for (const [setting, value] of steps) {
+        const res = await this.execDevice(serial, ['shell', 'wm', setting, value, '-d', displayArg], {
           timeoutMs: 5_000,
           signal: options?.signal,
-        },
-      );
-      if (options?.signal?.aborted) {
-        throw new SleepAbortedError('Display override aborted');
-      }
-      if (
-        (sizeResetRes.exitCode !== 0 || sizeResetRes.timedOut) &&
-        isDeviceUnreachableResult(sizeResetRes)
-      ) {
-        return {
-          ok: false,
-          attempts: attempt,
-          deviceDisconnected: true,
-          errorMessage: sizeResetRes.stderr.trim() || 'Device disconnected during wm size reset',
-        };
-      }
-
-      const densityResetRes = await this.execDevice(
-        serial,
-        ['shell', 'wm', 'density', 'reset', '-d', displayArg],
-        {
-          timeoutMs: 5_000,
-          signal: options?.signal,
-        },
-      );
-      if (options?.signal?.aborted) {
-        throw new SleepAbortedError('Display override aborted');
-      }
-      if (
-        (densityResetRes.exitCode !== 0 || densityResetRes.timedOut) &&
-        isDeviceUnreachableResult(densityResetRes)
-      ) {
-        return {
-          ok: false,
-          attempts: attempt,
-          deviceDisconnected: true,
-          errorMessage:
-            densityResetRes.stderr.trim() || 'Device disconnected during wm density reset',
-        };
-      }
-
-      const sizeRes = await this.execDevice(
-        serial,
-        ['shell', 'wm', 'size', sizeArg, '-d', displayArg],
-        { timeoutMs: 5_000, signal: options?.signal },
-      );
-      if (options?.signal?.aborted) {
-        throw new SleepAbortedError('Display override aborted');
-      }
-
-      if (sizeRes.exitCode !== 0 || sizeRes.timedOut) {
-        if (isDeviceUnreachableResult(sizeRes)) {
-          return {
-            ok: false,
-            attempts: attempt,
-            deviceDisconnected: true,
-            errorMessage: sizeRes.stderr.trim() || 'Device disconnected during wm size override',
-          };
-        }
-        lastError = sizeRes.stderr.trim() || `wm size exited ${String(sizeRes.exitCode)}`;
-        this.logger?.warn('adb', `Display ${bottomDisplayId} size override retry ${attempt}/${maxAttempts}`, {
-          serial,
-          attempt,
         });
-        if (attempt < maxAttempts) {
-          await this.clock.sleep(retryDelayMs, options?.signal);
-        }
-        continue;
-      }
+        if (options?.signal?.aborted) throw new SleepAbortedError('Display override aborted');
+        if (res.exitCode === 0 && !res.timedOut) continue;
 
-      const densityRes = await this.execDevice(
-        serial,
-        ['shell', 'wm', 'density', densityArg, '-d', displayArg],
-        { timeoutMs: 5_000, signal: options?.signal },
-      );
-      if (options?.signal?.aborted) {
-        throw new SleepAbortedError('Display override aborted');
-      }
-
-      if (densityRes.exitCode !== 0 || densityRes.timedOut) {
-        if (isDeviceUnreachableResult(densityRes)) {
+        if (isDeviceUnreachableResult(res)) {
+          const action = value === 'reset' ? 'reset' : 'override';
           return {
             ok: false,
             attempts: attempt,
             deviceDisconnected: true,
-            errorMessage:
-              densityRes.stderr.trim() || 'Device disconnected during wm density override',
+            errorMessage: res.stderr.trim() || `Device disconnected during wm ${setting} ${action}`,
           };
         }
-        lastError = densityRes.stderr.trim() || `wm density exited ${String(densityRes.exitCode)}`;
+        // Resets are best effort. A failed override retries the whole sequence.
+        if (value === 'reset') continue;
+        lastError = res.stderr.trim() || `wm ${setting} exited ${String(res.exitCode)}`;
         this.logger?.warn(
           'adb',
-          `Display ${bottomDisplayId} density override retry ${attempt}/${maxAttempts}`,
+          `Display ${bottomDisplayId} ${setting} override retry ${attempt}/${maxAttempts}`,
           { serial, attempt },
         );
-        if (attempt < maxAttempts) {
-          await this.clock.sleep(retryDelayMs, options?.signal);
-        }
-        continue;
+        retry = true;
+        break;
       }
 
-      return { ok: true, attempts: attempt, deviceDisconnected: false };
+      if (!retry) return { ok: true, attempts: attempt, deviceDisconnected: false };
+      if (attempt < maxAttempts) await this.clock.sleep(retryDelayMs, options?.signal);
     }
 
     return {
@@ -529,59 +392,34 @@ export class AdbClient {
     const safeStayOn = restoreStayOn >= 0 && restoreStayOn <= 6 ? Math.trunc(restoreStayOn) : 0;
     const errors: string[] = [];
 
-    const sizeRes = await this.execDevice(
-      serial,
-      ['shell', 'wm', 'size', 'reset', '-d', displayArg],
-      { timeoutMs: 5_000, signal },
-    );
-    const sizeResetOk = sizeRes.exitCode === 0 && !sizeRes.timedOut;
-    if (!sizeResetOk) {
-      errors.push(`wm size reset failed: ${sizeRes.stderr.trim() || String(sizeRes.exitCode)}`);
-    }
+    let deviceUnreachable = false;
+    const recordFailure = (label: string, result: ExecResult) => {
+      if (result.exitCode === 0 && !result.timedOut) return;
+      errors.push(`${label} failed: ${result.stderr.trim() || String(result.exitCode)}`);
+      deviceUnreachable ||= isDeviceUnreachableResult(result);
+    };
 
-    const densityRes = await this.execDevice(
-      serial,
-      ['shell', 'wm', 'density', 'reset', '-d', displayArg],
-      { timeoutMs: 5_000, signal },
-    );
-    const densityResetOk = densityRes.exitCode === 0 && !densityRes.timedOut;
-    if (!densityResetOk) {
-      errors.push(
-        `wm density reset failed: ${densityRes.stderr.trim() || String(densityRes.exitCode)}`,
-      );
+    for (const setting of ['size', 'density']) {
+      const res = await this.execDevice(serial, ['shell', 'wm', setting, 'reset', '-d', displayArg], {
+        timeoutMs: 5_000,
+        signal,
+      });
+      recordFailure(`wm ${setting} reset`, res);
     }
-
     const stayRes = await this.setStayOnWhilePluggedIn(serial, safeStayOn, signal);
-    const stayOnResetOk = stayRes.exitCode === 0 && !stayRes.timedOut;
-    if (!stayOnResetOk) {
-      errors.push(
-        `stay_on_while_plugged_in reset failed: ${stayRes.stderr.trim() || String(stayRes.exitCode)}`,
-      );
-    }
+    recordFailure('stay_on_while_plugged_in reset', stayRes);
 
+    // Sleep is best effort and does not determine whether the journal stays dirty.
+    const allCriticalSucceeded = errors.length === 0;
     const sleepRes = await this.execDevice(serial, ['shell', 'input', 'keyevent', '223'], {
       timeoutMs: 5_000,
       signal,
     });
-    const sleepSentOk = sleepRes.exitCode === 0 && !sleepRes.timedOut;
-    if (!sleepSentOk) {
+    if (sleepRes.exitCode !== 0 || sleepRes.timedOut) {
       errors.push(`keyevent 223 failed: ${sleepRes.stderr.trim() || String(sleepRes.exitCode)}`);
     }
 
-    const deviceUnreachable =
-      (!sizeResetOk && isDeviceUnreachableResult(sizeRes)) ||
-      (!densityResetOk && isDeviceUnreachableResult(densityRes)) ||
-      (!stayOnResetOk && isDeviceUnreachableResult(stayRes));
-
-    return {
-      allCriticalSucceeded: sizeResetOk && densityResetOk && stayOnResetOk,
-      sizeResetOk,
-      densityResetOk,
-      stayOnResetOk,
-      sleepSentOk,
-      deviceUnreachable,
-      errors,
-    };
+    return { allCriticalSucceeded, deviceUnreachable, errors };
   }
 
   async dumpsysDisplay(serial: string, signal?: AbortSignal): Promise<ExecResult> {

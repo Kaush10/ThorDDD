@@ -2,7 +2,7 @@ import type { Clock } from './ports';
 import { SystemClock } from './ports';
 import type { LogEntry, LogLevel, LogScope, ToolHealthReport, WindowsMonitorInfo } from './types';
 
-export type LogAppendListener = (entries: LogEntry[]) => void;
+type LogAppendListener = (entries: LogEntry[]) => void;
 
 const DEFAULT_LOG_CAPACITY = 1000;
 const WINDOWS_USER_PATH_PATTERN =
@@ -19,7 +19,7 @@ export function sanitizeDiagnosticText(input: string): string {
 export class LogBuffer {
   private readonly capacity: number;
   private readonly clock: Clock;
-  private entries: LogEntry[] = [];
+  private readonly entries: LogEntry[] = [];
   private nextId = 1;
   private readonly listeners = new Set<LogAppendListener>();
 
@@ -77,10 +77,6 @@ export class LogBuffer {
       return [...this.entries];
     }
     return this.entries.filter((e) => e.level === filter);
-  }
-
-  clear(): void {
-    this.entries = [];
   }
 
   onAppend(listener: LogAppendListener): () => void {

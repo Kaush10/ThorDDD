@@ -22,7 +22,7 @@ export async function selfTest(options: ToolResolveOptions, renderer: string, pr
   const dataDir = mkdtempSync(join(tmpdir(), 'thor-smoke-'));
   const legacy = join(dataDir, 'settings.txt');
   const clock = new FakeClock({ instantSleep: true });
-  const runner = new FakeCommandRunner({ clock });
+  const runner = new FakeCommandRunner();
   runner.onExec(
     (c) => c.args[0] === 'devices',
     () => ({

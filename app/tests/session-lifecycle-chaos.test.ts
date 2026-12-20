@@ -26,7 +26,7 @@ function createHarness(options?: { instantSleep?: boolean }) {
   const fs = new InMemoryFileSystem();
   fs.seedValidToolBinDir(BIN_DIR);
   const clock = new FakeClock({ instantSleep: options?.instantSleep ?? true });
-  const runner = new FakeCommandRunner({ clock });
+  const runner = new FakeCommandRunner();
   const displayProvider = new FakeDisplayProvider();
   return { fs, clock, runner, displayProvider };
 }
@@ -861,7 +861,7 @@ describe('Session Lifecycle & Chaos Matrix (#21–#28 + Safety Invariants)', () 
 
   it('does not trigger unhandled SleepAbortedError when scrcpy exits early during waitForStability and still propagates parent abort', async () => {
     const clock = new FakeClock({ instantSleep: false });
-    const runner = new FakeCommandRunner({ clock });
+    const runner = new FakeCommandRunner();
     const tools: BundledToolPaths = {
       binDir: BIN_DIR,
       adbPath: path.join(BIN_DIR, 'adb.exe'),

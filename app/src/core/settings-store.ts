@@ -3,26 +3,20 @@ import path from 'node:path';
 import type { LogBuffer } from './log-buffer';
 import type { Clock, FileSystemPort } from './ports';
 import { NodeFileSystemPort, SystemClock } from './ports';
-import { applyPresetToSettings, inferMatchingPreset } from './presets';
-import type {
-  AudioCodec,
-  DeepPartial,
-  QualityPresetId,
-  ThemePreference,
-  ThorSettings,
-  VideoCodec,
+import { applyPresetToSettings, inferMatchingPreset, QUALITY_PRESET_MAP } from './presets';
+import {
+  AUDIO_CODECS,
+  type AudioCodec,
+  type DeepPartial,
+  type QualityPresetId,
+  type ThemePreference,
+  type ThorSettings,
+  type VideoCodec,
 } from './types';
 
 export const SETTINGS_FILENAME = 'settings.json';
 
-const VALID_PRESETS = new Set<QualityPresetId>([
-  'balanced',
-  'competitive-120',
-  'maximum-99m',
-  'custom',
-]);
 const VALID_VIDEO_CODECS = new Set<VideoCodec>(['h264', 'h265']);
-const VALID_AUDIO_CODECS = new Set<AudioCodec>(['raw', 'opus', 'aac', 'flac', 'none']);
 const VALID_THEMES = new Set<ThemePreference>(['system', 'light', 'dark']);
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -41,28 +35,12 @@ function asBool(value: unknown, fallback: boolean): boolean {
   return typeof value === 'boolean' ? value : fallback;
 }
 
-function asNullableString(value: unknown, fallback: string | null): string | null {
-  if (value === null) {
-    return null;
-  }
-  if (typeof value !== 'string') {
-    return fallback;
-  }
-  const trimmed = value.trim();
-  return trimmed.length > 0 ? trimmed : fallback;
+function monitorId(value: unknown): string | null {
+  return typeof value === 'string' ? value.trim() || null : null;
 }
 
-function stripUndefinedFields(value: unknown): Record<string, unknown> {
-  if (!isRecord(value)) {
-    return {};
-  }
-  const result: Record<string, unknown> = {};
-  for (const [key, entry] of Object.entries(value)) {
-    if (entry !== undefined) {
-      result[key] = entry;
-    }
-  }
-  return result;
+function definedFields(value: object | undefined) {
+  return Object.fromEntries(Object.entries(value ?? {}).filter(([, entry]) => entry !== undefined));
 }
 
 export function createDefaultSettings(): ThorSettings {
@@ -134,7 +112,7 @@ export function sanitizeSettings(raw: unknown): ThorSettings {
 
   const audioCodec =
     typeof rawStream.audioCodec === 'string' &&
-    VALID_AUDIO_CODECS.has(rawStream.audioCodec as AudioCodec)
+    AUDIO_CODECS.includes(rawStream.audioCodec as AudioCodec)
       ? (rawStream.audioCodec as AudioCodec)
       : defaults.stream.audioCodec;
 
@@ -170,7 +148,7 @@ export function sanitizeSettings(raw: unknown): ThorSettings {
   };
 
   const preset =
-    typeof raw.preset === 'string' && VALID_PRESETS.has(raw.preset as QualityPresetId)
+    typeof raw.preset === 'string' && Object.hasOwn(QUALITY_PRESET_MAP, raw.preset)
       ? (raw.preset as QualityPresetId)
       : inferMatchingPreset(stream);
 
@@ -186,11 +164,8 @@ export function sanitizeSettings(raw: unknown): ThorSettings {
     preset,
     display: {
       mappingMode,
-      topMonitorId: asNullableString(rawDisplay.topMonitorId, defaults.display.topMonitorId),
-      bottomMonitorId: asNullableString(
-        rawDisplay.bottomMonitorId,
-        defaults.display.bottomMonitorId,
-      ),
+      topMonitorId: monitorId(rawDisplay.topMonitorId),
+      bottomMonitorId: monitorId(rawDisplay.bottomMonitorId),
       manualBottomWindowY: clampInt(
         rawDisplay.manualBottomWindowY,
         defaults.display.manualBottomWindowY,
@@ -231,9 +206,8 @@ export function sanitizeSettings(raw: unknown): ThorSettings {
   };
 }
 
-export interface SettingsLoadResult {
+interface SettingsLoadResult {
   settings: ThorSettings;
-  existed: boolean;
   corruptRecovered: boolean;
   backupPath?: string;
 }
@@ -268,7 +242,6 @@ export class SettingsStore {
     if (!exists) {
       return {
         settings: createDefaultSettings(),
-        existed: false,
         corruptRecovered: false,
       };
     }
@@ -281,7 +254,6 @@ export class SettingsStore {
       }
       return {
         settings: sanitizeSettings(parsed),
-        existed: true,
         corruptRecovered: false,
       };
     } catch (err) {
@@ -305,13 +277,14 @@ export class SettingsStore {
     );
     return {
       settings: createDefaultSettings(),
-      existed: false,
       corruptRecovered: true,
       backupPath,
     };
   }
 
-  async save(settings: ThorSettings): Promise<ThorSettings> {
+  async save(
+    settings: Omit<ThorSettings, 'preset'> & { preset?: QualityPresetId },
+  ): Promise<ThorSettings> {
     const sanitized = sanitizeSettings(settings);
     const serialized = `${JSON.stringify(sanitized, null, 2)}\n`;
     await this.fs.writeFileAtomic(this.filePath, serialized);
@@ -322,51 +295,22 @@ export class SettingsStore {
     current: ThorSettings,
     patch: DeepPartial<ThorSettings>,
   ): Promise<ThorSettings> {
-    const patchRecord = isRecord(patch) ? patch : {};
-    const mergedRaw: unknown = {
+    const stream = definedFields(patch.stream);
+    // Let sanitizeSettings infer the preset from the merged stream only for quality edits.
+    const qualityChanged = Object.keys(stream).some((key) => key !== 'useVirtualDesktop');
+    const merged = {
       ...current,
-      ...stripUndefinedFields(patchRecord),
-      display: {
-        ...current.display,
-        ...stripUndefinedFields(patchRecord.display),
-      },
-      stream: {
-        ...current.stream,
-        ...stripUndefinedFields(patchRecord.stream),
-      },
-      general: {
-        ...current.general,
-        ...stripUndefinedFields(patchRecord.general),
-      },
-      migration: {
-        ...current.migration,
-        ...stripUndefinedFields(patchRecord.migration),
-      },
+      onboardingCompleted: patch.onboardingCompleted ?? current.onboardingCompleted,
+      preset: patch.preset ?? (qualityChanged ? undefined : current.preset),
+      display: { ...current.display, ...definedFields(patch.display) },
+      stream: { ...current.stream, ...stream },
+      general: { ...current.general, ...definedFields(patch.general) },
+      migration: { ...current.migration, ...definedFields(patch.migration) },
     };
-
-    let next = sanitizeSettings(mergedRaw);
-
-    const streamPatched = Boolean(
-      patch.stream &&
-        (patch.stream.topBitrateMbps !== undefined ||
-          patch.stream.bottomBitrateMbps !== undefined ||
-          patch.stream.videoCodec !== undefined ||
-          patch.stream.operatingRateFps !== undefined ||
-          patch.stream.audioCodec !== undefined ||
-          patch.stream.gamepadUhid !== undefined),
-    );
-    if (streamPatched && patch.preset === undefined) {
-      next = {
-        ...next,
-        preset: inferMatchingPreset(next.stream),
-      };
-    }
-
-    return this.save(next);
+    return this.save(merged);
   }
 
-  async applyPreset(current: ThorSettings, presetId: QualityPresetId): Promise<ThorSettings> {
-    const next = applyPresetToSettings(current, presetId);
-    return this.save(next);
+  applyPreset(current: ThorSettings, presetId: QualityPresetId): Promise<ThorSettings> {
+    return this.save(applyPresetToSettings(current, presetId));
   }
 }

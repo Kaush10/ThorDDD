@@ -85,7 +85,7 @@ describe('ADB Client & Display Discovery', () => {
     const fs = new InMemoryFileSystem();
     fs.seedValidToolBinDir(binDir);
     const clock = new FakeClock();
-    const runner = new FakeCommandRunner({ clock });
+    const runner = new FakeCommandRunner();
 
     runner.onExec(
       (c) => c.basename === 'adb.exe' && c.args[0] === 'devices',
@@ -245,7 +245,7 @@ describe('ADB Client & Display Discovery', () => {
   it('retries display overrides during slow clamshell wake and normalizes stay_on values', async () => {
     const tools = buildBundledToolPaths('C:\\ThorDDD\\bin');
     const clock = new FakeClock({ instantSleep: true });
-    const runner = new FakeCommandRunner({ clock });
+    const runner = new FakeCommandRunner();
 
     let sizeCalls = 0;
     runner.onExec(
@@ -366,7 +366,7 @@ describe('ADB Client & Display Discovery', () => {
   it('detects USB disconnect during wakeAndDismissKeyguard and pre-reset applyDisplayOverrides without wasted calls', async () => {
     const tools = buildBundledToolPaths('C:\\ThorDDD\\bin');
     const clock = new FakeClock({ instantSleep: false });
-    const runner = new FakeCommandRunner({ clock });
+    const runner = new FakeCommandRunner();
 
     runner.onExec(
       (c) => c.args.includes('keyevent') && c.args.includes('224'),
@@ -379,7 +379,7 @@ describe('ADB Client & Display Discovery', () => {
     expect(wakeRes.deviceDisconnected).toBe(true);
     expect(runner.calls.some((c) => c.args.includes('dismiss-keyguard'))).toBe(false);
 
-    const runner2 = new FakeCommandRunner({ clock });
+    const runner2 = new FakeCommandRunner();
     runner2.onExec(
       (c) => c.args.includes('size') && c.args.includes('reset'),
       () => ({ exitCode: 1, stderr: 'error: device offline' }),

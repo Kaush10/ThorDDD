@@ -1,17 +1,10 @@
-import type { AudioCodec, QualityPresetId, ThorSettings, VideoCodec } from './types';
+import type { QualityPresetId, ThorSettings } from './types';
 
-export interface QualityPresetDefinition {
+interface QualityPresetDefinition {
   id: QualityPresetId;
   label: string;
   subtitle: string;
-  stream?: {
-    topBitrateMbps: number;
-    bottomBitrateMbps: number;
-    videoCodec: VideoCodec;
-    operatingRateFps: 60 | 120;
-    audioCodec: AudioCodec;
-    gamepadUhid: boolean;
-  };
+  stream?: Omit<ThorSettings['stream'], 'useVirtualDesktop'>;
 }
 
 export const QUALITY_PRESETS: readonly QualityPresetDefinition[] = [

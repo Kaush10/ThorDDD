@@ -1,7 +1,5 @@
 import type { CommandRunner, ExecResult } from './command-runner';
 import type { LogBuffer } from './log-buffer';
-import type { Clock } from './ports';
-import { SystemClock } from './ports';
 import type { BundledToolPaths } from './types';
 
 export const DEFAULT_VIRTUAL_DESKTOP_NAME = 'ThorDDD';
@@ -42,17 +40,17 @@ function isStdoutErrorLine(rawLine: string): boolean {
 }
 
 function hasStdoutError(stdout: string): boolean {
-  return stdout.split(/\r?\n/).some((line) => isStdoutErrorLine(line));
+  return stdout.split(/\r?\n/).some(isStdoutErrorLine);
 }
 
-export interface VirtualDesktopCreateResult {
+interface VirtualDesktopCreateResult {
   created: boolean;
   createdName?: string;
   originalIndex?: number;
   warning?: string;
 }
 
-export interface VirtualDesktopCleanupResult {
+interface VirtualDesktopCleanupResult {
   switched: boolean;
   removed: boolean;
   warnings: string[];
@@ -72,20 +70,7 @@ export function parseCurrentDesktopResult(result: ExecResult): { ok: boolean; in
   return { ok: true, index: result.exitCode };
 }
 
-function isCreateCommandSuccessful(result: ExecResult): boolean {
-  if (result.timedOut || result.exitCode === null || result.exitCode < 0) {
-    return false;
-  }
-  if (VD_ERROR_PATTERN.test(result.stderr) || hasStdoutError(result.stdout)) {
-    return false;
-  }
-  if (result.exitCode === 0) {
-    return true;
-  }
-  return VD_SUCCESS_OUTPUT_PATTERN.test(result.stdout);
-}
-
-function isCleanupCommandSuccessful(result: ExecResult): boolean {
+function isCommandSuccessful(result: ExecResult): boolean {
   if (result.timedOut || result.exitCode === null || result.exitCode < 0) {
     return false;
   }
@@ -98,37 +83,30 @@ function isCleanupCommandSuccessful(result: ExecResult): boolean {
 export class VirtualDesktopManager {
   private readonly runner: CommandRunner;
   private readonly tools: BundledToolPaths;
-  private readonly clock: Clock;
   private readonly logger?: LogBuffer;
 
   constructor(deps: {
     runner: CommandRunner;
     tools: BundledToolPaths;
-    clock?: Clock;
     logger?: LogBuffer;
   }) {
     this.runner = deps.runner;
     this.tools = deps.tools;
-    this.clock = deps.clock ?? new SystemClock();
     this.logger = deps.logger;
-  }
-
-  async getCurrentDesktopIndex(signal?: AbortSignal): Promise<{ ok: boolean; index: number }> {
-    const res = await this.runner.exec(this.tools.virtualDesktopPath, ['/GetCurrentDesktop'], {
-      cwd: this.tools.binDir,
-      timeoutMs: 5_000,
-      signal,
-    });
-    return parseCurrentDesktopResult(res);
   }
 
   async createAndSwitch(options?: {
     desktopName?: string;
-    settleMs?: number;
     signal?: AbortSignal;
   }): Promise<VirtualDesktopCreateResult> {
     const desktopName = sanitizeDesktopName(options?.desktopName);
-    const current = await this.getCurrentDesktopIndex(options?.signal);
+    const current = parseCurrentDesktopResult(
+      await this.runner.exec(this.tools.virtualDesktopPath, ['/GetCurrentDesktop'], {
+        cwd: this.tools.binDir,
+        timeoutMs: 5_000,
+        signal: options?.signal,
+      }),
+    );
     if (!current.ok) {
       const warning =
         'VD_UNAVAILABLE: Could not query current Windows Virtual Desktop; continuing on active desktop.';
@@ -146,16 +124,11 @@ export class VirtualDesktopManager {
       },
     );
 
-    if (!isCreateCommandSuccessful(createRes)) {
+    if (!isCommandSuccessful(createRes)) {
       const detail = createRes.stderr.trim() || `exit ${String(createRes.exitCode)}`;
       const warning = `VD_UNAVAILABLE: Dedicated Virtual Desktop creation failed (${detail}); continuing on active desktop.`;
       this.logger?.warn('vd', warning, { exitCode: createRes.exitCode ?? -1 });
       return { created: false, warning };
-    }
-
-    const settleMs = options?.settleMs ?? 1_000;
-    if (settleMs > 0) {
-      await this.clock.sleep(settleMs, options?.signal);
     }
 
     this.logger?.info('vd', `Switched to dedicated Virtual Desktop '${desktopName}'`, {
@@ -189,14 +162,14 @@ export class VirtualDesktopManager {
       { cwd: this.tools.binDir, timeoutMs: 5_000 },
     );
 
-    if (isCleanupCommandSuccessful(switchRes)) {
+    if (isCommandSuccessful(switchRes)) {
       switched = true;
     } else if (targetIndex !== 0) {
       const fallbackRes = await this.runner.exec(this.tools.virtualDesktopPath, ['/Switch:0'], {
         cwd: this.tools.binDir,
         timeoutMs: 5_000,
       });
-      if (isCleanupCommandSuccessful(fallbackRes)) {
+      if (isCommandSuccessful(fallbackRes)) {
         switched = true;
       } else {
         const msg = `Failed to switch back to desktop ${targetIndex} or fallback 0`;
@@ -214,7 +187,7 @@ export class VirtualDesktopManager {
       [`/Remove:${desktopName}`],
       { cwd: this.tools.binDir, timeoutMs: 5_000 },
     );
-    const removed = isCleanupCommandSuccessful(removeRes);
+    const removed = isCommandSuccessful(removeRes);
     if (!removed) {
       const msg = `Failed to remove Virtual Desktop '${desktopName}'`;
       warnings.push(msg);

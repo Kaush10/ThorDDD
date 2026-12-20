@@ -14,7 +14,7 @@ import { registerIPC } from '../src/main/ipc';
 async function smoke() {
   const fs = new InMemoryFileSystem();
   const clock = new FakeClock({ instantSleep: true });
-  const runner = new FakeCommandRunner({ clock });
+  const runner = new FakeCommandRunner();
   fs.seedValidToolBinDir('bin');
   let status = 'unauthorized';
   runner.onExec(

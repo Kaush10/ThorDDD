@@ -11,7 +11,7 @@ import type {
   ToolHealthReport,
 } from './types';
 
-export const ALLOWED_TRANSITIONS: Readonly<Record<EngineStateName, readonly EngineStateName[]>> = {
+const ALLOWED_TRANSITIONS: Readonly<Record<EngineStateName, readonly EngineStateName[]>> = {
   Idle: ['CheckingTools'],
   CheckingTools: ['WaitingForDevice', 'Error'],
   WaitingForDevice: ['Unauthorized', 'Connecting', 'CleaningUp', 'Error'],
@@ -54,7 +54,7 @@ export function isTransitionAllowed(from: EngineStateName, to: EngineStateName):
   return Object.hasOwn(ALLOWED_TRANSITIONS, from) && ALLOWED_TRANSITIONS[from].includes(to);
 }
 
-export function assertValidTransition(
+function assertValidTransition(
   from: EngineStateName,
   to: EngineStateName,
   eventType?: string,
@@ -64,7 +64,7 @@ export function assertValidTransition(
   }
 }
 
-export function assertActiveSessionInvariants(
+function assertActiveSessionInvariants(
   session: ActiveSessionContext,
   journalDirty: boolean,
 ): void {
@@ -100,6 +100,21 @@ export function assertActiveSessionInvariants(
   }
 }
 
+const cleanupSteps: Record<CleanupReason, string> = {
+  'hotkey-stop': 'Stopping active dual-screen session…',
+  'stream-exited': 'Closing remaining screen and restoring defaults…',
+  'usb-disconnected': 'USB disconnected; cleaning up local session…',
+  'app-quit': 'Cleaning up before exit…',
+  'dock-rollback': 'Rolling back partial dock session…',
+  'crash-recovery': 'Restoring Ayn Thor display defaults from interrupted session…',
+  'emergency-restore': 'Restoring Ayn Thor display defaults…',
+  'user-stop': 'Ending dual-screen session…',
+};
+
+type ReadyTarget =
+  | { state: 'Connecting'; device: DeviceInfo; devices: DeviceInfo[]; pendingRecovery?: SessionJournal }
+  | { state: 'WaitingForDevice'; devices: DeviceInfo[]; pendingRecovery?: SessionJournal };
+
 export type StateMachineEvent =
   | { type: 'APP_START' }
   | { type: 'RECHECK_TOOLS' }
@@ -122,32 +137,22 @@ export type StateMachineEvent =
   | { type: 'START_DOCK'; step?: DockingStep; progressPct?: number }
   | { type: 'DOCK_STEP_PROGRESS'; step: DockingStep; progressPct: number }
   | { type: 'DOCK_READY'; session: ActiveSessionContext; journalDirty: boolean }
-  | { type: 'DOCK_ABORT'; reason?: CleanupReason; step?: string }
-  | { type: 'DOCK_STEP_FAILED'; reason?: CleanupReason; step?: string }
-  | { type: 'STOP_SESSION'; reason?: CleanupReason; step?: string }
-  | { type: 'HOTKEY_STOP'; step?: string }
-  | { type: 'STREAM_EXITED'; step?: string }
-  | { type: 'USB_LOST'; step?: string }
-  | { type: 'APP_QUIT'; step?: string }
-  | { type: 'CRASH_RECOVERY_RUN'; step?: string; deviceSerial?: string }
-  | { type: 'EMERGENCY_RESTORE'; step?: string; deviceSerial?: string; toolHealth?: ToolHealthReport }
+  | {
+      type: 'STOP_SESSION';
+      reason: CleanupReason;
+      deviceSerial?: string;
+      toolHealth?: ToolHealthReport;
+    }
   | { type: 'CLEANUP_STEP_PROGRESS'; step: string }
   | {
       type: 'CLEANUP_COMPLETE';
       target:
-        | { state: 'Connecting'; device: DeviceInfo; devices: DeviceInfo[]; pendingRecovery?: SessionJournal }
-        | { state: 'WaitingForDevice'; devices: DeviceInfo[]; pendingRecovery?: SessionJournal }
+        | ReadyTarget
         | { state: 'Unauthorized'; device: DeviceInfo; devices: DeviceInfo[] }
         | { state: 'Error'; error: CoreError; device?: DeviceInfo };
     }
   | { type: 'POLL_FATAL'; error: CoreError }
-  | { type: 'RETRY' }
-  | {
-      type: 'DISMISS_ERROR';
-      target:
-        | { state: 'WaitingForDevice'; devices: DeviceInfo[]; pendingRecovery?: SessionJournal }
-        | { state: 'Connecting'; device: DeviceInfo; devices: DeviceInfo[]; pendingRecovery?: SessionJournal };
-    };
+  | { type: 'DISMISS_ERROR'; target: ReadyTarget };
 
 function requireToolHealth(snapshot: EngineSnapshot, fallback?: ToolHealthReport): ToolHealthReport {
   if ('toolHealth' in snapshot && snapshot.toolHealth) {
@@ -168,8 +173,7 @@ export function transitionSnapshot(
 ): EngineSnapshot {
   switch (event.type) {
     case 'APP_START':
-    case 'RECHECK_TOOLS':
-    case 'RETRY': {
+    case 'RECHECK_TOOLS': {
       assertValidTransition(current.state, 'CheckingTools', event.type);
       return { state: 'CheckingTools' };
     }
@@ -319,91 +323,37 @@ export function transitionSnapshot(
       };
     }
 
-    case 'DOCK_ABORT':
-    case 'DOCK_STEP_FAILED': {
-      if (current.state !== 'Docking') {
+    case 'STOP_SESSION': {
+      const { reason } = event;
+      assertValidTransition(current.state, 'CleaningUp', event.type);
+      if (reason === 'crash-recovery') {
+        if (current.state !== 'Connecting') {
+          throw new InvalidTransitionError(current.state, 'CleaningUp', event.type);
+        }
+        if (!current.pendingRecovery?.pendingAndroidRestore) {
+          throw new InvalidStateInvariantError(
+            'CRASH_RECOVERY_GUARD',
+            'Crash recovery requires pendingRecovery.pendingAndroidRestore === true',
+          );
+        }
+      } else if (
+        reason !== 'emergency-restore' &&
+        current.state !== 'Docking' &&
+        (current.state !== 'ActiveSession' || reason === 'dock-rollback')
+      ) {
         throw new InvalidTransitionError(current.state, 'CleaningUp', event.type);
       }
-      assertValidTransition(current.state, 'CleaningUp', event.type);
-      return {
-        state: 'CleaningUp',
-        toolHealth: current.toolHealth,
-        reason: event.reason ?? 'dock-rollback',
-        deviceSerial: current.device.serial,
-        step: event.step ?? 'Rolling back partial dock session…',
-      };
-    }
 
-    case 'STOP_SESSION':
-    case 'HOTKEY_STOP':
-    case 'STREAM_EXITED':
-    case 'USB_LOST':
-    case 'APP_QUIT': {
-      if (current.state !== 'ActiveSession' && current.state !== 'Docking') {
-        throw new InvalidTransitionError(current.state, 'CleaningUp', event.type);
-      }
-      assertValidTransition(current.state, 'CleaningUp', event.type);
-      const defaultReason: CleanupReason =
-        event.type === 'HOTKEY_STOP'
-          ? 'hotkey-stop'
-          : event.type === 'STREAM_EXITED'
-            ? 'stream-exited'
-            : event.type === 'USB_LOST'
-              ? 'usb-disconnected'
-              : event.type === 'APP_QUIT'
-                ? 'app-quit'
-                : event.reason ?? 'user-stop';
-      const deviceSerial =
-        current.state === 'ActiveSession' ? current.session.device.serial : current.device.serial;
+      const device = current.state === 'ActiveSession'
+        ? current.session.device
+        : 'device' in current ? current.device : undefined;
+      const deviceSerial = event.deviceSerial ?? device?.serial;
       return {
         state: 'CleaningUp',
-        toolHealth: current.toolHealth,
-        reason: defaultReason,
-        deviceSerial,
-        step: event.step ?? 'Restoring Ayn Thor displays and cleaning up…',
-      };
-    }
-
-    case 'CRASH_RECOVERY_RUN': {
-      if (current.state !== 'Connecting') {
-        throw new InvalidTransitionError(current.state, 'CleaningUp', event.type);
-      }
-      assertValidTransition(current.state, 'CleaningUp', event.type);
-      if (!current.pendingRecovery?.pendingAndroidRestore) {
-        throw new InvalidStateInvariantError(
-          'CRASH_RECOVERY_GUARD',
-          'CRASH_RECOVERY_RUN requires pendingRecovery.pendingAndroidRestore === true',
-        );
-      }
-      return {
-        state: 'CleaningUp',
-        toolHealth: current.toolHealth,
-        reason: 'crash-recovery',
-        deviceSerial: event.deviceSerial ?? current.device.serial,
-        step: event.step ?? 'Restoring Ayn Thor defaults from interrupted session…',
-      };
-    }
-
-    case 'EMERGENCY_RESTORE': {
-      assertValidTransition(current.state, 'CleaningUp', event.type);
-      const toolHealth = requireToolHealth(current, event.toolHealth);
-      const fallbackSerial =
-        current.state === 'Connecting' ||
-        current.state === 'Unauthorized' ||
-        current.state === 'Docking'
-          ? current.device.serial
-          : current.state === 'ActiveSession'
-            ? current.session.device.serial
-            : current.state === 'Error'
-              ? current.device?.serial
-              : undefined;
-      const serial = event.deviceSerial ?? fallbackSerial;
-      return {
-        state: 'CleaningUp',
-        toolHealth,
-        reason: 'emergency-restore',
-        ...(serial ? { deviceSerial: serial } : {}),
-        step: event.step ?? 'Running emergency restore…',
+        toolHealth: requireToolHealth(current, event.toolHealth),
+        reason,
+        ...(deviceSerial ? { deviceSerial } : {}),
+        step: cleanupSteps[reason],
       };
     }
 
@@ -422,43 +372,10 @@ export function transitionSnapshot(
         throw new InvalidTransitionError(current.state, event.target.state, event.type);
       }
       assertValidTransition(current.state, event.target.state, event.type);
-      const toolHealth = current.toolHealth;
-      switch (event.target.state) {
-        case 'Connecting':
-          return {
-            state: 'Connecting',
-            toolHealth,
-            device: event.target.device,
-            devices: event.target.devices,
-            ...(event.target.pendingRecovery
-              ? { pendingRecovery: event.target.pendingRecovery }
-              : {}),
-          };
-        case 'WaitingForDevice':
-          return {
-            state: 'WaitingForDevice',
-            toolHealth,
-            devices: event.target.devices,
-            ...(event.target.pendingRecovery
-              ? { pendingRecovery: event.target.pendingRecovery }
-              : {}),
-          };
-        case 'Unauthorized':
-          return {
-            state: 'Unauthorized',
-            toolHealth,
-            device: event.target.device,
-            devices: event.target.devices,
-          };
-        case 'Error':
-          return {
-            state: 'Error',
-            toolHealth,
-            error: event.target.error,
-            previousState: 'CleaningUp',
-            ...(event.target.device ? { device: event.target.device } : {}),
-          };
-      }
+      const { toolHealth } = current;
+      return event.target.state === 'Error'
+        ? { ...event.target, toolHealth, previousState: current.state }
+        : { ...event.target, toolHealth };
     }
 
     case 'POLL_FATAL': {
@@ -483,23 +400,7 @@ export function transitionSnapshot(
           'Cannot dismiss error while bundled tools are missing or corrupt',
         );
       }
-      if (event.target.state === 'Connecting') {
-        return {
-          state: 'Connecting',
-          toolHealth: current.toolHealth,
-          device: event.target.device,
-          devices: event.target.devices,
-          ...(event.target.pendingRecovery
-            ? { pendingRecovery: event.target.pendingRecovery }
-            : {}),
-        };
-      }
-      return {
-        state: 'WaitingForDevice',
-        toolHealth: current.toolHealth,
-        devices: event.target.devices,
-        ...(event.target.pendingRecovery ? { pendingRecovery: event.target.pendingRecovery } : {}),
-      };
+      return { ...event.target, toolHealth: current.toolHealth };
     }
   }
 }
@@ -530,13 +431,6 @@ export function createCoreError(
       hint: 'Verify no conflicting adb.exe process is holding port 5037.',
       recoverable: true,
     },
-    DEVICE_UNAUTHORIZED: {
-      title: 'Approve this PC on your Ayn Thor',
-      message:
-        'Open your handheld lid, check "Always allow from this computer", and tap Allow.',
-      hint: 'Replug the USB cable if the approval prompt does not appear.',
-      recoverable: true,
-    },
     DEVICE_DISCONNECTED: {
       title: 'Ayn Thor disconnected',
       message: 'The USB connection dropped while configuring the handheld.',
@@ -562,13 +456,6 @@ export function createCoreError(
       message:
         "ThorDDD closed both screens and restored your Ayn Thor's display settings so nothing was left out of place.",
       hint: 'Try reconnecting with a direct USB 3.0 port or switching to the Balanced quality preset.',
-      recoverable: true,
-    },
-    CLEANUP_INCOMPLETE: {
-      title: 'Reconnect your Ayn Thor to finish cleanup',
-      message:
-        'The USB connection dropped before ThorDDD could reset the lower screen. Plug your handheld back in to restore its defaults automatically.',
-      hint: 'Defaults will be restored automatically on next USB connection.',
       recoverable: true,
     },
     INVALID_TRANSITION: {

@@ -236,7 +236,7 @@ describe('State Machine & Core Invariants', () => {
     const fs = new InMemoryFileSystem();
     fs.seedValidToolBinDir(binDir);
     const clock = new FakeClock({ instantSleep: true });
-    const runner = new FakeCommandRunner({ clock });
+    const runner = new FakeCommandRunner();
 
     let wmResetCount = 0;
     let vdRemoveCount = 0;
@@ -322,7 +322,7 @@ describe('State Machine & Core Invariants', () => {
     const fs = new InMemoryFileSystem();
     fs.seedValidToolBinDir(binDir);
     const clock = new FakeClock({ instantSleep: true });
-    const runner = new FakeCommandRunner({ clock });
+    const runner = new FakeCommandRunner();
 
     let deviceConnected = true;
 

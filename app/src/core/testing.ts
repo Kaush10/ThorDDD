@@ -44,13 +44,7 @@ export class FakeClock implements Clock {
       return Promise.resolve();
     }
     return new Promise<void>((resolve, reject) => {
-      const sleeper: {
-        wakeAt: number;
-        resolve: () => void;
-        reject: (err: Error) => void;
-        signal?: AbortSignal;
-        onAbort?: () => void;
-      } = {
+      const sleeper: (typeof this.sleepers)[number] = {
         wakeAt: this.currentMs + ms,
         resolve,
         reject,
@@ -107,7 +101,6 @@ export class FakeClock implements Clock {
 export class InMemoryFileSystem implements FileSystemPort {
   private readonly files = new Map<string, Buffer>();
   private readonly dirs = new Set<string>();
-  readonly atomicWrites: Array<{ path: string; timestamp: number }> = [];
 
   private normalize(filePath: string): string {
     return path.win32.normalize(filePath).replace(/\\+$/, '').toLowerCase();
@@ -139,14 +132,6 @@ export class InMemoryFileSystem implements FileSystemPort {
   seedDirectory(dirPath: string): void {
     this.ensureParentDirs(dirPath);
     this.dirs.add(this.normalize(dirPath));
-  }
-
-  deleteFile(filePath: string): void {
-    this.files.delete(this.normalize(filePath));
-  }
-
-  listFiles(): string[] {
-    return Array.from(this.files.keys());
   }
 
   seedValidToolBinDir(
@@ -198,11 +183,6 @@ export class InMemoryFileSystem implements FileSystemPort {
 
   async writeFileAtomic(filePath: string, content: string): Promise<void> {
     this.seedFile(filePath, content);
-    this.atomicWrites.push({ path: filePath, timestamp: Date.now() });
-  }
-
-  async mkdir(dirPath: string): Promise<void> {
-    this.seedDirectory(dirPath);
   }
 
   async rename(oldPath: string, newPath: string): Promise<void> {
@@ -216,13 +196,6 @@ export class InMemoryFileSystem implements FileSystemPort {
     this.files.delete(oldKey);
   }
 
-  async unlink(filePath: string): Promise<void> {
-    const key = this.normalize(filePath);
-    if (!this.files.delete(key)) {
-      throw new Error(`ENOENT: cannot unlink missing file ${filePath}`);
-    }
-  }
-
   async computeSha256(filePath: string): Promise<string> {
     const key = this.normalize(filePath);
     const buf = this.files.get(key);
@@ -234,7 +207,7 @@ export class InMemoryFileSystem implements FileSystemPort {
 }
 
 export class FakeDisplayProvider implements WindowsDisplayProvider {
-  private monitors: WindowsMonitorInfo[];
+  private readonly monitors: WindowsMonitorInfo[];
 
   constructor(monitors?: WindowsMonitorInfo[]) {
     this.monitors = monitors ?? [
@@ -257,26 +230,20 @@ export class FakeDisplayProvider implements WindowsDisplayProvider {
     ];
   }
 
-  setMonitors(monitors: WindowsMonitorInfo[]): void {
-    this.monitors = [...monitors];
-  }
-
   getMonitors(): WindowsMonitorInfo[] {
     return [...this.monitors];
   }
 }
 
-export class FakeSpawnedProcess implements SpawnedProcess {
+class FakeSpawnedProcess implements SpawnedProcess {
   readonly pid: number;
   readonly exited: Promise<{ exitCode: number | null; signal: NodeJS.Signals | null }>;
   private resolveExit!: (outcome: {
     exitCode: number | null;
     signal: NodeJS.Signals | null;
   }) => void;
-  private readonly stdoutListeners = new Set<(chunk: string) => void>();
   private readonly stderrListeners = new Set<(chunk: string) => void>();
   private hasExited = false;
-  readonly killSignals: Array<NodeJS.Signals | undefined> = [];
   ignoreSigterm = false;
 
   constructor(pid: number) {
@@ -288,12 +255,6 @@ export class FakeSpawnedProcess implements SpawnedProcess {
 
   get alive(): boolean {
     return !this.hasExited;
-  }
-
-  emitStdout(chunk: string): void {
-    for (const listener of this.stdoutListeners) {
-      listener(chunk);
-    }
   }
 
   emitStderr(chunk: string): void {
@@ -314,16 +275,9 @@ export class FakeSpawnedProcess implements SpawnedProcess {
   }
 
   closeCleanly(): void {
-    if (this.hasExited) {
-      return;
-    }
+    if (this.hasExited) return;
     this.hasExited = true;
     this.resolveExit({ exitCode: 0, signal: null });
-  }
-
-  onStdout(listener: (chunk: string) => void): () => void {
-    this.stdoutListeners.add(listener);
-    return () => this.stdoutListeners.delete(listener);
   }
 
   onStderr(listener: (chunk: string) => void): () => void {
@@ -332,7 +286,6 @@ export class FakeSpawnedProcess implements SpawnedProcess {
   }
 
   kill(signal?: NodeJS.Signals): boolean {
-    this.killSignals.push(signal);
     if (this.hasExited) {
       return false;
     }
@@ -345,21 +298,20 @@ export class FakeSpawnedProcess implements SpawnedProcess {
   }
 }
 
-export interface RecordedCommandCall {
+interface RecordedCommandCall {
   kind: 'exec' | 'spawn';
   file: string;
   basename: string;
   args: string[];
   cwd?: string;
   env?: NodeJS.ProcessEnv;
-  timestampMs: number;
 }
 
 export type ExecHandler = (
   call: RecordedCommandCall,
 ) => Promise<Partial<ExecResult>> | Partial<ExecResult>;
 
-export type SpawnHandler = (call: RecordedCommandCall, proc: FakeSpawnedProcess) => void;
+type SpawnHandler = (call: RecordedCommandCall, proc: FakeSpawnedProcess) => void;
 
 interface ExecRule {
   match: (call: RecordedCommandCall) => boolean;
@@ -371,23 +323,28 @@ export class FakeCommandRunner implements CommandRunner {
   readonly calls: RecordedCommandCall[] = [];
   readonly spawned: FakeSpawnedProcess[] = [];
   private readonly execRules: ExecRule[] = [];
-  private spawnHandlers: Array<{
+  private readonly spawnHandlers: Array<{
     match: (call: RecordedCommandCall) => boolean;
     handler: SpawnHandler;
-    once: boolean;
   }> = [];
   private nextPid = 1001;
-  private readonly clock?: Clock;
 
-  constructor(options?: { clock?: Clock; startingPid?: number }) {
-    this.clock = options?.clock;
-    if (options?.startingPid) {
-      this.nextPid = options.startingPid;
-    }
-  }
-
-  private basenameOf(file: string): string {
-    return path.win32.basename(file).toLowerCase();
+  private record(
+    kind: RecordedCommandCall['kind'],
+    file: string,
+    args: string[],
+    options?: ExecOptions,
+  ): RecordedCommandCall {
+    const call = {
+      kind,
+      file,
+      basename: path.win32.basename(file).toLowerCase(),
+      args: [...args],
+      cwd: options?.cwd,
+      env: options?.env,
+    };
+    this.calls.push(call);
+    return call;
   }
 
   onExec(
@@ -406,76 +363,30 @@ export class FakeCommandRunner implements CommandRunner {
   onSpawn(
     match: (call: RecordedCommandCall) => boolean,
     handler: SpawnHandler,
-    options?: { once?: boolean },
   ): this {
-    this.spawnHandlers.push({ match, handler, once: Boolean(options?.once) });
+    this.spawnHandlers.push({ match, handler });
     return this;
   }
 
   async exec(file: string, args: string[], options?: ExecOptions): Promise<ExecResult> {
-    const call: RecordedCommandCall = {
-      kind: 'exec',
-      file,
-      basename: this.basenameOf(file),
-      args: [...args],
-      cwd: options?.cwd,
-      env: options?.env ? { ...options.env } : undefined,
-      timestampMs: this.clock?.now() ?? Date.now(),
-    };
-    this.calls.push(call);
-
-    for (let i = 0; i < this.execRules.length; i += 1) {
-      const rule = this.execRules[i]!;
-      if (rule.match(call)) {
-        if (rule.once) {
-          this.execRules.splice(i, 1);
-        }
-        const partial = await rule.handler(call);
-        return {
-          exitCode: partial.exitCode ?? 0,
-          stdout: partial.stdout ?? '',
-          stderr: partial.stderr ?? '',
-          timedOut: partial.timedOut ?? false,
-          durationMs: partial.durationMs ?? 1,
-        };
-      }
-    }
-
+    const call = this.record('exec', file, args, options);
+    const rule = this.execRules.find((rule) => rule.match(call));
+    if (rule?.once) this.execRules.splice(this.execRules.indexOf(rule), 1);
+    const partial = rule ? await rule.handler(call) : {};
     return {
-      exitCode: 0,
-      stdout: '',
-      stderr: '',
-      timedOut: false,
-      durationMs: 1,
+      exitCode: partial.exitCode ?? 0,
+      stdout: partial.stdout ?? '',
+      stderr: partial.stderr ?? '',
+      timedOut: partial.timedOut ?? false,
     };
   }
 
   spawn(file: string, args: string[], options?: ExecOptions): SpawnedProcess {
-    const call: RecordedCommandCall = {
-      kind: 'spawn',
-      file,
-      basename: this.basenameOf(file),
-      args: [...args],
-      cwd: options?.cwd,
-      env: options?.env ? { ...options.env } : undefined,
-      timestampMs: this.clock?.now() ?? Date.now(),
-    };
-    this.calls.push(call);
-
+    const call = this.record('spawn', file, args, options);
     const proc = new FakeSpawnedProcess(this.nextPid++);
     this.spawned.push(proc);
 
-    for (let i = 0; i < this.spawnHandlers.length; i += 1) {
-      const rule = this.spawnHandlers[i]!;
-      if (rule.match(call)) {
-        if (rule.once) {
-          this.spawnHandlers.splice(i, 1);
-        }
-        rule.handler(call, proc);
-        break;
-      }
-    }
-
+    this.spawnHandlers.find((rule) => rule.match(call))?.handler(call, proc);
     return proc;
   }
 }

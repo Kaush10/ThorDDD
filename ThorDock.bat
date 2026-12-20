@@ -30,7 +30,6 @@ set "WAIT_TIMEOUT=0"
 :: Session state
 set "EXIT_CODE=0"
 set "CLEANUP_FAILED=0"
-set "CLEANUP_DONE=0"
 set "ANDROID_MODIFIED=0"
 set "VD_CREATED=0"
 set "ORIG_VD=0"
@@ -149,7 +148,6 @@ call :WRITE_STATE
 call :SLEEP 1
 
 echo Applying resolution ^(%BOTTOM_WIDTH%x%BOTTOM_HEIGHT%^) ^& density ^(%BOTTOM_DENSITY%^) to Display %BOTTOM_DISPLAY_ID%...
-set "DISPLAY_CONFIGURED=0"
 set "DISPLAY_ATTEMPT=0"
 
 :APPLY_DISPLAY_LOOP
@@ -165,17 +163,12 @@ if errorlevel 1 goto APPLY_DISPLAY_RETRY
 "%ADB_PATH%" -s "%ACTIVE_SERIAL%" shell wm density %BOTTOM_DENSITY% -d %BOTTOM_DISPLAY_ID%
 if errorlevel 1 goto APPLY_DISPLAY_RETRY
 
-set "DISPLAY_CONFIGURED=1"
 goto DISPLAY_READY
 
 :APPLY_DISPLAY_RETRY
 if %DISPLAY_ATTEMPT% lss 5 (
     echo [WARN] Display %BOTTOM_DISPLAY_ID% not ready yet ^(attempt %DISPLAY_ATTEMPT%/5^); retrying...
-    if "%THORDOCK_FAST_TIMING%"=="1" (
-        call :SLEEP_MS 150
-    ) else (
-        call :SLEEP 1
-    )
+    call :SLEEP 1
     goto APPLY_DISPLAY_LOOP
 )
 
@@ -205,7 +198,6 @@ call :SLEEP 1
 echo Launching Thor Top Screen...
 set "THORDOCK_SCRCPY=%SCRCPY%"
 set "THORDOCK_ADB_PATH=%ADB_PATH%"
-set "THORDOCK_LAUNCH_SCRIPT=%LAUNCH_SCRIPT%"
 set "THORDOCK_ACTIVE_SERIAL=%ACTIVE_SERIAL%"
 set "THORDOCK_DISPLAY_ID=%TOP_DISPLAY_ID%"
 set "THORDOCK_WIN_TITLE=Thor Top Screen"
@@ -301,8 +293,6 @@ if %CHOICE_RC% equ 0 goto CLEANUP
 goto MONITOR_LOOP
 
 :CLEANUP
-if "%CLEANUP_DONE%"=="1" goto FINISH
-set "CLEANUP_DONE=1"
 
 echo.
 echo Session ending. Cleaning up and powering off Thor displays...
@@ -356,20 +346,13 @@ endlocal & exit /b %EXIT_CODE%
 :CLEANUP_VD
 "%VD%" /Remove:"%THOR_VD_NAME%" >nul 2>&1
 set "VD_RM_RC=%ERRORLEVEL%"
-call :CHECK_VD_REMOVE
-"%VD%" /Switch:%ORIG_VD% >nul 2>&1
-set "VD_SW_RC=%ERRORLEVEL%"
-call :CHECK_VD_SWITCH
-goto :eof
-
-:CHECK_VD_REMOVE
 if %VD_RM_RC% lss 0 (
     echo [WARN] Failed to remove Virtual Desktop "%THOR_VD_NAME%" ^(exit code %VD_RM_RC%^).
     set "CLEANUP_FAILED=1"
 )
-goto :eof
 
-:CHECK_VD_SWITCH
+"%VD%" /Switch:%ORIG_VD% >nul 2>&1
+set "VD_SW_RC=%ERRORLEVEL%"
 if %VD_SW_RC% geq 0 goto :eof
 if not "%ORIG_VD%"=="0" (
     "%VD%" /Switch:0 >nul 2>&1
@@ -391,13 +374,6 @@ goto :eof
 set "ACTIVE_SERIAL="
 set "ADB_STATUS=none"
 set "ADB_STATUS_MSG=Waiting for Ayn Thor connection over USB..."
-set "ONLINE_COUNT=0"
-set "UNAUTH_COUNT=0"
-set "OFFLINE_COUNT=0"
-set "FIRST_ONLINE="
-set "ONLINE_LIST="
-set "TARGET_STATE="
-
 "%ADB_PATH%" devices > "%ADB_TMP%" 2>nul
 if errorlevel 1 (
     set "ADB_STATUS=adb_error"

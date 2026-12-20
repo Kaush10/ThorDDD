@@ -66,7 +66,8 @@ export interface MonitorAssignment {
 
 export type QualityPresetId = 'balanced' | 'competitive-120' | 'maximum-99m' | 'custom';
 export type VideoCodec = 'h264' | 'h265';
-export type AudioCodec = 'raw' | 'opus' | 'aac' | 'flac' | 'none';
+export const AUDIO_CODECS = ['raw', 'opus', 'aac', 'flac', 'none'] as const;
+export type AudioCodec = (typeof AUDIO_CODECS)[number];
 export type ThemePreference = 'system' | 'light' | 'dark';
 
 export interface ThorSettings {
@@ -142,12 +143,10 @@ export type ErrorCode =
   | 'TOOLS_MISSING'
   | 'TOOLS_CORRUPT'
   | 'ADB_SERVER_FAILED'
-  | 'DEVICE_UNAUTHORIZED'
   | 'DEVICE_DISCONNECTED'
   | 'DISPLAY_OVERRIDE_FAILED'
   | 'SCRCPY_LAUNCH_FAILED'
   | 'SCRCPY_CRASHED'
-  | 'CLEANUP_INCOMPLETE'
   | 'INVALID_TRANSITION';
 
 export interface CoreError {

@@ -1,6 +1,4 @@
 import { execFile, spawn } from 'node:child_process';
-import type { Clock } from './ports';
-import { SystemClock } from './ports';
 
 export interface ExecOptions {
   cwd?: string;
@@ -14,13 +12,11 @@ export interface ExecResult {
   stdout: string;
   stderr: string;
   timedOut: boolean;
-  durationMs: number;
 }
 
 export interface SpawnedProcess {
   readonly pid: number;
   readonly exited: Promise<{ exitCode: number | null; signal: NodeJS.Signals | null }>;
-  onStdout(listener: (chunk: string) => void): () => void;
   onStderr(listener: (chunk: string) => void): () => void;
   kill(signal?: NodeJS.Signals): boolean;
 }
@@ -44,18 +40,12 @@ export class LineRingBuffer {
   pushChunk(chunk: string): void {
     const combined = this.remainder + chunk;
     const parts = combined.split(/\r\n|\r|\n/);
-    const nextRemainder = parts.pop() ?? '';
-    this.remainder =
-      nextRemainder.length > this.maxLineLength
-        ? nextRemainder.slice(-this.maxLineLength)
-        : nextRemainder;
+    this.remainder = (parts.pop() ?? '').slice(-this.maxLineLength);
     for (const line of parts) {
       if (line.length === 0) {
         continue;
       }
-      this.lines.push(
-        line.length > this.maxLineLength ? line.slice(-this.maxLineLength) : line,
-      );
+      this.lines.push(line.slice(-this.maxLineLength));
       if (this.lines.length > this.maxLines) {
         this.lines.shift();
       }
@@ -75,14 +65,7 @@ export class LineRingBuffer {
 }
 
 export class NodeCommandRunner implements CommandRunner {
-  private readonly clock: Clock;
-
-  constructor(clock?: Clock) {
-    this.clock = clock ?? new SystemClock();
-  }
-
   exec(file: string, args: string[], options?: ExecOptions): Promise<ExecResult> {
-    const startMs = this.clock.now();
     return new Promise<ExecResult>((resolve) => {
       execFile(
         file,
@@ -98,30 +81,11 @@ export class NodeCommandRunner implements CommandRunner {
           encoding: 'utf8',
         },
         (error, stdout, stderr) => {
-          const durationMs = Math.max(0, this.clock.now() - startMs);
-          if (!error) {
-            resolve({
-              exitCode: 0,
-              stdout: stdout ?? '',
-              stderr: stderr ?? '',
-              timedOut: false,
-              durationMs,
-            });
-            return;
-          }
-          const execError = error as NodeJS.ErrnoException & {
-            code?: number | string;
-            killed?: boolean;
-            signal?: NodeJS.Signals | null;
-          };
-          const timedOut = Boolean(execError.killed && options?.timeoutMs && !options?.signal?.aborted);
-          const numericCode = typeof execError.code === 'number' ? execError.code : null;
           resolve({
-            exitCode: numericCode,
-            stdout: stdout ?? '',
-            stderr: stderr || execError.message || '',
-            timedOut,
-            durationMs,
+            exitCode: !error ? 0 : typeof error.code === 'number' ? error.code : null,
+            stdout,
+            stderr: stderr || error?.message || '',
+            timedOut: Boolean(error?.killed && options?.timeoutMs && !options?.signal?.aborted),
           });
         },
       );
@@ -134,26 +98,10 @@ export class NodeCommandRunner implements CommandRunner {
       windowsHide: true,
       cwd: options?.cwd,
       env: options?.env,
-      stdio: ['ignore', 'pipe', 'pipe'],
+      stdio: ['ignore', 'ignore', 'pipe'],
     });
 
-    const stdoutListeners = new Set<(chunk: string) => void>();
-    const stderrListeners = new Set<(chunk: string) => void>();
-
-    child.stdout?.setEncoding('utf8');
-    child.stderr?.setEncoding('utf8');
-
-    child.stdout?.on('data', (chunk: string) => {
-      for (const listener of stdoutListeners) {
-        listener(chunk);
-      }
-    });
-
-    child.stderr?.on('data', (chunk: string) => {
-      for (const listener of stderrListeners) {
-        listener(chunk);
-      }
-    });
+    child.stderr.setEncoding('utf8');
 
     const abortSignal = options?.signal;
     const onAbort = (): void => {
@@ -172,12 +120,7 @@ export class NodeCommandRunner implements CommandRunner {
           resolve({ exitCode, signal });
         };
         child.once('close', (code, signal) => settle(code, signal));
-        child.once('error', (err) => {
-          for (const listener of stderrListeners) {
-            listener(err.message);
-          }
-          settle(null, null);
-        });
+        child.once('error', () => settle(null, null));
       },
     );
 
@@ -192,13 +135,14 @@ export class NodeCommandRunner implements CommandRunner {
     return {
       pid: child.pid ?? 0,
       exited,
-      onStdout(listener: (chunk: string) => void): () => void {
-        stdoutListeners.add(listener);
-        return () => stdoutListeners.delete(listener);
-      },
-      onStderr(listener: (chunk: string) => void): () => void {
-        stderrListeners.add(listener);
-        return () => stderrListeners.delete(listener);
+      onStderr(listener) {
+        const onError = (err: Error) => listener(err.message);
+        child.on('error', onError);
+        child.stderr.on('data', listener);
+        return () => {
+          child.off('error', onError);
+          child.stderr.off('data', listener);
+        };
       },
       kill(signal: NodeJS.Signals = 'SIGTERM'): boolean {
         return child.kill(signal);
