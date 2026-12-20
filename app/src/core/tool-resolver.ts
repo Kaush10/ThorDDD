@@ -4,7 +4,7 @@ import { NodeFileSystemPort } from './ports';
 import { createCoreError } from './state-machine';
 import type { BundledToolPaths, CoreError, ToolFileCheck, ToolHealthReport } from './types';
 
-export interface ToolManifestEntry {
+interface ToolManifestEntry {
   filename: string;
   category: 'executable' | 'dll' | 'asset' | 'license';
   required: boolean;
@@ -176,11 +176,9 @@ export function classifyToolHealthError(report: ToolHealthReport): CoreError | n
 }
 
 export class ToolResolver {
-  private readonly fs: FileSystemPort;
-
-  constructor(fs?: FileSystemPort) {
-    this.fs = fs ?? new NodeFileSystemPort();
-  }
+  constructor(
+    private readonly fs: Pick<FileSystemPort, 'stat' | 'computeSha256'> = new NodeFileSystemPort(),
+  ) {}
 
   async resolveBinDir(options?: ToolResolveOptions): Promise<string> {
     const override = options?.binDirOverride?.trim();
@@ -296,8 +294,7 @@ export class ToolResolver {
         continue;
       }
 
-      const tooSmall = sizeBytes === 0 || sizeBytes < entry.minBytes;
-      if (tooSmall) {
+      if (sizeBytes < entry.minBytes) {
         if (isHardRequired) {
           corruptFiles.push(entry.filename);
         } else if (entry.filename === 'VirtualDesktop11-24H2.exe') {

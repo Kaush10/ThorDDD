@@ -1,6 +1,6 @@
 import type { MonitorAssignment, RectBounds, ThorSettings, WindowsMonitorInfo } from './types';
 
-export interface DipDisplayLike {
+interface DipDisplayLike {
   id: number | string;
   label?: string;
   scaleFactor: number;
@@ -117,8 +117,34 @@ function fallbackPrimaryMonitor(): WindowsMonitorInfo {
     label: 'Primary Display',
     isPrimary: true,
     scaleFactor: 1,
-    dipBounds: { x: 0, y: 0, width: 1920, height: 1080 },
-    physicalBounds: { x: 0, y: 0, width: 1920, height: 1080 },
+    dipBounds: { ...DEFAULT_FALLBACK_BOUNDS },
+    physicalBounds: { ...DEFAULT_FALLBACK_BOUNDS },
+  };
+}
+
+function windowed(monitor: WindowsMonitorInfo, warning: string): MonitorAssignment {
+  return {
+    mode: 'single-windowed',
+    topMonitor: monitor,
+    bottomMonitor: monitor,
+    ...computeSingleWindowedOrigins(monitor.physicalBounds),
+    fullscreen: false,
+    warning,
+  };
+}
+
+function fullscreen(
+  topMonitor: WindowsMonitorInfo,
+  bottomMonitor: WindowsMonitorInfo,
+  mode: 'dual-auto' | 'dual-manual',
+): MonitorAssignment {
+  return {
+    mode,
+    topMonitor,
+    bottomMonitor,
+    topWindowOrigin: computeSafeFullscreenOrigin(topMonitor.physicalBounds),
+    bottomWindowOrigin: computeSafeFullscreenOrigin(bottomMonitor.physicalBounds),
+    fullscreen: true,
   };
 }
 
@@ -127,16 +153,10 @@ export function resolveMonitorLayout(
   settings: ThorSettings,
 ): MonitorAssignment {
   if (monitors.length === 0) {
-    const synthetic = fallbackPrimaryMonitor();
-    const windowed = computeSingleWindowedOrigins(synthetic.physicalBounds);
-    return {
-      mode: 'single-windowed',
-      topMonitor: synthetic,
-      bottomMonitor: synthetic,
-      ...windowed,
-      fullscreen: false,
-      warning: 'No monitors reported by OS. Falling back to side-by-side windowed layout.',
-    };
+    return windowed(
+      fallbackPrimaryMonitor(),
+      'No monitors reported by OS. Falling back to side-by-side windowed layout.',
+    );
   }
 
   const primary = monitors.find((m) => m.isPrimary) ?? monitors[0]!;
@@ -156,16 +176,7 @@ export function resolveMonitorLayout(
 
   // Single monitor: never stack two fullscreen windows on top of each other
   if (monitors.length === 1) {
-    const only = monitors[0]!;
-    const windowed = computeSingleWindowedOrigins(only.physicalBounds);
-    return {
-      mode: 'single-windowed',
-      topMonitor: only,
-      bottomMonitor: only,
-      ...windowed,
-      fullscreen: false,
-      warning: 'One monitor detected. Windows will open side by side.',
-    };
+    return windowed(primary, 'One monitor detected. Windows will open side by side.');
   }
 
   // Manual monitor selection override
@@ -174,27 +185,13 @@ export function resolveMonitorLayout(
       monitors.find((m) => m.id === settings.display.topMonitorId) ?? primary;
     const chosenBottom = monitors.find((m) => m.id === settings.display.bottomMonitorId);
 
-    if (chosenBottom && chosenBottom.id !== chosenTop.id) {
-      return {
-        mode: 'dual-manual',
-        topMonitor: chosenTop,
-        bottomMonitor: chosenBottom,
-        topWindowOrigin: computeSafeFullscreenOrigin(chosenTop.physicalBounds),
-        bottomWindowOrigin: computeSafeFullscreenOrigin(chosenBottom.physicalBounds),
-        fullscreen: true,
-      };
-    }
-
-    if (chosenBottom && chosenBottom.id === chosenTop.id) {
-      const windowed = computeSingleWindowedOrigins(chosenTop.physicalBounds);
-      return {
-        mode: 'single-windowed',
-        topMonitor: chosenTop,
-        bottomMonitor: chosenTop,
-        ...windowed,
-        fullscreen: false,
-        warning: 'Both screens are assigned to the same monitor. Windows will open side by side.',
-      };
+    if (chosenBottom) {
+      return chosenBottom.id === chosenTop.id
+        ? windowed(
+            chosenTop,
+            'Both screens are assigned to the same monitor. Windows will open side by side.',
+          )
+        : fullscreen(chosenTop, chosenBottom, 'dual-manual');
     }
   }
 
@@ -207,43 +204,18 @@ export function resolveMonitorLayout(
     const dx = Math.abs(centerA.x - centerB.x);
     const dy = Math.abs(centerA.y - centerB.y);
 
-    let topMonitor: WindowsMonitorInfo;
-    let bottomMonitor: WindowsMonitorInfo;
-
     if (dy >= dx) {
-      // Vertically stacked: upper monitor -> Top, lower monitor -> Bottom
-      if (a.physicalBounds.y < b.physicalBounds.y) {
-        topMonitor = a;
-        bottomMonitor = b;
-      } else if (b.physicalBounds.y < a.physicalBounds.y) {
-        topMonitor = b;
-        bottomMonitor = a;
-      } else {
-        topMonitor = a.isPrimary ? a : b;
-        bottomMonitor = topMonitor.id === a.id ? b : a;
+      if (a.physicalBounds.y === b.physicalBounds.y) {
+        const top = a.isPrimary ? a : b;
+        return fullscreen(top, top.id === a.id ? b : a, 'dual-auto');
       }
-    } else {
-      // Side-by-side: Primary -> Top, Secondary -> Bottom
-      if (a.isPrimary !== b.isPrimary) {
-        topMonitor = a.isPrimary ? a : b;
-        bottomMonitor = a.isPrimary ? b : a;
-      } else if (a.physicalBounds.x <= b.physicalBounds.x) {
-        topMonitor = a;
-        bottomMonitor = b;
-      } else {
-        topMonitor = b;
-        bottomMonitor = a;
-      }
+      return a.physicalBounds.y < b.physicalBounds.y
+        ? fullscreen(a, b, 'dual-auto')
+        : fullscreen(b, a, 'dual-auto');
     }
-
-    return {
-      mode: 'dual-auto',
-      topMonitor,
-      bottomMonitor,
-      topWindowOrigin: computeSafeFullscreenOrigin(topMonitor.physicalBounds),
-      bottomWindowOrigin: computeSafeFullscreenOrigin(bottomMonitor.physicalBounds),
-      fullscreen: true,
-    };
+    const aOnTop =
+      a.isPrimary !== b.isPrimary ? a.isPrimary : a.physicalBounds.x <= b.physicalBounds.x;
+    return aOnTop ? fullscreen(a, b, 'dual-auto') : fullscreen(b, a, 'dual-auto');
   }
 
   // 3+ monitors: Primary -> Top; prefer monitor directly below Primary, else nearest secondary
@@ -252,15 +224,10 @@ export function resolveMonitorLayout(
   const candidates = monitors.filter((m) => m.id !== topMonitor.id);
 
   if (candidates.length === 0) {
-    const windowed = computeSingleWindowedOrigins(topMonitor.physicalBounds);
-    return {
-      mode: 'single-windowed',
+    return windowed(
       topMonitor,
-      bottomMonitor: topMonitor,
-      ...windowed,
-      fullscreen: false,
-      warning: 'No distinct secondary monitor detected. Windows will open side by side.',
-    };
+      'No distinct secondary monitor detected. Windows will open side by side.',
+    );
   }
 
   const directlyBelow = candidates
@@ -287,12 +254,5 @@ export function resolveMonitorLayout(
     })[0]!;
   }
 
-  return {
-    mode: 'dual-auto',
-    topMonitor,
-    bottomMonitor,
-    topWindowOrigin: computeSafeFullscreenOrigin(topMonitor.physicalBounds),
-    bottomWindowOrigin: computeSafeFullscreenOrigin(bottomMonitor.physicalBounds),
-    fullscreen: true,
-  };
+  return fullscreen(topMonitor, bottomMonitor, 'dual-auto');
 }

@@ -150,7 +150,7 @@ describe('Bundled ToolResolver & Path-With-Spaces Isolation', () => {
     expect(report.paths.binDir).toBe(trickyBinDir);
 
     const clock = new FakeClock();
-    const runner = new FakeCommandRunner({ clock });
+    const runner = new FakeCommandRunner();
     const adb = new AdbClient({ runner, tools: report.paths, clock });
     const supervisor = new ScrcpySupervisor({ runner, tools: report.paths, clock });
 
@@ -190,13 +190,7 @@ describe('Bundled ToolResolver & Path-With-Spaces Isolation', () => {
       const mem = new InMemoryFileSystem();
       mem.seedValidToolBinDir(binDir);
       return {
-        exists: (p: string) => mem.exists(p),
         stat: (p: string) => mem.stat(p),
-        readFile: (p: string) => mem.readFile(p),
-        writeFileAtomic: (p: string, c: string) => mem.writeFileAtomic(p, c),
-        mkdir: (p: string) => mem.mkdir(p),
-        rename: (a: string, b: string) => mem.rename(a, b),
-        unlink: (p: string) => mem.unlink(p),
         computeSha256: async (filePath: string) => {
           const base = path.basename(filePath);
           const err = failByName[base];

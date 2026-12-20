@@ -156,8 +156,7 @@ async function live() {
   nativeTheme.on('updated', onThemeUpdated);
   const displays = () => {
     if (closing || win.isDestroyed()) return;
-    void Promise.resolve()
-      .then(() => engine.getMonitors())
+    void engine.getMonitors()
       .then((monitors) => send('onDisplaysChanged', monitors))
       .catch(() => undefined);
   };

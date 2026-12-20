@@ -30,20 +30,9 @@ function parseDisplayName(block: string, fallbackId: number): string {
 }
 
 function parseDimensions(block: string): { width: number; height: number } {
-  const realMatch = /\breal\s+(\d+)\s*x\s*(\d+)/i.exec(block);
-  if (realMatch?.[1] && realMatch[2]) {
-    return {
-      width: Number.parseInt(realMatch[1], 10),
-      height: Number.parseInt(realMatch[2], 10),
-    };
-  }
-  const genericMatch = /\b(\d{3,5})\s*x\s*(\d{3,5})\b/.exec(block);
-  if (genericMatch?.[1] && genericMatch[2]) {
-    return {
-      width: Number.parseInt(genericMatch[1], 10),
-      height: Number.parseInt(genericMatch[2], 10),
-    };
-  }
+  const match =
+    /\breal\s+(\d+)\s*x\s*(\d+)/i.exec(block) ?? /\b(\d{3,5})\s*x\s*(\d{3,5})\b/.exec(block);
+  if (match) return { width: Number(match[1]), height: Number(match[2]) };
   return { width: 0, height: 0 };
 }
 
@@ -112,6 +101,20 @@ function extractBraceBlocks(source: string, prefix: string): string[] {
 export function parseDumpsysDisplay(stdout: string): AndroidDisplayInfo[] {
   const byId = new Map<number, AndroidDisplayInfo>();
 
+  function addDisplay(id: number, body: string) {
+    const densityDpi = parseDensity(body);
+    const info: AndroidDisplayInfo = {
+      id,
+      name: parseDisplayName(body, id),
+      type: parseDisplayType(body),
+      ...parseDimensions(body),
+      ...(densityDpi !== undefined ? { densityDpi } : {}),
+      isDefault: id === 0 || /\bFLAG_DEFAULT_DISPLAY\b/.test(body),
+      source: 'dumpsys',
+    };
+    byId.set(id, mergeDisplayInfo(byId.get(id), info));
+  }
+
   // Pass 1: Direct DisplayInfo{...} blocks containing `displayId <N>` (supports nested `{...}` blocks)
   for (const body of extractBraceBlocks(stdout, 'DisplayInfo{')) {
     const idMatch = /\bdisplayId\s+(\d+)\b/i.exec(body);
@@ -119,19 +122,7 @@ export function parseDumpsysDisplay(stdout: string): AndroidDisplayInfo[] {
       continue;
     }
     const id = Number.parseInt(idMatch[1], 10);
-    const dims = parseDimensions(body);
-    const densityDpi = parseDensity(body);
-    const info: AndroidDisplayInfo = {
-      id,
-      name: parseDisplayName(body, id),
-      type: parseDisplayType(body),
-      width: dims.width,
-      height: dims.height,
-      ...(densityDpi !== undefined ? { densityDpi } : {}),
-      isDefault: id === 0 || /\bFLAG_DEFAULT_DISPLAY\b/.test(body),
-      source: 'dumpsys',
-    };
-    byId.set(id, mergeDisplayInfo(byId.get(id), info));
+    addDisplay(id, body);
   }
 
   // Pass 2: Contextual line scan associating Display Id=<N> / mDisplayId=<N> with DisplayDeviceInfo{...}
@@ -169,19 +160,7 @@ export function parseDumpsysDisplay(stdout: string): AndroidDisplayInfo[] {
 
     if (currentId !== null) {
       for (const body of extractBraceBlocks(line, 'DisplayDeviceInfo{')) {
-        const dims = parseDimensions(body);
-        const densityDpi = parseDensity(body);
-        const info: AndroidDisplayInfo = {
-          id: currentId,
-          name: parseDisplayName(body, currentId),
-          type: parseDisplayType(body),
-          width: dims.width,
-          height: dims.height,
-          ...(densityDpi !== undefined ? { densityDpi } : {}),
-          isDefault: currentId === 0 || /\bFLAG_DEFAULT_DISPLAY\b/.test(body),
-          source: 'dumpsys',
-        };
-        byId.set(currentId, mergeDisplayInfo(byId.get(currentId), info));
+        addDisplay(currentId, body);
       }
     }
   }
@@ -189,7 +168,7 @@ export function parseDumpsysDisplay(stdout: string): AndroidDisplayInfo[] {
   return Array.from(byId.values()).sort((a, b) => a.id - b.id);
 }
 
-export function parseScrcpyListDisplays(stdout: string): AndroidDisplayInfo[] {
+function parseScrcpyListDisplays(stdout: string): AndroidDisplayInfo[] {
   const results: AndroidDisplayInfo[] = [];
   const seen = new Set<number>();
   const lines = stdout.split(/\r?\n/);
@@ -221,7 +200,7 @@ export function parseScrcpyListDisplays(stdout: string): AndroidDisplayInfo[] {
   return results.sort((a, b) => a.id - b.id);
 }
 
-export function selectSecondaryDisplay(
+function selectSecondaryDisplay(
   candidates: readonly AndroidDisplayInfo[],
 ): AndroidDisplayInfo | undefined {
   const eligible = candidates.filter(

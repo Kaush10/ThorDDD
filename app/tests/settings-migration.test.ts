@@ -53,7 +53,7 @@ describe('Settings Store, Quality Presets & Legacy config/settings.txt Migration
 
     fs.seedFile(legacyPath, legacyContent);
     const clock = new FakeClock();
-    const runner = new FakeCommandRunner({ clock });
+    const runner = new FakeCommandRunner();
     runner.onExec(
       (c) => c.basename === 'adb.exe' && c.args[0] === 'devices',
       () => ({ exitCode: 0, stdout: 'List of devices attached\n' }),

@@ -153,7 +153,6 @@ describe('Core I/O, Parsers, Journal, LogBuffer, IPC & Self-Test Hardening', () 
         stdout: "Current desktop: 'Error Triage' (desktop number 2)\n",
         stderr: '',
         timedOut: false,
-        durationMs: 5,
       }),
     ).toEqual({ ok: true, index: 2 });
 
@@ -163,7 +162,6 @@ describe('Core I/O, Parsers, Journal, LogBuffer, IPC & Self-Test Hardening', () 
         stdout: "Current desktop: 'Build Failed' (desktop number 1)\n",
         stderr: '',
         timedOut: false,
-        durationMs: 5,
       }),
     ).toEqual({ ok: true, index: 1 });
 
@@ -173,13 +171,11 @@ describe('Core I/O, Parsers, Journal, LogBuffer, IPC & Self-Test Hardening', () 
         stdout: 'System.Runtime.InteropServices.COMException: Access denied\n',
         stderr: '',
         timedOut: false,
-        durationMs: 5,
       }),
     ).toEqual({ ok: false, index: 0 });
 
     const tools = buildBundledToolPaths('C:\\ThorDDD\\bin');
-    const clock = new FakeClock({ instantSleep: true });
-    const runner = new FakeCommandRunner({ clock });
+    const runner = new FakeCommandRunner();
 
     runner.onExec(
       (c) => c.args[0] === '/GetCurrentDesktop',
@@ -202,8 +198,8 @@ describe('Core I/O, Parsers, Journal, LogBuffer, IPC & Self-Test Hardening', () 
       }),
     );
 
-    const vd = new VirtualDesktopManager({ runner, tools, clock });
-    const created = await vd.createAndSwitch({ desktopName: '  \r\n\t  ', settleMs: 0 });
+    const vd = new VirtualDesktopManager({ runner, tools });
+    const created = await vd.createAndSwitch({ desktopName: '  \r\n\t  ' });
     expect(created).toMatchObject({
       created: true,
       createdName: DEFAULT_VIRTUAL_DESKTOP_NAME,
@@ -229,7 +225,7 @@ describe('Core I/O, Parsers, Journal, LogBuffer, IPC & Self-Test Hardening', () 
   it('AdbClient.applyDisplayOverrides aborts early on pre-aborted signal and on disconnect during wm density reset', async () => {
     const tools = buildBundledToolPaths('C:\\ThorDDD\\bin');
     const clock = new FakeClock({ instantSleep: true });
-    const runner = new FakeCommandRunner({ clock });
+    const runner = new FakeCommandRunner();
     const adb = new AdbClient({ runner, tools, clock });
 
     const preAborted = new AbortController();

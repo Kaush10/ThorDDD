@@ -78,7 +78,7 @@ export function isValidSessionJournal(value: unknown): value is SessionJournal {
   return true;
 }
 
-export interface JournalLoadResult {
+interface JournalLoadResult {
   journal: SessionJournal | null;
   corruptRecovered: boolean;
   backupPath?: string;
@@ -183,30 +183,17 @@ export class SessionJournalStore {
     return this.writeAtomic(journal);
   }
 
-  async update(
-    current: SessionJournal,
-    mutator: (draft: SessionJournal) => SessionJournal,
-  ): Promise<SessionJournal> {
-    const cloned: SessionJournal = {
-      ...current,
-      appliedOverrides: { ...current.appliedOverrides },
-      scrcpyPids: { ...current.scrcpyPids },
-      virtualDesktop: { ...current.virtualDesktop },
-    };
-    const next = mutator(cloned);
-    return this.writeAtomic(next);
-  }
-
-  async markClean(current: SessionJournal): Promise<SessionJournal> {
+  finishHostCleanup(current: SessionJournal): Promise<SessionJournal> {
     return this.writeAtomic({
       ...current,
-      dirty: false,
-      pendingAndroidRestore: false,
+      dirty: current.pendingAndroidRestore,
       pendingDesktopCleanup: false,
       scrcpyPids: {},
-      virtualDesktop: {
-        enabled: current.virtualDesktop.enabled,
-      },
+      virtualDesktop: { enabled: current.virtualDesktop.enabled },
     });
+  }
+
+  markClean(current: SessionJournal): Promise<SessionJournal> {
+    return this.finishHostCleanup({ ...current, pendingAndroidRestore: false });
   }
 }

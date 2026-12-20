@@ -6,35 +6,26 @@ import { SystemClock } from './ports';
 import { buildToolChildEnv } from './tool-resolver';
 import type { BundledToolPaths } from './types';
 
-export type ScreenRole = 'top' | 'bottom';
+type ScreenRole = 'top' | 'bottom';
 
 export interface SupervisedScrcpyProcess {
   readonly role: ScreenRole;
   readonly pid: number;
-  readonly args: readonly string[];
   readonly process: SpawnedProcess;
   readonly stderrBuffer: LineRingBuffer;
-  readonly stdoutBuffer: LineRingBuffer;
   alive: boolean;
   exitCode: number | null;
-  exitSignal: NodeJS.Signals | null;
   disposeListeners(): void;
 }
 
-export type PidVerificationStatus = 'scrcpy' | 'other' | 'not-found';
+type PidVerificationStatus = 'scrcpy' | 'other' | 'not-found';
 
-export interface PidVerificationResult {
+interface PidVerificationResult {
   status: PidVerificationStatus;
   imageName?: string;
 }
 
-export interface ForceKillResult {
-  killed: boolean;
-  reason: 'killed' | 'not-running' | 'pid-reused-by-other-process' | 'taskkill-failed';
-  imageName?: string;
-}
-
-export interface StartupStabilityResult {
+interface StartupStabilityResult {
   ok: boolean;
   exitedRole?: ScreenRole;
   exitCode?: number | null;
@@ -66,7 +57,7 @@ function parseCsvFields(line: string): string[] {
   return fields;
 }
 
-export function parseTasklistCsvForPid(stdout: string, targetPid: number): PidVerificationResult {
+function parseTasklistCsvForPid(stdout: string, targetPid: number): PidVerificationResult {
   const lines = stdout.split(/\r?\n/);
   const targetStr = String(targetPid);
 
@@ -115,31 +106,22 @@ export class ScrcpySupervisor {
     });
 
     const stderrBuffer = new LineRingBuffer(64);
-    const stdoutBuffer = new LineRingBuffer(32);
 
-    const offStdout = child.onStdout((chunk) => stdoutBuffer.pushChunk(chunk));
     const offStderr = child.onStderr((chunk) => stderrBuffer.pushChunk(chunk));
 
     const supervised: SupervisedScrcpyProcess = {
       role,
       pid: child.pid,
-      args: [...args],
       process: child,
       stderrBuffer,
-      stdoutBuffer,
       alive: child.pid > 0,
       exitCode: null,
-      exitSignal: null,
-      disposeListeners() {
-        offStdout();
-        offStderr();
-      },
+      disposeListeners: offStderr,
     };
 
-    void child.exited.then(({ exitCode, signal }) => {
+    void child.exited.then(({ exitCode }) => {
       supervised.alive = false;
       supervised.exitCode = exitCode;
-      supervised.exitSignal = signal;
     });
 
     return supervised;
@@ -150,67 +132,29 @@ export class ScrcpySupervisor {
     waitMs: number,
     signal?: AbortSignal,
   ): Promise<StartupStabilityResult> {
-    for (const proc of processes) {
-      if (!proc.alive) {
-        return {
-          ok: false,
-          exitedRole: proc.role,
-          exitCode: proc.exitCode,
-          stderr: proc.stderrBuffer.getText(),
-        };
-      }
-    }
+    const failure = (proc: SupervisedScrcpyProcess): StartupStabilityResult => ({
+      ok: false,
+      exitedRole: proc.role,
+      exitCode: proc.exitCode,
+      stderr: proc.stderrBuffer.getText(),
+    });
+    const exited = processes.find((proc) => !proc.alive);
+    if (exited) return failure(exited);
+    if (waitMs <= 0) return { ok: true };
 
-    if (waitMs <= 0) {
-      return { ok: true };
-    }
-
-    const exitRace = Promise.race(
-      processes.map((proc) =>
-        proc.process.exited.then((outcome) => ({
-          kind: 'exited' as const,
-          role: proc.role,
-          exitCode: outcome.exitCode,
-          stderr: proc.stderrBuffer.getText(),
-        })),
-      ),
-    );
-
-    const sleepController = new AbortController();
-    const onParentAbort = (): void => sleepController.abort();
-    if (signal?.aborted) {
-      sleepController.abort();
-    } else {
-      signal?.addEventListener('abort', onParentAbort, { once: true });
-    }
-
+    const timer = new AbortController();
+    const sleepSignal = signal ? AbortSignal.any([signal, timer.signal]) : timer.signal;
     try {
-      const sleepRace = this.clock
-        .sleep(waitMs, sleepController.signal)
-        .then(() => ({ kind: 'stable' as const }))
-        .catch((error: unknown) => ({ kind: 'aborted' as const, error }));
-
-      const winner = await Promise.race([exitRace, sleepRace]);
-      if (winner.kind === 'aborted') {
-        throw winner.error;
-      }
-      if (winner.kind === 'exited') {
-        sleepController.abort();
-        return {
-          ok: false,
-          exitedRole: winner.role,
-          exitCode: winner.exitCode,
-          stderr: winner.stderr,
-        };
-      }
-      return { ok: true };
+      return await Promise.race([
+        ...processes.map((proc) => proc.process.exited.then(() => failure(proc))),
+        this.clock.sleep(waitMs, sleepSignal).then(() => ({ ok: true })),
+      ]);
     } finally {
-      signal?.removeEventListener('abort', onParentAbort);
-      sleepController.abort();
+      timer.abort();
     }
   }
 
-  async verifyPidIsScrcpy(pid: number): Promise<PidVerificationResult> {
+  private async verifyPidIsScrcpy(pid: number): Promise<PidVerificationResult> {
     if (!Number.isInteger(pid) || pid <= 0) {
       return { status: 'not-found' };
     }
@@ -225,10 +169,10 @@ export class ScrcpySupervisor {
     return parseTasklistCsvForPid(res.stdout, pid);
   }
 
-  async forceKillVerifiedScrcpyPid(pid: number): Promise<ForceKillResult> {
+  async forceKillVerifiedScrcpyPid(pid: number): Promise<void> {
     const verification = await this.verifyPidIsScrcpy(pid);
     if (verification.status === 'not-found') {
-      return { killed: false, reason: 'not-running' };
+      return;
     }
     if (verification.status === 'other') {
       this.logger?.warn(
@@ -236,11 +180,7 @@ export class ScrcpySupervisor {
         `Refusing to terminate PID ${pid}: belongs to '${verification.imageName}', not scrcpy.exe`,
         { pid, imageName: verification.imageName ?? 'unknown' },
       );
-      return {
-        killed: false,
-        reason: 'pid-reused-by-other-process',
-        imageName: verification.imageName,
-      };
+      return;
     }
 
     const killRes = await this.runner.exec('taskkill', ['/PID', String(pid), '/T', '/F'], {
@@ -248,13 +188,7 @@ export class ScrcpySupervisor {
     });
     if (killRes.exitCode === 0 && !killRes.timedOut) {
       this.logger?.info('scrcpy', `Terminated verified scrcpy.exe process PID ${pid}`, { pid });
-      return { killed: true, reason: 'killed', imageName: verification.imageName };
     }
-    return {
-      killed: false,
-      reason: 'taskkill-failed',
-      imageName: verification.imageName,
-    };
   }
 
   async stopSupervisedProcess(

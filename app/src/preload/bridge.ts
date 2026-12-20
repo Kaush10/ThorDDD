@@ -1,8 +1,8 @@
 import type { Bridge, Commands, Events } from '../shared';
 import type { IpcRenderer } from 'electron';
 export function createBridge(ipc: Pick<IpcRenderer, 'invoke' | 'on' | 'removeListener'>): Bridge {
-  function call<K extends keyof Commands>(key: K, ...args: Parameters<Commands[K]>) {
-    return ipc.invoke('thor:' + key, ...args);
+  function command<K extends keyof Commands>(key: K) {
+    return (...args: Parameters<Commands[K]>) => ipc.invoke('thor:' + key, ...args);
   }
   function subscribe<K extends keyof Events>(key: K) {
     return (listener: (value: Events[K]) => void) => {
@@ -18,20 +18,20 @@ export function createBridge(ipc: Pick<IpcRenderer, 'invoke' | 'on' | 'removeLis
     };
   }
   return {
-    getInitialState: () => call('getInitialState'),
-    startDock: () => call('startDock'),
-    stopSession: () => call('stopSession'),
-    emergencyRestore: () => call('emergencyRestore'),
-    recheckTools: () => call('recheckTools'),
-    pollDevicesOnce: () => call('pollDevicesOnce'),
-    dismissError: () => call('dismissError'),
-    selectDevice: (s) => call('selectDevice', s),
-    updateSettings: (p) => call('updateSettings', p),
-    applyPreset: (p) => call('applyPreset', p),
-    completeOnboarding: () => call('completeOnboarding'),
-    reopenOnboarding: () => call('reopenOnboarding'),
-    copyDiagnostics: () => call('copyDiagnostics'),
-    openExternalHelp: (t) => call('openExternalHelp', t),
+    getInitialState: command('getInitialState'),
+    startDock: command('startDock'),
+    stopSession: command('stopSession'),
+    emergencyRestore: command('emergencyRestore'),
+    recheckTools: command('recheckTools'),
+    pollDevicesOnce: command('pollDevicesOnce'),
+    dismissError: command('dismissError'),
+    selectDevice: command('selectDevice'),
+    updateSettings: command('updateSettings'),
+    applyPreset: command('applyPreset'),
+    completeOnboarding: command('completeOnboarding'),
+    reopenOnboarding: command('reopenOnboarding'),
+    copyDiagnostics: command('copyDiagnostics'),
+    openExternalHelp: command('openExternalHelp'),
     onStateChange: subscribe('onStateChange'),
     onLogsAppend: subscribe('onLogsAppend'),
     onDisplaysChanged: subscribe('onDisplaysChanged'),

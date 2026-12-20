@@ -1,9 +1,9 @@
 import type { LogBuffer } from './log-buffer';
 import type { Clock, FileSystemPort } from './ports';
 import { inferMatchingPreset } from './presets';
-import type { AudioCodec, ThorSettings } from './types';
+import { AUDIO_CODECS, type AudioCodec, type ThorSettings } from './types';
 
-export interface ParsedLegacySettings {
+interface ParsedLegacySettings {
   bottomWidth?: number;
   bottomHeight?: number;
   bottomDensity?: number;
@@ -14,13 +14,13 @@ export interface ParsedLegacySettings {
   bottomDisplayId?: number;
 }
 
-export interface LegacyParseResult {
+interface LegacyParseResult {
   values: ParsedLegacySettings;
   importedKeys: string[];
   warnings: string[];
 }
 
-export interface LegacyImportResult {
+interface LegacyImportResult {
   imported: boolean;
   sourcePath?: string;
   settings: ThorSettings;
@@ -28,7 +28,16 @@ export interface LegacyImportResult {
   warnings: string[];
 }
 
-const AUDIO_CODEC_ALLOWLIST = new Set<AudioCodec>(['raw', 'opus', 'aac', 'flac', 'none']);
+type NumericField = Exclude<keyof ParsedLegacySettings, 'audioCodec'>;
+const numericSettings: Record<string, [NumericField, number, number]> = {
+  BOTTOM_WIDTH: ['bottomWidth', 320, 3840],
+  BOTTOM_HEIGHT: ['bottomHeight', 320, 3840],
+  BOTTOM_DENSITY: ['bottomDensity', 100, 640],
+  TOP_BITRATE: ['topBitrateMbps', 4, 150],
+  BOTTOM_BITRATE: ['bottomBitrateMbps', 2, 100],
+  BOTTOM_WIN_Y: ['bottomWinY', -16384, 16384],
+  BOTTOM_DISPLAY_ID: ['bottomDisplayId', 1, 64],
+};
 
 function stripOuterQuotes(value: string): string {
   if (
@@ -87,11 +96,9 @@ export function parseLegacySettings(rawContent: string): LegacyParseResult {
   const importedKeySet = new Set<string>();
   const warnings: string[] = [];
 
-  const normalizedContent = rawContent.startsWith('\uFEFF') ? rawContent.slice(1) : rawContent;
-  const lines = normalizedContent.split(/\r?\n/);
-  for (let i = 0; i < lines.length; i += 1) {
+  for (const [i, line] of rawContent.split(/\r?\n/).entries()) {
     const lineNum = i + 1;
-    const trimmed = lines[i]?.trim() ?? '';
+    const trimmed = line.trim();
     if (trimmed.length === 0 || trimmed.startsWith('#')) {
       continue;
     }
@@ -110,98 +117,36 @@ export function parseLegacySettings(rawContent: string): LegacyParseResult {
       continue;
     }
 
-    switch (key) {
-      case 'BOTTOM_WIDTH': {
-        const parsed = parseIntegerInRange(rawVal, 320, 3840);
-        if (parsed === null) {
-          warnings.push(`Line ${lineNum}: invalid BOTTOM_WIDTH '${rawVal}' (expected 320-3840).`);
-        } else {
-          values.bottomWidth = parsed;
-          importedKeySet.add(key);
-        }
-        break;
+    if (key === 'AUDIO_CODEC') {
+      const codec = rawVal.toLowerCase() as AudioCodec;
+      if (!AUDIO_CODECS.includes(codec)) {
+        warnings.push(`Line ${lineNum}: unsupported AUDIO_CODEC '${rawVal}'.`);
+        continue;
       }
-      case 'BOTTOM_HEIGHT': {
-        const parsed = parseIntegerInRange(rawVal, 320, 3840);
-        if (parsed === null) {
-          warnings.push(`Line ${lineNum}: invalid BOTTOM_HEIGHT '${rawVal}' (expected 320-3840).`);
-        } else {
-          values.bottomHeight = parsed;
-          importedKeySet.add(key);
-        }
-        break;
-      }
-      case 'BOTTOM_DENSITY': {
-        const parsed = parseIntegerInRange(rawVal, 100, 640);
-        if (parsed === null) {
-          warnings.push(`Line ${lineNum}: invalid BOTTOM_DENSITY '${rawVal}' (expected 100-640).`);
-        } else {
-          values.bottomDensity = parsed;
-          importedKeySet.add(key);
-        }
-        break;
-      }
-      case 'TOP_BITRATE': {
-        const parsed = parseBitrateToMbps(rawVal, 4, 150);
-        if (parsed === null) {
-          warnings.push(`Line ${lineNum}: invalid TOP_BITRATE '${rawVal}' (expected 4M-150M).`);
-        } else {
-          values.topBitrateMbps = parsed;
-          importedKeySet.add(key);
-        }
-        break;
-      }
-      case 'BOTTOM_BITRATE': {
-        const parsed = parseBitrateToMbps(rawVal, 2, 100);
-        if (parsed === null) {
-          warnings.push(`Line ${lineNum}: invalid BOTTOM_BITRATE '${rawVal}' (expected 2M-100M).`);
-        } else {
-          values.bottomBitrateMbps = parsed;
-          importedKeySet.add(key);
-        }
-        break;
-      }
-      case 'AUDIO_CODEC': {
-        const normalized = rawVal.toLowerCase() as AudioCodec;
-        if (!AUDIO_CODEC_ALLOWLIST.has(normalized)) {
-          warnings.push(`Line ${lineNum}: unsupported AUDIO_CODEC '${rawVal}'.`);
-        } else {
-          values.audioCodec = normalized;
-          importedKeySet.add(key);
-        }
-        break;
-      }
-      case 'BOTTOM_WIN_Y': {
-        const parsed = parseIntegerInRange(rawVal, -16384, 16384);
-        if (parsed === null) {
-          warnings.push(
-            `Line ${lineNum}: invalid BOTTOM_WIN_Y '${rawVal}' (expected -16384 to 16384).`,
-          );
-        } else {
-          values.bottomWinY = parsed;
-          importedKeySet.add(key);
-        }
-        break;
-      }
-      case 'BOTTOM_DISPLAY_ID': {
-        const parsed = parseIntegerInRange(rawVal, 1, 64);
-        if (parsed === null) {
-          warnings.push(`Line ${lineNum}: invalid BOTTOM_DISPLAY_ID '${rawVal}'.`);
-        } else {
-          values.bottomDisplayId = parsed;
-          importedKeySet.add(key);
-        }
-        break;
-      }
-      case 'TOP_DISPLAY_ID':
-      case 'DEVICE_SERIAL':
-      case 'WAIT_TIMEOUT':
-        // Known CLI-only legacy settings; ignore quietly without warning
-        break;
-      default:
+      values.audioCodec = codec;
+    } else {
+      if (key === 'TOP_DISPLAY_ID' || key === 'DEVICE_SERIAL' || key === 'WAIT_TIMEOUT') continue;
+      const rule = numericSettings[key];
+      if (!rule) {
         warnings.push(`Line ${lineNum}: ignoring unknown legacy key '${key}'.`);
-        break;
+        continue;
+      }
+      const [field, min, max] = rule;
+      const bitrate = key.endsWith('_BITRATE');
+      const parsed = bitrate
+        ? parseBitrateToMbps(rawVal, min, max)
+        : parseIntegerInRange(rawVal, min, max);
+      if (parsed === null) {
+        const unit = bitrate ? 'M' : '';
+        const separator = key === 'BOTTOM_WIN_Y' ? ' to ' : '-';
+        const range = `${min}${unit}${separator}${max}${unit}`;
+        const expected = key === 'BOTTOM_DISPLAY_ID' ? '' : ` (expected ${range})`;
+        warnings.push(`Line ${lineNum}: invalid ${key} '${rawVal}'${expected}.`);
+        continue;
+      }
+      values[field] = parsed;
     }
+    importedKeySet.add(key);
   }
 
   return { values, importedKeys: Array.from(importedKeySet), warnings };
@@ -216,14 +161,8 @@ export async function importLegacySettingsOnce(params: {
 }): Promise<LegacyImportResult> {
   const { settings, searchPaths, fs, clock, logger } = params;
 
-  if (settings.migration.legacyConfigImported) {
-    return {
-      imported: false,
-      settings,
-      importedKeys: [],
-      warnings: [],
-    };
-  }
+  const skipped: LegacyImportResult = { imported: false, settings, importedKeys: [], warnings: [] };
+  if (settings.migration.legacyConfigImported) return skipped;
 
   let foundPath: string | undefined;
   for (const candidate of searchPaths) {
@@ -233,14 +172,7 @@ export async function importLegacySettingsOnce(params: {
     }
   }
 
-  if (!foundPath) {
-    return {
-      imported: false,
-      settings,
-      importedKeys: [],
-      warnings: [],
-    };
-  }
+  if (!foundPath) return skipped;
 
   let rawContent: string;
   try {
@@ -248,12 +180,7 @@ export async function importLegacySettingsOnce(params: {
   } catch (err) {
     const msg = err instanceof Error ? err.message : 'Unable to read legacy config';
     logger?.warn('settings', `Could not read legacy settings file: ${msg}`);
-    return {
-      imported: false,
-      settings,
-      importedKeys: [],
-      warnings: [msg],
-    };
+    return { ...skipped, warnings: [msg] };
   }
 
   const parsed = parseLegacySettings(rawContent);
@@ -261,35 +188,20 @@ export async function importLegacySettingsOnce(params: {
     logger?.warn('settings', `Legacy config warning: ${warning}`);
   }
 
-  const nextDisplay = {
-    ...settings.display,
-    ...(parsed.values.bottomWidth !== undefined ? { bottomWidth: parsed.values.bottomWidth } : {}),
-    ...(parsed.values.bottomHeight !== undefined
-      ? { bottomHeight: parsed.values.bottomHeight }
-      : {}),
-    ...(parsed.values.bottomDensity !== undefined
-      ? { bottomDensity: parsed.values.bottomDensity }
-      : {}),
-    ...(parsed.values.bottomWinY !== undefined
-      ? { manualBottomWindowY: parsed.values.bottomWinY }
-      : {}),
-    ...(parsed.values.bottomDisplayId !== undefined
-      ? {
-          bottomDisplayIdOverride: parsed.values.bottomDisplayId,
-          ...(parsed.values.bottomDisplayId !== 4 ? { bottomDisplayIdMode: 'manual' as const } : {}),
-        }
-      : {}),
-  };
+  const { bottomWinY, bottomDisplayId, topBitrateMbps, bottomBitrateMbps, audioCodec, ...dimensions } =
+    parsed.values;
+  const nextDisplay = { ...settings.display, ...dimensions };
+  if (bottomWinY !== undefined) nextDisplay.manualBottomWindowY = bottomWinY;
+  if (bottomDisplayId !== undefined) {
+    nextDisplay.bottomDisplayIdOverride = bottomDisplayId;
+    if (bottomDisplayId !== 4) nextDisplay.bottomDisplayIdMode = 'manual';
+  }
 
   const nextStream = {
     ...settings.stream,
-    ...(parsed.values.topBitrateMbps !== undefined
-      ? { topBitrateMbps: parsed.values.topBitrateMbps }
-      : {}),
-    ...(parsed.values.bottomBitrateMbps !== undefined
-      ? { bottomBitrateMbps: parsed.values.bottomBitrateMbps }
-      : {}),
-    ...(parsed.values.audioCodec !== undefined ? { audioCodec: parsed.values.audioCodec } : {}),
+    topBitrateMbps: topBitrateMbps ?? settings.stream.topBitrateMbps,
+    bottomBitrateMbps: bottomBitrateMbps ?? settings.stream.bottomBitrateMbps,
+    audioCodec: audioCodec ?? settings.stream.audioCodec,
   };
 
   const streamMatchesMaximum =

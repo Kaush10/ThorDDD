@@ -63,9 +63,7 @@ export interface FileSystemPort {
   stat(filePath: string): Promise<FileStat | null>;
   readFile(filePath: string): Promise<string>;
   writeFileAtomic(filePath: string, content: string): Promise<void>;
-  mkdir(dirPath: string): Promise<void>;
   rename(oldPath: string, newPath: string): Promise<void>;
-  unlink(filePath: string): Promise<void>;
   computeSha256(filePath: string): Promise<string>;
 }
 
@@ -166,16 +164,8 @@ export class NodeFileSystemPort implements FileSystemPort {
     throw lastRenameError;
   }
 
-  async mkdir(dirPath: string): Promise<void> {
-    await fs.mkdir(dirPath, { recursive: true });
-  }
-
   async rename(oldPath: string, newPath: string): Promise<void> {
     await fs.rename(oldPath, newPath);
-  }
-
-  async unlink(filePath: string): Promise<void> {
-    await fs.unlink(filePath);
   }
 
   async computeSha256(filePath: string): Promise<string> {

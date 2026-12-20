@@ -1,10 +1,9 @@
 import type { Commands, Patch } from '../shared';
-import { QUALITY_PRESETS } from '../core/presets';
+import { QUALITY_PRESET_MAP } from '../core/presets';
 import { sanitizeSettings } from '../core/settings-store';
 import type { ThorEngine, ThorSettings } from '../core';
-import { isDeepStrictEqual } from 'node:util';
 
-type PatchGroup = 'general' | 'display' | 'stream';
+type PatchGroup = keyof Patch;
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) {
@@ -16,31 +15,23 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
 
 export function validatePatch(value: unknown): Patch {
   if (!isPlainObject(value)) throw Error('Invalid settings');
-  const snapshot: Partial<Record<PatchGroup, Record<string, unknown>>> = Object.create(null);
+  const snapshot: Partial<Record<PatchGroup, Record<string, unknown>>> = {};
   for (const [group, fields] of Object.entries(value)) {
     if (
       (group !== 'general' && group !== 'display' && group !== 'stream') ||
       !isPlainObject(fields)
     )
       throw Error('Invalid settings group');
-    const groupSnapshot: Record<string, unknown> = Object.create(null);
-    for (const [key, v] of Object.entries(fields)) {
-      if (key === '__proto__' || key === 'constructor' || key === 'prototype') {
-        throw Error('Invalid setting');
-      }
-      groupSnapshot[key] = v;
-    }
-    snapshot[group] = groupSnapshot;
+    // Snapshot getters once. Only own, sanitized setting names may pass below.
+    snapshot[group] = Object.fromEntries(Object.entries(fields));
   }
 
   const clean = sanitizeSettings(snapshot);
-  const validated: Patch = {};
 
   for (const [group, fields] of Object.entries(snapshot) as Array<
     [PatchGroup, Record<string, unknown>]
   >) {
     const allowed: Record<string, unknown> = clean[group];
-    const validatedGroup: Record<string, unknown> = {};
     for (const [key, v] of Object.entries(fields)) {
       const comparable =
         typeof v === 'string' && (key === 'topMonitorId' || key === 'bottomMonitorId')
@@ -49,15 +40,14 @@ export function validatePatch(value: unknown): Patch {
       if (
         key === 'globalStopShortcut' ||
         !Object.hasOwn(allowed, key) ||
-        !isDeepStrictEqual(comparable, allowed[key])
+        !Object.is(comparable, allowed[key])
       )
         throw Error('Invalid setting');
-      validatedGroup[key] = allowed[key];
+      fields[key] = allowed[key];
     }
-    (validated as Record<string, Record<string, unknown>>)[group] = validatedGroup;
   }
 
-  return validated;
+  return snapshot;
 }
 
 export function commands(
@@ -128,7 +118,7 @@ export function commands(
       return save(() => engine.updateSettings(valid));
     },
     applyPreset(id) {
-      if (typeof id !== 'string' || !QUALITY_PRESETS.some((p) => p.id === id))
+      if (typeof id !== 'string' || !Object.hasOwn(QUALITY_PRESET_MAP, id))
         throw Error('Unknown preset');
       return save(() => engine.applyPreset(id));
     },
