@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { AppIcon, Button, PrefRow, Segmented, StatusPill, Surface } from './kit';
+import { AppIcon, Button, PrefRow, Segmented, Status, Surface } from './kit';
 import { ThorPlate } from './ThorPlate';
 import { formatLogTimestamp, isScrcpyBrokenFile, safeCall, type UI } from './model';
 
@@ -45,14 +45,14 @@ export function Setup({ ui: { board, go, snapshot, isDemoMode } }: { ui: UI }) {
                 />
               ))}
             </Surface>
-            <StatusPill
+            <Status
               label={serial ? 'Waiting for approval' : 'Waiting for USB connection…'}
               tone={serial ? 'amber' : 'accent'}
               live
             />
           </div>
           <div className="grow center">
-            <ThorPlate width={200} state="standby" />
+            <ThorPlate width={220} state="waiting" />
           </div>
         </div>
       ) : (
@@ -60,14 +60,14 @@ export function Setup({ ui: { board, go, snapshot, isDemoMode } }: { ui: UI }) {
           className="column center grow"
           style={{ gap: step === 1 ? 28 : 20, paddingBottom: step === 1 ? 8 : 0 }}
         >
-          <ThorPlate state={step === 1 ? 'ready' : 'approval'} width={step === 1 ? 230 : 216} />
+          <ThorPlate state={step === 1 ? 'ready' : 'unauthorized'} width={step === 1 ? 254 : 228} />
           <div className="column" style={{ width: 460, gap: 8, textAlign: 'center' }}>
             {step === 1 ? (
               <>
                 <h1>Welcome to ThorDDD</h1>
                 <p>
-                  Use your Ayn Thor's two screens directly on your PC over a single USB cable—with audio,
-                  controller input, and automatic cleanup when you're done.
+                  Connect your Ayn Thor with one USB cable to use both screens, audio and controller
+                  input on your PC.
                 </p>
               </>
             ) : (
@@ -81,7 +81,7 @@ export function Setup({ ui: { board, go, snapshot, isDemoMode } }: { ui: UI }) {
             )}
           </div>
           {step === 3 && (
-            <StatusPill
+            <Status
               label={'Waiting for approval' + (serial ? ' · ' + serial : '')}
               tone="amber"
               live
@@ -142,21 +142,15 @@ export function Diagnostics({ ui: { snapshot, recentLogs, isDemoMode } }: { ui: 
               label={label}
               subtitle={subtitle}
               divider={i > 0}
-              trailing={
-                <StatusPill
-                  label={ok ? 'Ready' : 'Unavailable'}
-                  tone={ok ? 'green' : 'red'}
-                  filled={false}
-                />
-              }
+              trailing={<Status label={ok ? 'Ready' : 'Unavailable'} tone={ok ? 'green' : 'red'} />}
             />
           ))}
         </Surface>
         <h2>Emergency recovery</h2>
         <Surface padding={16} gap={14}>
           <div className="column secondary" style={{ gap: 3, lineHeight: '17px' }}>
-            <strong>Stuck resolution or screen won’t sleep?</strong>Resets Display {displayId} size and
-            density, turns off stay-awake, and closes both streams.
+            <strong>Stuck resolution or screen won’t sleep?</strong>Resets Display {displayId} size
+            and density, turns off stay-awake, and closes both streams.
           </div>
           <div className="row">
             <Button
@@ -174,7 +168,11 @@ export function Diagnostics({ ui: { snapshot, recentLogs, isDemoMode } }: { ui: 
         <h2>Session log</h2>
         <Surface style={{ flexGrow: 1, minHeight: 0 }}>
           <div className="row toolbar">
-            <Segmented options={['All', 'Warnings', 'Errors']} value={filter} onChange={setFilter} />
+            <Segmented
+              options={['All', 'Warnings', 'Errors']}
+              value={filter}
+              onChange={setFilter}
+            />
             <Button
               label="Copy Diagnostics"
               variant="secondary"
@@ -183,7 +181,9 @@ export function Diagnostics({ ui: { snapshot, recentLogs, isDemoMode } }: { ui: 
                 if (isDemoMode) {
                   const clipboard = globalThis.navigator?.clipboard;
                   if (clipboard && typeof clipboard.writeText === 'function') {
-                    safeCall(() => clipboard.writeText(recentLogs.map((e) => e.message).join('\n')));
+                    safeCall(() =>
+                      clipboard.writeText(recentLogs.map((e) => e.message).join('\n')),
+                    );
                   }
                 } else {
                   safeCall(() => window.thorddd?.copyDiagnostics());

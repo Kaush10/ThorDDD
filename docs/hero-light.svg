@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="960" height="280" viewBox="0 0 960 280" role="img" aria-labelledby="title desc">
   <title id="title">ThorDDD</title>
-  <desc id="desc">Both Ayn Thor screens on Windows. A handheld mirrors a mountain sunrise and a winding river on two monitors.</desc>
+  <desc id="desc">Both Ayn Thor screens on Windows. A handheld mirrors a mountain sunrise and a winding river on two landscape monitors.</desc>
   <defs>
     <linearGradient id="canvas" x2="1" y2=".3">
       <stop stop-color="#f5f5f7"/>
@@ -33,12 +33,13 @@
       <path fill="#05245f" d="M0 114 77 140 175 152 243 125 288 105V162H0Z"/>
     </g>
     <g id="valley">
-      <rect width="108" height="192" fill="url(#water)"/>
-      <path fill="#417ee9" d="M0 22 48 52 108 13V192H0Z"/>
-      <path fill="#1056ce" d="M0 39 70 79 108 48V192H0Z"/>
-      <path fill="#0b388d" d="M0 75 43 103 108 76V192H0Z"/>
-      <path fill="#05245f" d="M0 96 108 141V192H0Z"/>
-      <path fill="url(#water)" d="M64 92C-9 118 118 106 68 137S51 171 102 192H33C-42 152 98 138 67 122S19 111 64 92Z"/>
+      <rect width="288" height="162" fill="url(#sky)"/>
+      <path fill="#708ce9" d="M0 30 32 44 74 35 153 68 222 35 254 52 288 44V162H0Z"/>
+      <path fill="url(#ridge)" d="M0 34 52 63 72 58 139 83 188 70 241 44 288 31V162H0Z"/>
+      <path fill="#1056ce" d="M0 54 98 85 159 90 227 76 288 49V162H0Z"/>
+      <path fill="#0b388d" d="M0 72 79 97 147 101 213 90 288 68V162H0Z"/>
+      <path fill="#05245f" d="M0 112 63 118 159 111 225 108 288 89V162H0Z"/>
+      <path fill="url(#water)" d="M152 87C83 99 190 94 180 105S69 119 219 162H73C-36 118 146 111 160 106S75 99 152 87Z"/>
     </g>
   </defs>
   <rect width="960" height="280" rx="22" fill="url(#canvas)"/>
@@ -52,29 +53,29 @@
       <text y="105" font-size="21" fill="#414957">Both Ayn Thor screens on Windows.</text>
     </g>
   </g>
-  <ellipse cx="696" cy="245" rx="225" ry="6" fill="#091839" opacity=".12"/>
-  <path fill="url(#metal)" d="M605 191h33l4 47h-41ZM847 211h23l3 27h-29Z"/>
-  <path stroke="#797f8b" stroke-width="7" stroke-linecap="round" d="M564 241h115m140 0h79"/>
+  <ellipse cx="675" cy="241" rx="252" ry="7" fill="#091839" opacity=".15"/>
+  <path fill="url(#metal)" d="M565 191h30l4 44h-38ZM808 195h24l3 40h-30Z"/>
+  <path stroke="#797f8b" stroke-width="7" stroke-linecap="round" d="M530 237h100m150 0h80"/>
   <g stroke="#616773" fill="#14151a">
-    <rect x="471" y="41" width="300" height="174" rx="9"/>
-    <rect x="798" y="26" width="120" height="204" rx="9"/>
+    <rect x="446" y="48" width="268" height="156" rx="9"/>
+    <rect x="718" y="77" width="204" height="120" rx="8"/>
   </g>
-  <use xlink:href="#peaks" x="477" y="47"/>
-  <use xlink:href="#valley" x="804" y="32"/>
-  <path d="M534 225h24c12 0 10-8 22-8h33" fill="none" stroke="#333741" stroke-width="5"/>
-  <g transform="translate(436 135)">
-    <rect x="9" y="48" width="80" height="16" rx="5" fill="#121418"/>
+  <use xlink:href="#peaks" transform="translate(452 54) scale(.888889)"/>
+  <use xlink:href="#valley" transform="translate(724 83) scale(.666667)"/>
+  <path d="M518 224h14c12 0 10-9 22-9h22" fill="none" stroke="#333741" stroke-width="5"/>
+  <g transform="translate(406 130)">
+    <rect x="12" y="60" width="88" height="14" rx="5" fill="#121418"/>
     <g fill="url(#shell)" stroke="#656873">
-      <rect width="98" height="57" rx="8"/>
-      <rect y="60" width="98" height="52" rx="8"/>
+      <rect width="112" height="66" rx="8"/>
+      <rect y="69" width="112" height="46" rx="8"/>
     </g>
-    <use xlink:href="#peaks" transform="translate(5 4) scale(.305 .3)"/>
-    <use xlink:href="#valley" transform="translate(31 64) scale(.333 .229)"/>
+    <use xlink:href="#peaks" transform="translate(5 4) scale(.354167)"/>
+    <use xlink:href="#valley" transform="translate(24 74) scale(.222222)"/>
     <g fill="#101217" stroke="#545761">
-      <circle cx="16" cy="75" r="7"/><circle cx="82" cy="96" r="7"/>
-      <circle cx="82" cy="69" r="2.6"/><circle cx="88" cy="75" r="2.6"/>
-      <circle cx="76" cy="75" r="2.6"/><circle cx="82" cy="81" r="2.6"/>
+      <circle cx="12" cy="82" r="7"/><circle cx="100" cy="101" r="7"/>
+      <circle cx="100" cy="76" r="2.6"/><circle cx="106" cy="82" r="2.6"/>
+      <circle cx="94" cy="82" r="2.6"/><circle cx="100" cy="88" r="2.6"/>
     </g>
-    <path stroke="#101217" stroke-width="5" d="M16 89v15M8.5 96.5h15"/>
+    <path stroke="#101217" stroke-width="5" d="M12 94v14M5 101h14"/>
   </g>
 </svg>

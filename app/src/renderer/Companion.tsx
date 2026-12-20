@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { elapsed } from '../shared';
-import { Button, PrefRow, StatusPill, Surface, Toggle, ValueControl } from './kit';
+import { Button, PrefRow, Status, Surface, Toggle, ValueControl } from './kit';
 import { ThorPlate } from './ThorPlate';
 import {
   presets,
@@ -46,17 +46,24 @@ export function Companion({ ui }: { ui: UI }) {
   const approval = board === 'unauthorized';
   const session = s.state === 'ActiveSession' ? s.session : null;
   const error = s.state === 'Error' ? s.error : null;
+  const streamError = error?.code.startsWith('SCRCPY');
   const recovery = s.state === 'WaitingForDevice' ? s.pendingRecovery : null;
   const recoveryKey = recoveryBannerKey(recovery, demo);
   const dismissed = recoveryKey !== null && dismissedKey === recoveryKey;
   const banner = waiting && !dismissed && (demo || recovery?.pendingAndroidRestore);
   const device = session?.device ?? ('device' in s ? s.device : null);
   const running = s.state === 'Docking' || s.state === 'CleaningUp';
+  const busyTitle =
+    s.state === 'Docking' ? 'Starting dual-screen mode' : 'Restoring display settings';
   const codec = v.videoCodec === 'h264' ? 'H.264' : 'H.265';
   const sound = v.audioCodec === 'none' ? 'Audio off' : resolveAudioLabel(v.audioCodec) + ' audio';
   const desktop = session?.virtualDesktopActive ?? v.useVirtualDesktop;
   const quality = resolvePresetLabel(preset);
   const rate = session?.effectiveBitrates;
+  const details = [
+    `${v.operatingRateFps} Hz · ${rate?.topMbps ?? v.topBitrateMbps} Mbps`,
+    `${d.bottomDensity} dpi · ${rate?.bottomMbps ?? v.bottomBitrateMbps} Mbps`,
+  ];
   const retry = () => {
     if (demo) {
       go('ready');
@@ -68,73 +75,44 @@ export function Companion({ ui }: { ui: UI }) {
     <main className="column">
       {banner && (
         <Surface variant="amber" padding={14} gap={12} direction="row">
-          <svg
-            width="18"
-            height="18"
-            viewBox="0 0 18 18"
-            xmlns="http://www.w3.org/2000/svg"
-            style={{
-              flexShrink: '0',
-              marginTop: '1px',
-              display: 'inline-block',
-              width: '18px',
-              height: '18px',
-            }}
-          >
+          <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true">
             <circle cx="9" cy="9" r="8" fill="var(--amber-dot)" />
-            <path d="M9 4.8V9.6" fill="none" stroke="#FFFFFF" strokeWidth="1.8" strokeLinecap="round" />
+            <path
+              d="M9 4.8V9.6"
+              fill="none"
+              stroke="#FFFFFF"
+              strokeWidth="1.8"
+              strokeLinecap="round"
+            />
             <circle cx="9" cy="12.6" r="1.1" fill="#FFFFFF" />
           </svg>
           <div className="column grow" style={{ gap: 2 }}>
             <strong>Reconnect your Ayn Thor to finish cleanup</strong>
             <span className="secondary">
-              The lower screen is still set to {recovery?.appliedOverrides.width ?? 720} ×{' '}
-              {recovery?.appliedOverrides.height ?? 1920} from your last session. ThorDDD resets it as
-              soon as you plug in.
+              ThorDDD will reset the bottom screen’s size and density automatically.
             </span>
           </div>
           <Button label="Dismiss" variant="plain" onClick={() => setDismissedKey(recoveryKey)} />
         </Surface>
       )}
       <Surface variant="hero" direction="row" style={{ flexGrow: 1, minHeight: 0 }}>
-        <div className="center" style={{ width: waiting ? 340 : 380, flexShrink: 0 }}>
-          <ThorPlate
-            width={waiting ? 240 : 290}
-            state={session ? 'active' : ready ? 'ready' : approval ? 'approval' : 'standby'}
-            topDetail={
-              session
-                ? codec + ' · ' + sound
-                : v.operatingRateFps + ' Hz · ' + v.topBitrateMbps + ' Mbps'
-            }
-            bottomResolution={d.bottomWidth + ' × ' + d.bottomHeight}
-            bottomDetail={
-              session
-                ? codec + ' · Touch input'
-                : d.bottomDensity + ' dpi · ' + v.bottomBitrateMbps + ' Mbps'
-            }
-          />
+        <div className="center device">
+          <ThorPlate width={banner ? 248 : 298} state={board} />
         </div>
         <section className="column grow session">
-          <div className="column start" style={{ gap: 12 }}>
+          <div className="column start" style={{ gap: 6 }}>
             {session ? (
-              <StatusPill label="Dual-Screen Active" tone="green" live />
+              <Status label="Dual-screen active" tone="green" live />
             ) : error ? (
-              <StatusPill
-                label={error.code.startsWith('SCRCPY') ? 'Stream stopped' : 'Needs attention'}
-                tone="red"
-              />
+              <Status label={streamError ? 'Stream error' : 'Needs attention'} tone="red" />
             ) : approval ? (
-              <StatusPill label="Waiting for approval" tone="amber" live />
+              <Status label="Waiting for approval" tone="amber" live />
             ) : running ? (
-              <StatusPill
-                label={s.state === 'Docking' ? 'Starting…' : 'Restoring…'}
-                tone="accent"
-                live
-              />
+              <Status label="In progress" tone="accent" live />
             ) : ready ? (
-              <StatusPill label="Connected" />
+              <Status label="USB connected" />
             ) : (
-              <StatusPill label="Not connected" tone="neutral" />
+              <Status label="Not connected" tone="neutral" />
             )}
             <div className="column" style={{ gap: 4 }}>
               {session ? (
@@ -145,18 +123,19 @@ export function Companion({ ui }: { ui: UI }) {
               ) : (
                 <>
                   <h1>
-                    {error?.title ??
-                      (approval
-                        ? 'Approve this PC on your Ayn Thor'
-                        : ready
-                          ? 'Ayn Thor is ready'
-                          : 'Connect your Ayn Thor')}
+                    {running
+                      ? busyTitle
+                      : (error?.title ??
+                        (approval
+                          ? 'Approve this PC on your Ayn Thor'
+                          : ready
+                            ? 'Ayn Thor is ready'
+                            : 'Connect your Ayn Thor'))}
                   </h1>
-                  {ready ? (
-                    <code>
-                      {device?.serial}
-                      {demo ? ' · USB 3.2' : ' · USB'}
-                    </code>
+                  {running ? (
+                    <p>Keep your Ayn Thor connected.</p>
+                  ) : ready ? (
+                    <code>{device?.serial}</code>
                   ) : (
                     <p>
                       {error?.message ??
@@ -170,37 +149,39 @@ export function Companion({ ui }: { ui: UI }) {
             </div>
           </div>
           {error ? (
-            <p style={{ padding: '16px 0 24px' }}>{error.hint}</p>
+            <p className="recovery">
+              {streamError && preset === 'balanced'
+                ? 'Reconnect to a direct USB 3 port and try again.'
+                : error.hint}
+            </p>
           ) : approval ? (
             <div style={{ height: 28 }} />
           ) : (
-            <div style={{ padding: '24px 0 28px' }}>
-              {targets(ui).map((m, i) => (
-                <div key={i} className="row target">
-                  <b>{i + 1}</b>
-                  <span className="grow">{i ? 'Bottom' : 'Top'} screen</span>
-                  {session && <i />}
-                  <code>
-                    {rate
-                      ? (i
-                          ? (demo ? 60 : v.operatingRateFps) + ' fps · ' + rate.bottomMbps
-                          : v.operatingRateFps + ' fps · ' + rate.topMbps) + ' Mbps'
-                      : resolution(m)}
-                  </code>
+            <div className="targets">
+              {targets(ui).map(({ monitor, number, label }, i) => (
+                <div key={label} className="row target">
+                  <b aria-label={`Monitor ${number}`}>{number}</b>
+                  <div className="column grow">
+                    <strong>{label}</strong>
+                    {!waiting && <span>{details[i]}</span>}
+                  </div>
+                  <code>{resolution(monitor)}</code>
                 </div>
               ))}
             </div>
           )}
-          <div className="column start" style={{ gap: 10 }}>
+          <div className="column actions">
             {error ? (
               <>
-                <div className="row" style={{ gap: 10 }}>
-                  <Button label="Try Again" minWidth={120} onClick={retry} />
-                  <Button
-                    label="Switch to Balanced"
-                    variant="secondary"
-                    onClick={() => ui.preset('Balanced')}
-                  />
+                <div className="row" style={{ gap: 10, width: '100%' }}>
+                  <Button label="Try Again" style={{ flexGrow: 1 }} onClick={retry} />
+                  {streamError && preset !== 'balanced' && (
+                    <Button
+                      label="Switch to Balanced"
+                      variant="secondary"
+                      onClick={() => ui.preset('Balanced')}
+                    />
+                  )}
                 </div>
                 <Button label="View Diagnostics" variant="link" onClick={() => go('diagnostics')} />
               </>
@@ -209,39 +190,46 @@ export function Companion({ ui }: { ui: UI }) {
                 <Button
                   label="Check Again"
                   variant="secondary"
-                  minWidth={210}
-                  onClick={() => (demo ? go('ready') : safeCall(() => window.thorddd?.pollDevicesOnce()))}
+                  style={{ width: '100%' }}
+                  onClick={() =>
+                    demo ? go('ready') : safeCall(() => window.thorddd?.pollDevicesOnce())
+                  }
                 />
-                <span style={{ width: 300 }}>
-                  No prompt? Replug USB, or turn USB debugging off and on again in Developer options.
+                <span>
+                  No prompt? Reconnect the cable or restart USB debugging in Developer options.
                 </span>
               </>
             ) : session ? (
               <>
                 <Button
                   label="End Session"
+                  leading={<span className="stop" />}
                   variant="destructive"
-                  minWidth={210}
-                  onClick={() => (demo ? go('ready') : safeCall(() => window.thorddd?.stopSession()))}
+                  style={{ width: '100%' }}
+                  onClick={() =>
+                    demo ? go('ready') : safeCall(() => window.thorddd?.stopSession())
+                  }
                 />
                 <div className="row" style={{ gap: 4 }}>
-                  <span style={{ paddingRight: 2 }}>Press</span>
+                  <span>Stop with</span>
                   <Keys />
-                  <span style={{ paddingLeft: 2 }}>anytime to stop</span>
                 </div>
               </>
             ) : (
               <>
                 <Button
+                  leading={<span className="play" />}
                   disabled={
                     !ready ||
                     running ||
                     (s.state === 'Connecting' && s.pendingRecovery?.pendingAndroidRestore)
                   }
-                  minWidth={210}
-                  onClick={() => (demo ? go('active') : safeCall(() => window.thorddd?.startDock()))}
+                  style={{ width: '100%' }}
+                  onClick={() =>
+                    demo ? go('active') : safeCall(() => window.thorddd?.startDock())
+                  }
                 />
-                {waiting ? (
+                {running ? null : waiting ? (
                   <button className="help" onClick={() => go('onboarding-2')}>
                     Need help connecting?
                   </button>
@@ -269,11 +257,11 @@ export function Companion({ ui }: { ui: UI }) {
               }
             />
             <PrefRow
-              label="Audio & input"
+              label="Video, audio & input"
               divider
               trailing={
                 <span className="detail">
-                  {sound}
+                  {codec} · {sound}
                   {v.gamepadUhid ? ' · Controller passthrough' : ''}
                 </span>
               }

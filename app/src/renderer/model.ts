@@ -213,9 +213,20 @@ export type UI = AppBootstrapPayload & {
   update: (patch: Patch) => void;
   preset: (name: string) => void;
 };
-export function targets({ monitors, settings }: UI) {
-  const { topMonitor, bottomMonitor } = resolveMonitorLayout(monitors, settings);
-  return [topMonitor, bottomMonitor] as const;
+export function targets({ monitors, settings, snapshot }: UI) {
+  const { topMonitor, bottomMonitor } =
+    snapshot.state === 'ActiveSession'
+      ? snapshot.session.monitorAssignment
+      : resolveMonitorLayout(monitors, settings);
+  const shared = topMonitor.id === bottomMonitor.id;
+  return [
+    { monitor: topMonitor, number: resolveMonitorNumber(monitors, topMonitor, 0), label: 'Top screen' },
+    {
+      monitor: bottomMonitor,
+      number: resolveMonitorNumber(monitors, bottomMonitor, shared ? 0 : 1),
+      label: 'Bottom screen',
+    },
+  ] as const;
 }
 export function resolution({ physicalBounds: b }: WindowsMonitorInfo) {
   return b.width + ' × ' + b.height;
@@ -246,7 +257,7 @@ export function fixture(
     '09:14:02 Bundled tools verified (15 files)',
     '09:14:04 Ayn Thor connected (THOR-01A9F2)',
     '09:14:05 Secondary display ID 4 found',
-    '09:14:06 Display 4 set to 720×1920 @ 200dpi',
+    `09:14:06 Display 4 override at ${settings.display.bottomDensity} dpi`,
     '09:14:07 Top and bottom streams active',
     '09:21:40 Bottom stream dropped 3 frames',
     '09:28:34 Session ended · Display 4 restored',

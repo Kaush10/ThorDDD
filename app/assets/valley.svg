@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 288 162">
+  <defs>
+    <linearGradient id="sky" x2=".1" y2="1">
+      <stop stop-color="#0059d5"/><stop offset=".48" stop-color="#53baff"/>
+      <stop offset=".73" stop-color="#ffdcc6"/><stop offset="1" stop-color="#ffad83"/>
+    </linearGradient>
+    <linearGradient id="ridge" x2=".2" y2="1">
+      <stop stop-color="#488bff"/><stop offset="1" stop-color="#0045ba"/>
+    </linearGradient>
+    <linearGradient id="water" x2=".1" y2="1">
+      <stop stop-color="#77dfff"/><stop offset="1" stop-color="#0879fb"/>
+    </linearGradient>
+  </defs>
+<g id="valley">
+      <rect width="288" height="162" fill="url(#sky)"/>
+      <path fill="#708ce9" d="M0 30 32 44 74 35 153 68 222 35 254 52 288 44V162H0Z"/>
+      <path fill="url(#ridge)" d="M0 34 52 63 72 58 139 83 188 70 241 44 288 31V162H0Z"/>
+      <path fill="#1056ce" d="M0 54 98 85 159 90 227 76 288 49V162H0Z"/>
+      <path fill="#0b388d" d="M0 72 79 97 147 101 213 90 288 68V162H0Z"/>
+      <path fill="#05245f" d="M0 112 63 118 159 111 225 108 288 89V162H0Z"/>
+      <path fill="url(#water)" d="M152 87C83 99 190 94 180 105S69 119 219 162H73C-36 118 146 111 160 106S75 99 152 87Z"/>
+    </g>
+</svg>

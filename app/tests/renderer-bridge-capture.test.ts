@@ -179,6 +179,48 @@ describe('main capture()', () => {
   });
 });
 
+describe('screen pairing', () => {
+  it('keeps monitors in physical order when the streams are swapped', () => {
+    const ui = makeUi('settings');
+    const [first, second] = ui.monitors;
+    Object.assign(ui.settings.display, {
+      mappingMode: 'manual',
+      topMonitorId: second!.id,
+      bottomMonitorId: first!.id,
+    });
+    const layout = () => renderToStaticMarkup(createElement(Preferences, { ui }));
+    expect(layout()).toContain('flex-direction:column-reverse');
+    expect(layout()).toContain('2 · Top screen');
+    expect(layout()).toContain('1 · Bottom screen');
+    second!.physicalBounds = { x: 2560, y: 0, width: 1920, height: 1080 };
+    expect(layout()).toContain('flex-direction:row-reverse');
+    ui.board = 'ready';
+    expect(renderToStaticMarkup(createElement(Companion, { ui }))).toMatch(
+      /Monitor 2.*Top screen.*1920 × 1080.*Monitor 1.*Bottom screen.*2560 × 1440/,
+    );
+  });
+
+  it('shows both streams on the same monitor when only one is available', () => {
+    const ui = makeUi('settings');
+    ui.monitors = ui.monitors.slice(0, 1);
+    const layout = renderToStaticMarkup(createElement(Preferences, { ui }));
+    expect(layout).toContain('class="shared" style="flex-direction:row"');
+    expect(layout).toContain('1 · Top screen');
+    expect(layout).toContain('1 · Bottom screen');
+    expect(renderToStaticMarkup(createElement(Companion, { ui }))).not.toContain('Monitor 2');
+  });
+
+  it('uses the active session assignment even when the next layout would differ', () => {
+    const ui = makeUi('active');
+    ui.settings.display.mappingMode = 'manual';
+    ui.settings.display.topMonitorId = ui.monitors[1]!.id;
+    ui.settings.display.bottomMonitorId = ui.monitors[0]!.id;
+    expect(renderToStaticMarkup(createElement(Companion, { ui }))).toMatch(
+      /Monitor 1.*Top screen.*Monitor 2.*Bottom screen/,
+    );
+  });
+});
+
 describe('renderer model & component crash-safety', () => {
   it('presetId() and resolvePresetLabel() fall back safely on unrecognized or prototype keys', () => {
     expect(presetId('Balanced')).toBe('balanced');

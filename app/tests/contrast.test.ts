@@ -51,7 +51,10 @@ const pairs: [fg: string, tint: string | null, grounds: string[]][] = [
   ['text-tertiary', null, ['canvas', 'surface']],
   ['accent-text', null, ['canvas', 'surface']],
   ['accent-text', 'accent-soft', ['canvas', 'surface']],
-  ['green', 'green-bg', ['canvas', 'surface']],
+  ['green', null, ['canvas', 'surface']],
+  ['red', null, ['canvas', 'surface']],
+  ['amber', null, ['canvas', 'surface']],
+  ['text-secondary', 'amber-bg', ['surface', 'canvas']],
   ['amber', 'amber-bg', ['canvas', 'surface']],
   ['red', 'red-bg', ['canvas', 'surface']],
 ];
