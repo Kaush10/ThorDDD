@@ -11,6 +11,7 @@ import {
   FakeCommandRunner,
   isValidSessionJournal,
   LogBuffer,
+  NodeCommandRunner,
   NodeFileSystemPort,
   parseCurrentDesktopResult,
   sanitizeDiagnosticText,
@@ -144,6 +145,24 @@ describe('Core I/O, Parsers, Journal, LogBuffer, IPC & Self-Test Hardening', () 
     for (const candidate of invalidCases) {
       expect(isValidSessionJournal(candidate)).toBe(false);
     }
+  });
+
+  it('preserves a nonzero desktop index returned as the process exit code', async () => {
+    const result = await new NodeCommandRunner().exec(process.execPath, [
+      '-e',
+      'console.log("Current desktop: 1"); process.exitCode = 1',
+    ]);
+    expect(parseCurrentDesktopResult(result)).toEqual({ ok: true, index: 1 });
+  });
+
+  it('rejects the same numeric exit when the desktop helper writes an error to stderr', async () => {
+    const result = await new NodeCommandRunner().exec(process.execPath, [
+      '-e',
+      'console.error("Access denied"); process.exitCode = 1',
+    ]);
+    expect(result.exitCode).toBe(1);
+    expect(result.stderr.trim()).toBe('Access denied');
+    expect(parseCurrentDesktopResult(result)).toEqual({ ok: false, index: 0 });
   });
 
   it('VirtualDesktopManager allows desktops named Error/Failed, rejects COM errors on cleanup stdout, and sanitizes desktopName', async () => {
