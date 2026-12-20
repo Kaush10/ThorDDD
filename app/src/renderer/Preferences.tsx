@@ -7,7 +7,6 @@ import {
   resolution,
   resolveAudioCodec,
   resolveAudioLabel,
-  resolveMonitorNumber,
   resolvePresetLabel,
   resolveThemeLabel,
   targets,
@@ -107,26 +106,38 @@ function Displays({ ui }: { ui: UI }) {
     update,
     monitors,
   } = ui;
-  const [top, bottom] = targets(ui);
-  const auto = 'Auto-detect (Recommended)';
+  const pair = targets(ui);
+  const [{ monitor: top }, { monitor: bottom }] = pair;
+  const single = top.id === bottom.id;
+  const a = top.physicalBounds;
+  const b = bottom.physicalBounds;
+  const dx = b.x + b.width / 2 - (a.x + a.width / 2);
+  const dy = b.y + b.height / 2 - (a.y + a.height / 2);
+  const stacked = !single && Math.abs(dy) >= Math.abs(dx);
+  const direction = stacked ? (dy < 0 ? 'column-reverse' : 'column') : (dx < 0 ? 'row-reverse' : 'row');
+  const auto = 'Auto-detect';
   const choices = monitors.flatMap((a) =>
     monitors
       .filter((b) => a.id !== b.id)
       .map((b) => ({
         top: a.id,
         bottom: b.id,
-        label: monitors.indexOf(a) + 1 + ' → ' + (monitors.indexOf(b) + 1),
+        label: `Top ${monitors.indexOf(a) + 1} · Bottom ${monitors.indexOf(b) + 1}`,
       })),
   );
   const assign = (topMonitorId: string, bottomMonitorId: string) =>
     update({
-      display: { mappingMode: 'manual', topMonitorId, bottomMonitorId, useManualCoordinates: false },
+      display: {
+        mappingMode: 'manual',
+        topMonitorId,
+        bottomMonitorId,
+        useManualCoordinates: false,
+      },
     });
-  const displayId = d.bottomDisplayIdMode === 'auto' ? 4 : d.bottomDisplayIdOverride;
 
-  const field = (name: 'bottomWidth' | 'bottomHeight' | 'bottomDensity') => (
+  const field = (name: 'bottomWidth' | 'bottomHeight' | 'bottomDensity', label: string) => (
     <ValueControl
-      name={name}
+      name={label}
       variant="field"
       width={64}
       label={String(d[name])}
@@ -141,15 +152,17 @@ function Displays({ ui }: { ui: UI }) {
     <>
       <h2>Windows monitor layout</h2>
       <Surface>
-        <div className="column center stack">
-          {[top, bottom].map((m, i) => (
-            <div key={i} className="column">
-              <b>
-                {resolveMonitorNumber(monitors, m, i)} · {i ? 'Bottom' : 'Top screen'}
-              </b>
-              <code>{resolution(m)}</code>
-            </div>
-          ))}
+        <div className="center stack">
+          <div className={single ? 'shared' : 'center'} style={{ flexDirection: direction }}>
+            {pair.map(({ monitor, number, label }, i) => (
+              <div key={i} className={`column monitor ${i ? 'valley' : 'peaks'}`}>
+                <b>
+                  {number} · {label}
+                </b>
+                <code>{resolution(monitor)}</code>
+              </div>
+            ))}
+          </div>
         </div>
         <PrefRow
           label="Arrangement"
@@ -160,12 +173,13 @@ function Displays({ ui }: { ui: UI }) {
                 label={
                   d.mappingMode === 'auto'
                     ? auto
-                    : (choices.find((c) => c.top === top.id && c.bottom === bottom.id)?.label ?? auto)
+                    : (choices.find((c) => c.top === top.id && c.bottom === bottom.id)?.label ??
+                      auto)
                 }
                 options={[auto, ...choices.map((c) => c.label)]}
                 onChange={(label) => {
-                  const pair = choices.find((c) => c.label === label);
-                  if (pair) assign(pair.top, pair.bottom);
+                  const choice = choices.find((c) => c.label === label);
+                  if (choice) assign(choice.top, choice.bottom);
                   else update({ display: { mappingMode: 'auto', useManualCoordinates: false } });
                 }}
               />
@@ -173,20 +187,21 @@ function Displays({ ui }: { ui: UI }) {
                 label="Swap Screens"
                 size="regular"
                 variant="secondary"
-                disabled={top.id === bottom.id}
+                disabled={single}
                 onClick={() => assign(bottom.id, top.id)}
               />
             </>
           }
         />
       </Surface>
-      <h2>Lower display · Android Display {displayId}</h2>
+      <h2>Bottom screen · Android</h2>
       <Surface>
         <PrefRow
-          label="Resolution"
+          label="Size override"
           trailing={
             <>
-              {field('bottomWidth')}×{field('bottomHeight')}
+              <span>Width</span> {field('bottomWidth', 'Android width')} <span>Height</span>{' '}
+              {field('bottomHeight', 'Android height')}
               <span style={{ width: 24 }}>px</span>
             </>
           }
@@ -196,19 +211,21 @@ function Displays({ ui }: { ui: UI }) {
           divider
           trailing={
             <>
-              {field('bottomDensity')}
+              {field('bottomDensity', 'Display density')}
               <span style={{ width: 24 }}>dpi</span>
             </>
           }
         />
         <PrefRow
-          label="Secondary display ID"
+          label="Display ID"
           divider
           trailing={
             <ValueControl
               name="Secondary display ID"
               width={120}
-              label={d.bottomDisplayIdMode === 'auto' ? 'Auto (4)' : String(displayId)}
+              label={
+                d.bottomDisplayIdMode === 'auto' ? 'Auto (4)' : String(d.bottomDisplayIdOverride)
+              }
               options={['Auto (4)', ...Array.from({ length: 64 }, (_, i) => String(i + 1))]}
               onChange={(v) =>
                 update({

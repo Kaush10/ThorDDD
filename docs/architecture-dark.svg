@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="960" height="290" viewBox="0 0 960 290" role="img" aria-labelledby="title desc">
   <title id="title">How ThorDDD runs a session</title>
-  <desc id="desc">ThorDDD talks to the Ayn Thor over USB using ADB. The Electron app manages a recovery journal and starts one scrcpy process per screen. The top stream handles audio and gamepad input.</desc>
+  <desc id="desc">ThorDDD talks to the Ayn Thor over USB using ADB. The Electron app manages a recovery journal and starts one scrcpy process for each landscape screen. The top stream handles audio and gamepad input.</desc>
   <rect width="960" height="290" rx="22" fill="#17181c"/>
   <g fill="#23252b" stroke="#41454e">
     <rect x="32" y="64" width="172" height="162" rx="16"/>
@@ -15,12 +15,12 @@
     <path d="M606 145q13 0 13 13v37q0 13 13 13h28m-7-7 7 7-7 7"/>
     <rect x="83" y="89" width="70" height="40" rx="6"/>
     <rect x="83" y="135" width="70" height="32" rx="6"/>
-    <rect x="107" y="141" width="22" height="20" rx="2"/>
-    <path d="M92 151h8m-4-4v8m42-2h.5m5-5h.5"/>
+    <rect x="101" y="141" width="34" height="20" rx="2"/>
+    <path d="M89 151h6m-3-3v6m50-1h.5m4-5h.5"/>
     <rect x="686" y="67" width="38" height="24" rx="3"/>
     <path d="M705 91v6m-8 0h16"/>
-    <rect x="694" y="188" width="22" height="34" rx="3"/>
-    <path d="M705 222v6m-8 0h16"/>
+    <rect x="686" y="193" width="38" height="24" rx="3"/>
+    <path d="M705 217v6m-8 0h16"/>
   </g>
   <g font-family="Segoe UI, Helvetica, Arial, sans-serif" font-size="18" text-anchor="middle" fill="#c1c6d0">
     <g font-size="21" font-weight="600" fill="#f5f5f7">

@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 288 162">
+  <defs>
+    <linearGradient id="sky" x2=".1" y2="1">
+      <stop stop-color="#0059d5"/><stop offset=".48" stop-color="#53baff"/>
+      <stop offset=".73" stop-color="#ffdcc6"/><stop offset="1" stop-color="#ffad83"/>
+    </linearGradient>
+    <linearGradient id="ridge" x2=".2" y2="1">
+      <stop stop-color="#488bff"/><stop offset="1" stop-color="#0045ba"/>
+    </linearGradient>
+  </defs>
+<g id="peaks">
+      <rect width="288" height="162" fill="url(#sky)"/>
+      <circle cx="188" cy="85" r="31" fill="#ffeed5" opacity=".2"/>
+      <circle cx="188" cy="85" r="22" fill="#fff6de"/>
+      <path fill="#708ce9" d="M0 73 55 94 85 76 157 111 210 93 252 65 288 90V162H0Z"/>
+      <path fill="url(#ridge)" d="M0 87 55 57 87 81 97 78 146 109 179 119 227 100 288 74V162H0Z"/>
+      <path fill="#1056ce" d="m55 57 18 34 28 9 18 21 60-2-33-10-49-31-10 3Z"/>
+      <path fill="#0b388d" d="M0 102 27 89 95 122 162 139 212 117 255 91 288 87V162H0Z"/>
+      <path fill="#05245f" d="M0 114 77 140 175 152 243 125 288 105V162H0Z"/>
+    </g>
+</svg>

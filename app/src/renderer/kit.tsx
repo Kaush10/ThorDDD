@@ -197,67 +197,20 @@ export function Button({
   );
 }
 
-export function StatusPill({
-  label = 'Ayn Thor · Ready',
+export function Status({
+  label,
   tone = 'green',
   live = false,
-  filled = true,
-  style,
 }: {
-  label?: string;
+  label: string;
   tone?: 'green' | 'amber' | 'red' | 'accent' | 'neutral';
   live?: boolean;
-  filled?: boolean;
-} & { style?: React.CSSProperties }) {
-  const tones = {
-    green: { fg: 'var(--green)', dot: 'var(--green-dot)', bg: 'var(--green-bg)' },
-    amber: { fg: 'var(--amber)', dot: 'var(--amber-dot)', bg: 'var(--amber-bg)' },
-    red: { fg: 'var(--red)', dot: 'var(--red-dot)', bg: 'var(--red-bg)' },
-    accent: { fg: 'var(--accent-text)', dot: 'var(--accent)', bg: 'var(--accent-soft)' },
-    neutral: { fg: 'var(--text-secondary)', dot: 'var(--text-tertiary)', bg: 'var(--recessed)' },
-  };
-  const c = tones[tone];
+}) {
+  const color = tone === 'neutral' ? 'text-secondary' : tone === 'accent' ? 'accent-text' : tone;
   return (
-    <div
-      style={{
-        display: 'flex',
-        alignItems: 'center',
-        gap: 7,
-        flexShrink: 0,
-        height: 24,
-        paddingLeft: filled ? 10 : 0,
-        paddingRight: filled ? 11 : 0,
-        borderRadius: 'var(--radius-pill)',
-        background: filled ? c.bg : 'transparent',
-        ...style,
-      }}
-    >
-      <div
-        className={live ? 'live' : undefined}
-        style={
-          {
-            width: 7,
-            height: 7,
-            flexShrink: 0,
-            borderRadius: 'var(--radius-pill)',
-            background: c.dot,
-            boxShadow: live ? `0 0 0 3px ${c.bg}` : 'none',
-            '--halo': c.bg,
-          } as React.CSSProperties
-        }
-      />
-      <span
-        style={{
-          fontFamily: 'var(--font-ui)',
-          fontSize: 12,
-          lineHeight: '16px',
-          fontWeight: 600,
-          color: c.fg,
-          whiteSpace: 'nowrap',
-        }}
-      >
-        {label}
-      </span>
+    <div className="row status" role="status" style={{ color: `var(--${color})` }}>
+      <i className={live ? 'live' : undefined} />
+      {label}
     </div>
   );
 }
