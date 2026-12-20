@@ -5,10 +5,13 @@ if ([string]::IsNullOrWhiteSpace($configPath) -or -not (Test-Path -LiteralPath $
     exit 0
 }
 
+$displayBounds = @{
+    'BOTTOM_WIDTH'   = 320, 3840
+    'BOTTOM_HEIGHT'  = 320, 3840
+    'BOTTOM_DENSITY' = 100, 640
+}
+
 $validators = @{
-    'BOTTOM_WIDTH'      = '^[1-9][0-9]*$'
-    'BOTTOM_HEIGHT'     = '^[1-9][0-9]*$'
-    'BOTTOM_DENSITY'    = '^[1-9][0-9]*$'
     'TOP_BITRATE'       = '^[1-9][0-9]*[KMGkmg]?$'
     'BOTTOM_BITRATE'    = '^[1-9][0-9]*[KMGkmg]?$'
     'AUDIO_CODEC'       = '^[A-Za-z0-9_-]+$'
@@ -36,7 +39,7 @@ foreach ($rawLine in [System.IO.File]::ReadLines($configPath)) {
     $key = $line.Substring(0, $eqIdx).Trim()
     $val = $line.Substring($eqIdx + 1).Trim()
 
-    if (-not $validators.ContainsKey($key)) {
+    if (-not $displayBounds.ContainsKey($key) -and -not $validators.ContainsKey($key)) {
         [Console]::Error.WriteLine("[WARN] config/settings.txt line ${lineNum}: ignoring unknown or disallowed setting '$key'.")
         continue
     }
@@ -46,7 +49,18 @@ foreach ($rawLine in [System.IO.File]::ReadLines($configPath)) {
         continue
     }
 
-    if ($val -notmatch $validators[$key]) {
+    if ($displayBounds.ContainsKey($key)) {
+        $min, $max = $displayBounds[$key]
+        $number = 0
+        $valid = $val -match '^[1-9][0-9]*$' -and [int]::TryParse(
+            $val, [Globalization.NumberStyles]::None,
+            [Globalization.CultureInfo]::InvariantCulture, [ref]$number
+        ) -and $number -ge $min -and $number -le $max
+        if (-not $valid) {
+            [Console]::Error.WriteLine("[WARN] config/settings.txt line ${lineNum}: invalid value for '$key' (expected $min-$max); ignoring entry.")
+            continue
+        }
+    } elseif ($val -notmatch $validators[$key]) {
         [Console]::Error.WriteLine("[WARN] config/settings.txt line ${lineNum}: invalid value for '$key'; keeping default.")
         continue
     }
