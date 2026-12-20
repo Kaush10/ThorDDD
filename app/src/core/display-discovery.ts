@@ -265,7 +265,6 @@ export class DisplayDiscoveryService {
     settings: ThorSettings,
     signal?: AbortSignal,
   ): Promise<AndroidDisplayInfo> {
-    // Tier 1: Manual override
     if (settings.display.bottomDisplayIdMode === 'manual') {
       const overrideId = settings.display.bottomDisplayIdOverride;
       this.logger?.info('adb', `Using manual secondary display override ID ${overrideId}`, {
@@ -287,7 +286,8 @@ export class DisplayDiscoveryService {
       throw new SleepAbortedError('Display discovery aborted');
     }
 
-    // Tier 2: dumpsys display
+    // Tier 1: dumpsys display
+    const excludedIds = new Set<number>();
     const dumpsysRes = await this.adb.dumpsysDisplay(serial, signal);
     if (signal?.aborted) {
       throw new SleepAbortedError('Display discovery aborted');
@@ -302,9 +302,14 @@ export class DisplayDiscoveryService {
         });
         return selected;
       }
+
+      // Every parsed display was ineligible. scrcpy omits the type and default flag.
+      for (const display of parsed) {
+        excludedIds.add(display.id);
+      }
     }
 
-    // Tier 3: scrcpy --list-displays
+    // Tier 2: scrcpy --list-displays
     const scrcpyRes = await this.runner.exec(
       this.tools.scrcpyPath,
       [`--serial=${serial}`, '--list-displays'],
@@ -320,7 +325,7 @@ export class DisplayDiscoveryService {
     }
     if (scrcpyRes.exitCode === 0 && !scrcpyRes.timedOut) {
       const combined = `${scrcpyRes.stdout}\n${scrcpyRes.stderr}`;
-      const parsed = parseScrcpyListDisplays(combined);
+      const parsed = parseScrcpyListDisplays(combined).filter((d) => !excludedIds.has(d.id));
       const selected = selectSecondaryDisplay(parsed);
       if (selected) {
         this.logger?.info(
@@ -332,7 +337,12 @@ export class DisplayDiscoveryService {
       }
     }
 
-    // Tier 4: Deterministic fallback to Display 4
+    if (excludedIds.has(DEFAULT_FALLBACK_DISPLAY_ID)) {
+      throw new Error(
+        `No eligible secondary display found. dumpsys marked fallback ID ${DEFAULT_FALLBACK_DISPLAY_ID} as virtual or default.`,
+      );
+    }
+
     this.logger?.info(
       'adb',
       `Secondary display auto-discovery fell back to default ID ${DEFAULT_FALLBACK_DISPLAY_ID}`,
