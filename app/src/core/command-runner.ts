@@ -81,10 +81,13 @@ export class NodeCommandRunner implements CommandRunner {
           encoding: 'utf8',
         },
         (error, stdout, stderr) => {
+          // VirtualDesktop returns desktop indices as exit codes. Node's "Command failed"
+          // message is only useful when the process couldn't return an exit code.
+          const exitCode = !error ? 0 : typeof error.code === 'number' ? error.code : null;
           resolve({
-            exitCode: !error ? 0 : typeof error.code === 'number' ? error.code : null,
+            exitCode,
             stdout,
-            stderr: stderr || error?.message || '',
+            stderr: exitCode === null ? stderr || error?.message || '' : stderr,
             timedOut: Boolean(error?.killed && options?.timeoutMs && !options?.signal?.aborted),
           });
         },

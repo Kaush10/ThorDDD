@@ -60,7 +60,10 @@ export function parseCurrentDesktopResult(result: ExecResult): { ok: boolean; in
   if (result.timedOut || result.exitCode === null || result.exitCode < 0) {
     return { ok: false, index: 0 };
   }
-  if (VD_ERROR_PATTERN.test(result.stderr) || hasStdoutError(result.stdout)) {
+  // Only interpret a nonzero exit as a desktop index when the helper reported no error.
+  const stderrError =
+    result.exitCode === 0 ? VD_ERROR_PATTERN.test(result.stderr) : result.stderr.trim().length > 0;
+  if (stderrError || hasStdoutError(result.stdout)) {
     return { ok: false, index: 0 };
   }
   const match = /desktop\s+number\s+(\d+)/i.exec(result.stdout);
