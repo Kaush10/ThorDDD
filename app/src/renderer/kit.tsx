@@ -552,7 +552,6 @@ export function PrefRow({
         paddingLeft: 16,
         paddingRight: 16,
         boxSizing: 'border-box',
-        opacity: disabled ? 0.4 : 1,
         ...style,
       }}
     >
@@ -597,7 +596,12 @@ export function PrefRow({
           </span>
         )}
       </div>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>{trailing}</div>
+      <div
+        inert={disabled}
+        style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0, opacity: disabled ? 0.4 : 1 }}
+      >
+        {trailing}
+      </div>
     </div>
   );
 }
@@ -676,7 +680,10 @@ export function ValueControl({
             defaultValue={label}
             onBlur={(e) => {
               const input = e.currentTarget;
-              if (input.value !== label && /^\d+$/.test(input.value)) onChange?.(input.value);
+              // Making a focused field inert also blurs it. Discard that edit.
+              if (input.value !== label && /^\d+$/.test(input.value) && !input.closest('[inert]')) {
+                onChange?.(input.value);
+              }
               input.value = label;
             }}
             onKeyDown={(e) => {
