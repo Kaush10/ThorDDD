@@ -120,10 +120,11 @@ export function sanitizeSettings(raw: unknown): ThorSettings {
       ? rawDisplay.mappingMode
       : defaults.display.mappingMode;
 
-  const bottomDisplayIdMode =
-    rawDisplay.bottomDisplayIdMode === 'manual' || rawDisplay.bottomDisplayIdMode === 'auto'
-      ? rawDisplay.bottomDisplayIdMode
-      : defaults.display.bottomDisplayIdMode;
+  // Display 0 is the top screen. Clamping an invalid ID could target a different display.
+  const { bottomDisplayIdOverride: bottomId = defaults.display.bottomDisplayIdOverride } =
+    rawDisplay;
+  const validBottomId =
+    typeof bottomId === 'number' && Number.isInteger(bottomId) && bottomId >= 1 && bottomId <= 64;
 
   const videoCodec =
     typeof rawStream.videoCodec === 'string' &&
@@ -200,13 +201,11 @@ export function sanitizeSettings(raw: unknown): ThorSettings {
         rawDisplay.useManualCoordinates,
         defaults.display.useManualCoordinates,
       ),
-      bottomDisplayIdMode,
-      bottomDisplayIdOverride: clampInt(
-        rawDisplay.bottomDisplayIdOverride,
-        defaults.display.bottomDisplayIdOverride,
-        0,
-        64,
-      ),
+      bottomDisplayIdMode:
+        validBottomId && rawDisplay.bottomDisplayIdMode === 'manual'
+          ? 'manual'
+          : defaults.display.bottomDisplayIdMode,
+      bottomDisplayIdOverride: validBottomId ? bottomId : defaults.display.bottomDisplayIdOverride,
       bottomWidth: clampInt(rawDisplay.bottomWidth, defaults.display.bottomWidth, 320, 3840),
       bottomHeight: clampInt(rawDisplay.bottomHeight, defaults.display.bottomHeight, 320, 3840),
       bottomDensity: clampInt(rawDisplay.bottomDensity, defaults.display.bottomDensity, 100, 640),
