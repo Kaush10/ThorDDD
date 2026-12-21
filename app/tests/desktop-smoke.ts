@@ -10,18 +10,24 @@ import {
 } from '../src/core';
 import { commands } from '../src/main/commands';
 import { registerIPC } from '../src/main/ipc';
+import type { Commands } from '../src/shared';
 
 async function smoke() {
   const fs = new InMemoryFileSystem();
   const clock = new FakeClock({ instantSleep: true });
   const runner = new FakeCommandRunner();
   fs.seedValidToolBinDir('bin');
+  const first = 'THOR-01A9F2';
+  const second = 'THOR-02B7C4';
+  let attached = [first];
   let status = 'unauthorized';
   runner.onExec(
     (c) => c.args[0] === 'devices',
     () => ({
       exitCode: 0,
-      stdout: 'List of devices attached\nTHOR-01A9F2 ' + status + ' model:Ayn_Thor device:thor\n',
+      stdout:
+        'List of devices attached\n' +
+        attached.map((serial) => `${serial} ${status} model:Ayn_Thor device:thor\n`).join(''),
     }),
   );
   const engine = new ThorEngine({
@@ -58,7 +64,7 @@ async function smoke() {
   page.on('preload-error', (_e, _path, err) => errors.push(err.message));
   const renderer = resolve('dist-renderer/index.html');
   let copied = '';
-  const handlers = commands(engine, {
+  const base = commands(engine, {
     theme: () => 'light',
     version: 'test',
     settings: (s) => page.send('thor:onSettingsChange', s),
@@ -67,6 +73,21 @@ async function smoke() {
     },
     help: async () => {},
   });
+  // Holds a device switch in flight, as a slow main process would.
+  let switchGate = Promise.resolve();
+  let finishSwitch = () => {};
+  const holdSwitch = () => {
+    switchGate = new Promise((resolve) => {
+      finishSwitch = resolve;
+    });
+  };
+  const handlers: Commands = {
+    ...base,
+    selectDevice: async (serial) => {
+      await switchGate;
+      return base.selectDevice(serial);
+    },
+  };
   registerIPC(win, renderer, handlers, () => false);
   engine.onStateChange((s) => page.send('thor:onStateChange', s));
   await win.loadFile(renderer);
@@ -105,6 +126,79 @@ async function smoke() {
   await board('active');
   await click('End Session');
   await board('ready');
+
+  const start =
+    "[...document.querySelectorAll('button')].find(b=>b.textContent==='Start Dual-Screen')";
+  const group = "document.querySelector('[role=radiogroup]')";
+  const serialLine = () => run("document.querySelector('.session code').textContent");
+  const options = () =>
+    run(
+      `[...${group}.querySelectorAll('label')].map(l=>[l.querySelector('strong').textContent,l.querySelector('code').textContent,l.querySelector('input').checked])`,
+    );
+  const selected = () => {
+    const snapshot = engine.getSnapshot();
+    return snapshot.state === 'Connecting' ? snapshot.device.serial : snapshot.state;
+  };
+  // Every serial that a device command was sent to since `mark`.
+  const targeted = (mark: number) => {
+    const serials = runner.calls.slice(mark).flatMap((c) => {
+      const flag = c.args.find((a) => a.startsWith('--serial='));
+      return c.args[0] === '-s' ? [c.args[1]] : flag ? [flag.slice('--serial='.length)] : [];
+    });
+    return [...new Set(serials)];
+  };
+
+  // One authorized device keeps the plain serial line.
+  assert.equal(await run(`${group}===null`), true);
+  assert.equal(await serialLine(), first);
+
+  // A second authorized Thor turns that line into a choice that shows the engine's selection.
+  attached = [first, second];
+  await engine.pollDevicesOnce();
+  await waitFor(`${group}?.querySelectorAll('input').length===2`);
+  assert.deepEqual(await options(), [
+    ['Ayn Thor', first, true],
+    ['Ayn Thor', second, false],
+  ]);
+
+  // Arrow Down picks the second Thor. Start stays disabled until the engine confirms the switch.
+  holdSwitch();
+  page.focus();
+  await run(`${group}.querySelector(':checked').focus()`);
+  page.sendInputEvent({ type: 'keyDown', keyCode: 'Down' });
+  page.sendInputEvent({ type: 'keyUp', keyCode: 'Down' });
+  await waitFor(
+    `${group}.querySelector('label:has(:checked)').title==='${second}'&&${start}.disabled`,
+  );
+  assert.equal(selected(), first);
+  finishSwitch();
+  await waitFor(`!${start}.disabled`);
+  assert.equal(selected(), second);
+  let mark = runner.calls.length;
+  await click('Start Dual-Screen');
+  await board('active');
+  assert.deepEqual(targeted(mark), [second]);
+  await click('End Session');
+  await board('ready');
+
+  // Unplug before Start: the picked Thor leaves while its switch is still in flight.
+  console.log('Expected below: one "Unknown device" handler error for the unplugged Thor.');
+  holdSwitch();
+  await run(`${group}.querySelector('input:not(:checked)').click()`);
+  await waitFor(`${start}.disabled`);
+  attached = [second];
+  await engine.pollDevicesOnce();
+  await waitFor(`${group}===null`);
+  finishSwitch();
+  await waitFor(`!${start}.disabled`);
+  assert.equal(await serialLine(), second);
+  mark = runner.calls.length;
+  await click('Start Dual-Screen');
+  await board('active');
+  assert.deepEqual(targeted(mark), [second]);
+  await click('End Session');
+  await board('ready');
+
   await click('Diagnostics');
   await board('diagnostics');
   await click('Copy Diagnostics');
@@ -114,7 +208,7 @@ async function smoke() {
   assert.deepEqual(errors, []);
   await engine.shutdown();
   console.log(
-    'Sandboxed Electron smoke passed: onboarding, preset, dock, teardown, diagnostics. No renderer errors.',
+    'Sandboxed Electron smoke passed: onboarding, preset, dock, device choice, teardown, diagnostics. No renderer errors.',
   );
 }
 app.disableHardwareAcceleration();

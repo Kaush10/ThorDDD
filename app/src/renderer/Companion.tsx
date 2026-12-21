@@ -3,6 +3,7 @@ import { elapsed } from '../shared';
 import { Button, PrefRow, Status, Surface, Toggle, ValueControl } from './kit';
 import { ThorPlate } from './ThorPlate';
 import {
+  dockChoice,
   presets,
   recoveryBannerKey,
   resolution,
@@ -40,6 +41,8 @@ export function Companion({ ui }: { ui: UI }) {
     isDemoMode: demo,
   } = ui;
   const [dismissedKey, setDismissedKey] = useState<string | null>(null);
+  const [switchingTo, setSwitchingTo] = useState<string | null>(null);
+  const switchRequest = useRef(0);
   const retrying = useRef(false);
   const waiting = board === 'waiting';
   const ready = board === 'ready';
@@ -64,12 +67,24 @@ export function Companion({ ui }: { ui: UI }) {
     `${v.operatingRateFps} Hz · ${rate?.topMbps ?? v.topBitrateMbps} Mbps`,
     `${d.bottomDensity} dpi · ${rate?.bottomMbps ?? v.bottomBitrateMbps} Mbps`,
   ];
+  const choice = dockChoice(s, general.autoDockOnConnect, switchingTo);
   const retry = () => {
     if (demo) {
       go('ready');
       return;
     }
     void runCompanionRetry(s, window.thorddd, retrying);
+  };
+  const choose = async (serial: string) => {
+    const request = ++switchRequest.current;
+    setSwitchingTo(serial);
+    try {
+      await window.thorddd?.selectDevice(serial);
+    } catch {
+      // The device left before the engine selected it. The live snapshot shows what remains.
+    } finally {
+      if (switchRequest.current === request) setSwitchingTo(null);
+    }
   };
   return (
     <main className="column">
@@ -134,6 +149,26 @@ export function Companion({ ui }: { ui: UI }) {
                   </h1>
                   {running ? (
                     <p>Keep your Ayn Thor connected.</p>
+                  ) : choice ? (
+                    <div
+                      role="radiogroup"
+                      aria-label="Device to dock"
+                      aria-busy={switchingTo !== null}
+                      className="column choice"
+                    >
+                      {choice.options.map(({ serial, name }) => (
+                        <label key={serial} className="row" title={serial}>
+                          <input
+                            type="radio"
+                            name="dock-device"
+                            checked={serial === choice.selected}
+                            onChange={() => void choose(serial)}
+                          />
+                          <strong>{name}</strong>
+                          <code>{serial}</code>
+                        </label>
+                      ))}
+                    </div>
                   ) : ready ? (
                     <code>{device?.serial}</code>
                   ) : (
@@ -222,6 +257,7 @@ export function Companion({ ui }: { ui: UI }) {
                   disabled={
                     !ready ||
                     running ||
+                    switchingTo !== null ||
                     (s.state === 'Connecting' && s.pendingRecovery?.pendingAndroidRestore)
                   }
                   style={{ width: '100%' }}

@@ -207,6 +207,27 @@ export function companionBoard(snapshot: EngineSnapshot): Board {
       return 'waiting';
   }
 }
+/**
+ * The ready board's dock choice, present only when Start could dock one of several authorized
+ * devices. `switchingTo` is a pick the engine has not confirmed yet. It is shown only while
+ * that device is still connected.
+ */
+export function dockChoice(
+  snapshot: EngineSnapshot,
+  autoDock: boolean,
+  switchingTo: string | null,
+): { options: { serial: string; name: string }[]; selected: string } | null {
+  if (snapshot.state !== 'Connecting' || autoDock) return null;
+  const options = snapshot.devices
+    .filter((d) => d.status === 'device')
+    .map(({ serial, model, isLikelyThor }) => ({
+      serial,
+      name: model?.replaceAll('_', ' ') ?? (isLikelyThor ? 'Ayn Thor' : 'Android device'),
+    }));
+  if (options.length < 2) return null;
+  const picked = options.find((o) => o.serial === switchingTo);
+  return { options, selected: picked?.serial ?? snapshot.device.serial };
+}
 export type UI = AppBootstrapPayload & {
   board: Board;
   go: (board: Board) => void;

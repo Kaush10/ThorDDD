@@ -510,6 +510,77 @@ describe('Session Lifecycle & Chaos Matrix (#21–#28 + Safety Invariants)', () 
     expect(finalJournal.pendingDesktopCleanup).toBe(false);
   });
 
+  it('restores the journaled Thor after a crash while a different connected device stays selected', async () => {
+    const { fs, clock, runner, displayProvider } = createHarness();
+    const otherSerial = 'THOR2026B02';
+
+    const dirtyJournal: SessionJournal = {
+      schemaVersion: 1,
+      sessionId: 'crashed-session-two-devices',
+      dirty: true,
+      pendingAndroidRestore: true,
+      pendingDesktopCleanup: false,
+      deviceSerial: THOR_SERIAL,
+      bottomDisplayId: 4,
+      originalStayOnValue: 0,
+      appliedOverrides: { width: 720, height: 1920, density: 200 },
+      scrcpyPids: {},
+      virtualDesktop: { enabled: false },
+      createdAt: '2026-12-19T11:00:00.000Z',
+      updatedAt: '2026-12-19T11:01:00.000Z',
+    };
+    fs.seedFile(
+      path.join(DATA_DIR, SESSION_JOURNAL_FILENAME),
+      JSON.stringify(dirtyJournal, null, 2),
+    );
+
+    // adb lists the other Thor first, so it is the device the engine selects.
+    runner.onExec(
+      (c) => c.basename === 'adb.exe' && c.args[0] === 'devices',
+      () => ({
+        exitCode: 0,
+        stdout:
+          'List of devices attached\n' +
+          `${otherSerial} device product:ayn_thor model:Ayn_Thor device:thor transport_id:2\n` +
+          `${THOR_DEVICE_LINE}\n`,
+      }),
+    );
+
+    const engine = new ThorEngine({
+      dataDir: DATA_DIR,
+      fs,
+      clock,
+      runner,
+      displayProvider,
+      toolResolveOptions: { binDirOverride: BIN_DIR },
+      autoStartPolling: false,
+    });
+
+    await engine.start();
+    const ready = await engine.pollDevicesOnce();
+
+    const adbCalls = runner.calls
+      .filter((c) => c.basename === 'adb.exe')
+      .map((c) => c.args.join(' '));
+    expect(adbCalls).toContain(`-s ${THOR_SERIAL} shell wm size reset -d 4`);
+    expect(adbCalls).toContain(`-s ${THOR_SERIAL} shell wm density reset -d 4`);
+    expect(adbCalls).toContain(
+      `-s ${THOR_SERIAL} shell settings put global stay_on_while_plugged_in 0`,
+    );
+    expect(adbCalls.filter((args) => args.startsWith(`-s ${otherSerial} `))).toEqual([]);
+
+    // The restore unlocks Start without moving the selection off the other device.
+    expect(ready).toMatchObject({ state: 'Connecting', device: { serial: otherSerial } });
+    expect(ready).not.toHaveProperty('pendingRecovery');
+    expect(engine.getLastRecoveryNotice()?.kind).toBe('restored-after-crash');
+
+    const finalJournal = JSON.parse(
+      await fs.readFile(path.join(DATA_DIR, SESSION_JOURNAL_FILENAME)),
+    ) as SessionJournal;
+    expect(finalJournal.dirty).toBe(false);
+    expect(finalJournal.pendingAndroidRestore).toBe(false);
+  });
+
   // Chaos Matrix #27
   it('degrades gracefully when VirtualDesktop11-24H2.exe fails with COMException and skips /Remove on teardown', async () => {
     const { fs, clock, runner, displayProvider } = createHarness();
@@ -675,6 +746,45 @@ describe('Session Lifecycle & Chaos Matrix (#21–#28 + Safety Invariants)', () 
     expect(engine.getSnapshot().state).toBe('ActiveSession');
     await engine.shutdown();
     expect(runner.spawned.every((p) => !p.alive)).toBe(true);
+  });
+
+  it('keeps the bundled-tools error after Emergency Restore runs with scrcpy.exe missing', async () => {
+    const { clock, runner, displayProvider } = createHarness();
+    const fs = new InMemoryFileSystem();
+    fs.seedValidToolBinDir(BIN_DIR, { omit: ['scrcpy.exe'] });
+
+    runner.onExec(
+      (c) => c.basename === 'adb.exe' && c.args[0] === 'devices',
+      () => ({ exitCode: 0, stdout: `List of devices attached\n${THOR_DEVICE_LINE}\n` }),
+    );
+
+    const engine = new ThorEngine({
+      dataDir: DATA_DIR,
+      fs,
+      clock,
+      runner,
+      displayProvider,
+      toolResolveOptions: { binDirOverride: BIN_DIR },
+      autoStartPolling: false,
+    });
+
+    expect(await engine.start()).toMatchObject({
+      state: 'Error',
+      error: { code: 'TOOLS_MISSING' },
+    });
+
+    const restored = await engine.emergencyRestore();
+
+    // adb.exe is intact, so the Thor is still reset.
+    expect(runner.calls.map((c) => c.args.join(' '))).toContain(
+      `-s ${THOR_SERIAL} shell wm size reset -d 4`,
+    );
+    // Start needs scrcpy.exe, so the engine must not report a ready device.
+    expect(restored).toMatchObject({
+      state: 'Error',
+      error: { code: 'TOOLS_MISSING' },
+      toolHealth: { ok: false },
+    });
   });
 
   it('escalates to verified taskkill /PID after SIGTERM timeout while leaving unrelated scrcpy PIDs untouched', async () => {
