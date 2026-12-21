@@ -748,6 +748,45 @@ describe('Session Lifecycle & Chaos Matrix (#21–#28 + Safety Invariants)', () 
     expect(runner.spawned.every((p) => !p.alive)).toBe(true);
   });
 
+  it('keeps the bundled-tools error after Emergency Restore runs with scrcpy.exe missing', async () => {
+    const { clock, runner, displayProvider } = createHarness();
+    const fs = new InMemoryFileSystem();
+    fs.seedValidToolBinDir(BIN_DIR, { omit: ['scrcpy.exe'] });
+
+    runner.onExec(
+      (c) => c.basename === 'adb.exe' && c.args[0] === 'devices',
+      () => ({ exitCode: 0, stdout: `List of devices attached\n${THOR_DEVICE_LINE}\n` }),
+    );
+
+    const engine = new ThorEngine({
+      dataDir: DATA_DIR,
+      fs,
+      clock,
+      runner,
+      displayProvider,
+      toolResolveOptions: { binDirOverride: BIN_DIR },
+      autoStartPolling: false,
+    });
+
+    expect(await engine.start()).toMatchObject({
+      state: 'Error',
+      error: { code: 'TOOLS_MISSING' },
+    });
+
+    const restored = await engine.emergencyRestore();
+
+    // adb.exe is intact, so the Thor is still reset.
+    expect(runner.calls.map((c) => c.args.join(' '))).toContain(
+      `-s ${THOR_SERIAL} shell wm size reset -d 4`,
+    );
+    // Start needs scrcpy.exe, so the engine must not report a ready device.
+    expect(restored).toMatchObject({
+      state: 'Error',
+      error: { code: 'TOOLS_MISSING' },
+      toolHealth: { ok: false },
+    });
+  });
+
   it('escalates to verified taskkill /PID after SIGTERM timeout while leaving unrelated scrcpy PIDs untouched', async () => {
     const { fs, clock, runner, displayProvider } = createHarness();
 
