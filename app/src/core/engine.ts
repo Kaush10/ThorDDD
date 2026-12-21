@@ -424,13 +424,13 @@ export class ThorEngine {
 
     this.commitSelection(preferred, devices);
     if (preferred.status === 'device' && !this.isShutdown && this.snapshot.state === 'Connecting') {
-      // Check deferred Android restore before allowing normal docking
+      // A deferred Android restore targets the journaled device, whichever device is selected.
+      const pending = this.pendingRecovery;
       if (
-        this.pendingRecovery?.pendingAndroidRestore &&
-        (this.pendingRecovery.deviceSerial === '' ||
-          this.pendingRecovery.deviceSerial === preferred.serial)
+        pending?.pendingAndroidRestore &&
+        devices.some((d) => d.serial === pending.deviceSerial && d.status === 'device')
       ) {
-        return this.runCleanup({ reason: 'crash-recovery', targetSerial: preferred.serial });
+        return this.runCleanup({ reason: 'crash-recovery', targetSerial: pending.deviceSerial });
       }
 
       // Check opt-in auto-dock with anti-bounce latch (Invariant #7)
