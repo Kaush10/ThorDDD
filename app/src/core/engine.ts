@@ -927,9 +927,14 @@ export class ThorEngine {
       }
     }
 
+    // Only a tool recheck may clear a bundled-tools error, so the restore returns to it.
+    const toolsError =
+      this.snapshot.state === 'Error' && !this.toolHealth?.ok ? this.snapshot.error : undefined;
+
     return this.runCleanup({
       reason: 'emergency-restore',
       suppressAutoDock: true,
+      postCleanupError: toolsError,
     });
   }
 
