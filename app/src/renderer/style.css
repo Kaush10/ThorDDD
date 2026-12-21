@@ -244,6 +244,52 @@ time {
 [data-board='waiting'] .targets {
   padding: 10px 0 14px;
 }
+/* The heading block shrinks to its text. The choice needs the full row to truncate a serial. */
+.start > :has(> .choice) {
+  align-self: stretch;
+}
+.choice {
+  margin: 4px -6px 0 -4px;
+}
+.choice label {
+  height: 26px;
+  gap: 10px;
+  padding-inline: 6px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+.choice label:has(:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.choice input {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  border: 1.5px solid var(--text-tertiary);
+  border-radius: 50%;
+  outline: 0;
+  cursor: pointer;
+}
+.choice input:checked {
+  border: 5px solid var(--accent);
+  background: var(--on-accent);
+}
+.choice :is(strong, code) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.choice strong {
+  flex: none;
+  max-width: 60%;
+}
+.choice code {
+  flex: 1;
+  min-width: 0;
+  text-align: right;
+}
 .recovery {
   margin: 14px 0 22px;
   color: var(--text-primary);

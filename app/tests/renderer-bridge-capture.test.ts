@@ -9,6 +9,7 @@ import type { BrowserWindow, IpcRenderer } from 'electron';
 import { createDefaultSettings } from '../src/core';
 import type {
   AppBootstrapPayload,
+  DeviceInfo,
   EngineSnapshot,
   LogEntry,
   SessionJournal,
@@ -22,6 +23,7 @@ import { Preferences } from '../src/renderer/Preferences';
 import { Diagnostics } from '../src/renderer/Screens';
 import { Theme } from '../src/renderer/kit';
 import {
+  dockChoice,
   fixture,
   formatLogTimestamp,
   isScrcpyBrokenFile,
@@ -218,6 +220,46 @@ describe('screen pairing', () => {
     expect(renderToStaticMarkup(createElement(Companion, { ui }))).toMatch(
       /Monitor 1.*Top screen.*Monitor 2.*Bottom screen/,
     );
+  });
+});
+
+describe('dock choice', () => {
+  const ready = fixture('ready', 'light', createDefaultSettings()).snapshot as Extract<
+    EngineSnapshot,
+    { state: 'Connecting' }
+  >;
+  const thorA: DeviceInfo = {
+    serial: 'THOR-A',
+    status: 'device',
+    model: 'Ayn_Thor',
+    isLikelyThor: true,
+  };
+  const thorB: DeviceInfo = { serial: 'THOR-B', status: 'device', isLikelyThor: true };
+  const phone: DeviceInfo = { serial: 'PHONE-1', status: 'device', isLikelyThor: false };
+  const connected = (...devices: DeviceInfo[]): EngineSnapshot => ({
+    ...ready,
+    device: thorA,
+    devices,
+  });
+
+  it('is offered only for two or more authorized devices while auto-dock is off', () => {
+    expect(dockChoice(connected(thorA, thorB, phone), false, null)).toEqual({
+      options: [
+        { serial: 'THOR-A', name: 'Ayn Thor' },
+        { serial: 'THOR-B', name: 'Ayn Thor' },
+        { serial: 'PHONE-1', name: 'Android device' },
+      ],
+      selected: 'THOR-A',
+    });
+    expect(
+      dockChoice(connected(thorA, { ...thorB, status: 'unauthorized' }), false, null),
+    ).toBeNull();
+    expect(dockChoice(connected(thorA, thorB), true, null)).toBeNull();
+  });
+
+  it('shows a pending pick only while that device is still connected', () => {
+    expect(dockChoice(connected(thorA, thorB, phone), false, 'THOR-B')?.selected).toBe('THOR-B');
+    expect(dockChoice(connected(thorA, phone), false, 'THOR-B')?.selected).toBe('THOR-A');
   });
 });
 
