@@ -1,46 +1,134 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="960" height="290" viewBox="0 0 960 290" role="img" aria-labelledby="title desc">
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="420" viewBox="0 0 960 420" fill="none" role="img" aria-labelledby="title desc">
   <title id="title">How ThorDDD runs a session</title>
   <desc id="desc">ThorDDD talks to the Ayn Thor over USB using ADB. The Electron app manages a recovery journal and starts one scrcpy process for each landscape screen. The top stream handles audio and gamepad input.</desc>
-  <rect width="960" height="290" rx="22" fill="#17181c"/>
-  <g fill="#23252b" stroke="#41454e">
-    <rect x="32" y="64" width="172" height="162" rx="16"/>
-    <rect x="324" y="32" width="256" height="226" rx="16"/>
-    <rect x="664" y="32" width="264" height="100" rx="16"/>
-    <rect x="664" y="158" width="264" height="100" rx="16"/>
-    <path d="M344 104h216m-216 76h216"/>
-  </g>
-  <g fill="none" stroke="#50aaff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
-    <path d="M205 145h117m-109-7-7 7 7 7m101-14 7 7-7 7"/>
-    <path d="M580 145h26q13 0 13-13V95q0-13 13-13h28m-7-7 7 7-7 7"/>
-    <path d="M606 145q13 0 13 13v37q0 13 13 13h28m-7-7 7 7-7 7"/>
-    <rect x="83" y="89" width="70" height="40" rx="6"/>
-    <rect x="83" y="135" width="70" height="32" rx="6"/>
-    <rect x="101" y="141" width="34" height="20" rx="2"/>
-    <path d="M89 151h6m-3-3v6m50-1h.5m4-5h.5"/>
-    <rect x="686" y="67" width="38" height="24" rx="3"/>
-    <path d="M705 91v6m-8 0h16"/>
-    <rect x="686" y="193" width="38" height="24" rx="3"/>
-    <path d="M705 217v6m-8 0h16"/>
-  </g>
-  <g font-family="Segoe UI, Helvetica, Arial, sans-serif" font-size="18" text-anchor="middle" fill="#c1c6d0">
-    <g font-size="21" font-weight="600" fill="#f5f5f7">
-      <text x="118" y="202">Ayn Thor</text>
-      <text x="452" y="62">ThorDDD</text>
-      <g text-anchor="start">
-        <text x="744" y="78">Top screen</text>
-        <text x="744" y="204">Bottom screen</text>
+  <style>
+    svg {
+      --paper: #111317;
+      --recess: #1A1E26;
+      --rule: #272B33;
+      --ink: #F2F1EC;
+      --detail: #A3A5AB;
+      --stand: #454A55;
+    }
+  </style>
+  <style>
+    .display { font-family: Georgia, 'Times New Roman', serif; letter-spacing: -.02em; fill: var(--ink) }
+    .body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif; fill: var(--detail) }
+    .mono { font-family: ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace; fill: var(--detail) }
+  </style>
+  <defs>
+    <linearGradient id="shell" x2=".25" y2="1">
+      <stop stop-color="#393B43"/><stop offset="1" stop-color="#14151A"/>
+    </linearGradient>
+    <linearGradient id="sky" x2=".1" y2="1">
+      <stop stop-color="#0059d5"/><stop offset=".48" stop-color="#53baff"/>
+      <stop offset=".73" stop-color="#ffdcc6"/><stop offset="1" stop-color="#ffad83"/>
+    </linearGradient>
+    <linearGradient id="ridge" x2=".2" y2="1">
+      <stop stop-color="#488bff"/><stop offset="1" stop-color="#0045ba"/>
+    </linearGradient>
+    <linearGradient id="water" x2=".1" y2="1">
+      <stop stop-color="#77dfff"/><stop offset="1" stop-color="#0879fb"/>
+    </linearGradient>
+    <clipPath id="glass"><rect width="288" height="162" rx="8"/></clipPath>
+    <g id="peaks">
+      <rect width="288" height="162" fill="url(#sky)"/>
+      <circle cx="188" cy="85" r="31" fill="#ffeed5" opacity=".2"/>
+      <circle cx="188" cy="85" r="22" fill="#fff6de"/>
+      <path fill="#708ce9" d="M0 73 55 94 85 76 157 111 210 93 252 65 288 90V162H0Z"/>
+      <path fill="url(#ridge)" d="M0 87 55 57 87 81 97 78 146 109 179 119 227 100 288 74V162H0Z"/>
+      <path fill="#1056ce" d="m55 57 18 34 28 9 18 21 60-2-33-10-49-31-10 3Z"/>
+      <path fill="#0b388d" d="M0 102 27 89 95 122 162 139 212 117 255 91 288 87V162H0Z"/>
+      <path fill="#05245f" d="M0 114 77 140 175 152 243 125 288 105V162H0Z"/>
+    </g>
+    <g id="valley">
+      <rect width="288" height="162" fill="url(#sky)"/>
+      <path fill="#708ce9" d="M0 30 32 44 74 35 153 68 222 35 254 52 288 44V162H0Z"/>
+      <path fill="url(#ridge)" d="M0 34 52 63 72 58 139 83 188 70 241 44 288 31V162H0Z"/>
+      <path fill="#1056ce" d="M0 54 98 85 159 90 227 76 288 49V162H0Z"/>
+      <path fill="#0b388d" d="M0 72 79 97 147 101 213 90 288 68V162H0Z"/>
+      <path fill="#05245f" d="M0 112 63 118 159 111 225 108 288 89V162H0Z"/>
+      <path fill="url(#water)" d="M152 87C83 99 190 94 180 105S69 119 219 162H73C-36 118 146 111 160 106S75 99 152 87Z"/>
+    </g>
+    <g id="stick">
+      <circle r="9.5" fill="#101115" stroke="#545761"/>
+      <circle r="5.5" fill="#25272D" stroke="#41444C"/>
+    </g>
+    <!-- 164 x 170: lid, hinge, deck -->
+    <g id="thor">
+      <path fill="#101115" d="M18 96h128v8H18z"/>
+      <g fill="url(#shell)" stroke="#656873">
+        <rect x=".5" y=".5" width="163" height="97" rx="10"/>
+        <path d="M8.5 102.5h147a8 8 0 0 1 8 8v44a15 15 0 0 1-15 15h-133a15 15 0 0 1-15-15v-44a8 8 0 0 1 8-8Z"/>
+      </g>
+      <g fill="#101115">
+        <rect x="4.5" y="4.5" width="155" height="89" rx="6"/>
+        <rect x="34.5" y="108.5" width="95" height="55" rx="4"/>
+      </g>
+      <use href="#peaks" clip-path="url(#glass)" transform="translate(6 6.25) scale(.527778)"/>
+      <use href="#valley" clip-path="url(#glass)" transform="translate(36 110.125) scale(.319444)"/>
+      <use href="#stick" x="18" y="122"/>
+      <use href="#stick" x="146" y="150"/>
+      <path fill="#0B0C0F" stroke="#545761" d="M15 141.5h6v5.5h5.5v6h-5.5v5.5h-6v-5.5h-5.5v-6h5.5z"/>
+      <g fill="#0B0C0F" stroke="#656873">
+        <circle cx="146" cy="115.5" r="2.9"/><circle cx="152.5" cy="122" r="2.9"/>
+        <circle cx="146" cy="128.5" r="2.9"/><circle cx="139.5" cy="122" r="2.9"/>
       </g>
     </g>
-    <text x="264" y="127">USB</text>
-    <text x="264" y="176">ADB</text>
-    <text x="452" y="87">React interface</text>
-    <text x="452" y="136" fill="#58aeff" font-weight="600">Electron main process</text>
-    <text x="452" y="161">Starts both streams</text>
-    <text x="452" y="212">Session journal</text>
-    <text x="452" y="237">Records what to restore</text>
-    <g text-anchor="start" font-size="17">
-      <text x="744" y="104">scrcpy · audio &amp; input</text>
-      <text x="744" y="230">scrcpy · no audio</text>
+  </defs>
+
+  <rect x=".75" y=".75" width="958.5" height="418.5" rx="14" fill="var(--paper)" stroke="var(--rule)" stroke-width="1.5"/>
+
+  <!-- ThorDDD: one unit, with the main process as its core -->
+  <rect x="304.5" y="24.5" width="251" height="371" rx="14" fill="var(--recess)" stroke="var(--rule)"/>
+  <rect x="304.5" y="120.5" width="251" height="196" fill="url(#shell)" stroke="#656873"/>
+  <g class="display" font-size="28" text-anchor="middle">
+    <text x="118" y="78">Ayn Thor</text>
+    <text x="430" y="68">ThorDDD</text>
+  </g>
+  <g class="body" font-size="18" text-anchor="middle">
+    <g font-weight="600" style="fill: var(--ink)">
+      <text x="430" y="98">React interface</text>
+      <text x="430" y="350">Session journal</text>
     </g>
+    <text x="430" y="375">Records what to restore</text>
+    <text x="430" y="213" font-size="20" font-weight="600" style="fill: #F2F1EC">Electron main process</text>
+    <text x="430" y="242" style="fill: #B9BBC1">Starts both streams</text>
+  </g>
+
+  <!-- Handheld and its one cable -->
+  <use href="#thor" x="36" y="98"/>
+  <path stroke="var(--ink)" stroke-width="4" d="M118 276v5q0 16 16 16h158"/>
+  <path fill="var(--ink)" d="M113 268h10v11h-10zM290 292h14v10h-14z"/>
+
+  <!-- Two scrcpy streams: the top one also carries input back -->
+  <g stroke="var(--ink)" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M565 144h142m-7-7 7 7-7 7M572 137l-7 7 7 7"/>
+    <path d="M565 297h166m-7-7 7 7-7 7"/>
+  </g>
+  <g class="mono" font-size="16" text-anchor="middle">
+    <text x="212" y="285">USB</text>
+    <text x="212" y="320">ADB</text>
+    <text x="636" y="131">scrcpy</text>
+    <text x="636" y="168">audio &amp; input</text>
+    <text x="648" y="284">scrcpy</text>
+    <text x="648" y="321">no audio</text>
+  </g>
+
+  <!-- Monitors -->
+  <g fill="var(--stand)">
+    <path d="M806 200h20v13h-20zM808 341h16v14h-16z"/>
+    <rect x="782" y="210" width="68" height="5" rx="2"/>
+    <rect x="786" y="354" width="60" height="5" rx="2"/>
+  </g>
+  <g fill="#14151A" stroke="#656873">
+    <rect x="715.5" y="84.5" width="201" height="117" rx="7"/>
+    <rect x="739.5" y="251.5" width="153" height="90" rx="7"/>
+  </g>
+  <use href="#peaks" transform="translate(720 89) scale(.666667)"/>
+  <use href="#valley" transform="translate(744 256) scale(.5)"/>
+  <g class="display" font-size="20" text-anchor="middle">
+    <text x="816" y="68">Top screen</text>
+    <text x="816" y="386">Bottom screen</text>
   </g>
 </svg>
