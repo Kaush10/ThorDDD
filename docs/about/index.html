@@ -4,8 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
-  <meta name="theme-color" content="#F4EFE4" media="(prefers-color-scheme: light)">
-  <meta name="theme-color" content="#161718" media="(prefers-color-scheme: dark)">
+  <meta name="theme-color" content="#fafaf9" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#0f1011" media="(prefers-color-scheme: dark)">
   <title>About ThorDDD | How it works and setup</title>
   <meta name="description" content="How ThorDDD docks both Ayn Thor screens on Windows over USB, quality presets, crash recovery, and setup instructions.">
   <link rel="canonical" href="https://kaushrajesh.com/ThorDDD/about/">
@@ -15,6 +15,7 @@
   <meta property="og:description" content="How ThorDDD docks both Ayn Thor screens on Windows over USB, quality presets, crash recovery, and setup instructions.">
   <meta property="og:image" content="https://kaushrajesh.com/ThorDDD/screenshots/ready-light.png">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 256 256'%3E%3Crect x='12' y='12' width='232' height='232' rx='54' fill='%231c1d21'/%3E%3Crect x='46' y='44' width='164' height='92' rx='14' fill='%23f5f5f7'/%3E%3Crect x='68' y='156' width='120' height='52' rx='12' fill='%23148aff'/%3E%3C/svg%3E">
+  <link rel="preload" href="../fonts/geist.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="../style.css">
   <script>
     try { const t = localStorage.getItem('thorddd-theme'); if (t) document.documentElement.dataset.theme = t; } catch {}
@@ -297,7 +298,18 @@
       <div><dt>Platform</dt><dd>Windows x64</dd></div>
     </dl>
 
-    <section class="highlights wrap" aria-labelledby="highlights-title">
+    <nav class="chapters" aria-label="Chapters">
+      <div class="wrap">
+        <a href="#features">Features</a>
+        <a href="#app">App</a>
+        <a href="#presets">Presets</a>
+        <a href="#how-it-works">How it works</a>
+        <a href="#quick-start">Setup</a>
+      </div>
+      <i aria-hidden="true"></i>
+    </nav>
+
+    <section class="highlights wrap" id="features" aria-labelledby="highlights-title">
       <h2 id="highlights-title">What ThorDDD handles</h2>
       <article class="arrange">
         <svg viewBox="0 0 760 330" aria-hidden="true">
@@ -307,27 +319,27 @@
             <path d="M547 244h16v76h-16zM515 320h80"/>
             <rect x="358" y="22" width="394" height="222" rx="8"/>
           </g>
-          <g class="pane"><path d="M15 13h250v144H15zM49 185h182v106H49zM371 35h200v112H371zM579 35h162v91H579z"/></g>
+          <g class="pane"><path d="M15 13h250v144H15z"/><path d="M49 185h182v106H49z"/><path d="M371 35h200v112H371z"/><path d="M579 35h162v91H579z"/></g>
           <g class="num"><text x="30" y="58">1</text><text x="64" y="230">2</text><text x="386" y="80">1</text><text x="594" y="80">2</text></g>
         </svg>
         <h3>Automatic monitor layout</h3>
         <p>ThorDDD reads your Windows monitor arrangement before starting. Stacked monitors show the top screen above the horizontal bottom screen. A single monitor shows both windows side by side.</p>
       </article>
       <article class="recovery">
-        <ul class="tape" aria-hidden="true">
+        <div class="tape" aria-hidden="true"><ul>
           <li><b>Session journal</b></li>
           <li>Saved restore state</li>
           <li>Size override <span>720 × 1920 px</span></li>
           <li>Display density <span>200 dpi</span></li>
           <li>Dedicated virtual desktop</li>
-        </ul>
+        </ul></div>
         <h3>Crash-safe recovery</h3>
         <p>ThorDDD writes a session journal before it changes any display setting. If the app crashes or the cable disconnects, reopening ThorDDD restores your Windows desktop and Ayn Thor display defaults.</p>
       </article>
       <article class="virtual-desk">
         <svg viewBox="0 0 420 172" aria-hidden="true">
-          <g class="ink"><path class="dash" d="M92 34V7h270v132h-68"/><rect x="8" y="34" width="286" height="132" rx="3"/></g>
-          <g class="pane"><path d="M18 44h140v79H18zM168 44h116v65H168z"/></g>
+          <g class="ink"><rect class="dash" x="92" y="7" width="286" height="132" rx="3"/></g>
+          <g class="front"><rect x="8" y="34" width="286" height="132" rx="3"/><path d="M18 44h140v79H18zM168 44h116v65H168z"/></g>
         </svg>
         <h3>Dedicated virtual desktop</h3>
         <p>ThorDDD opens both scrcpy windows on a separate Windows virtual desktop and returns to your original desktop when the session ends.</p>
@@ -338,7 +350,7 @@
       </article>
     </section>
 
-    <section class="tour flip" data-group="tour" aria-labelledby="tour-title">
+    <section class="tour" id="app" aria-labelledby="tour-title">
       <div class="wrap">
         <h2 id="tour-title">Inside the desktop app</h2>
         <div class="screen">
@@ -372,7 +384,7 @@
       </div>
     </section>
 
-    <section class="bench" data-group="preset" aria-labelledby="presets-title">
+    <section class="bench" id="presets" data-group="preset" aria-labelledby="presets-title">
       <div class="wrap">
         <div class="bench-text">
           <h2 id="presets-title">Quality presets</h2>
