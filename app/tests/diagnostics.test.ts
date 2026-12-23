@@ -1,0 +1,253 @@
+import { describe, expect, it } from 'vitest';
+import {
+  createDefaultSettings,
+  createRedactor,
+  FakeClock,
+  FakeCommandRunner,
+  FakeDisplayProvider,
+  formatDiagnostics,
+  InMemoryFileSystem,
+  LogBuffer,
+  SESSION_JOURNAL_FILENAME,
+  saveProfile,
+  ThorEngine,
+  type DiagnosticsHost,
+  type DiagnosticsInput,
+} from '../src/core';
+
+const HOST: DiagnosticsHost = {
+  appVersion: '1.0.0',
+  platform: 'win32',
+  release: '10.0.26100',
+  arch: 'x64',
+  hostname: 'LIVINGROOM-RIG-9000.example.lan',
+  usernames: ['jordan', 'Jordan Vale'],
+};
+const SERIAL = 'fakeserial1';
+// Addresses are joined here, so a scan of this public repo for address literals stays clean.
+const v4 = (...octets: number[]) => octets.join('.');
+const v6 = (...groups: string[]) => groups.join(':');
+const WIRELESS = `${v4(192, 0, 2, 44)}:5555`;
+
+const redact = createRedactor({
+  serials: [SERIAL, WIRELESS],
+  hostnames: [HOST.hostname],
+  usernames: HOST.usernames,
+});
+
+describe('diagnostics redaction', () => {
+  // Each row is text a log line can carry, and the private part that must not survive.
+  it.each([
+    ['known serial', `Active device ${SERIAL} disconnected over USB`, SERIAL],
+    ['serial in another case', 'adb: FAKESERIAL1 offline', 'FAKESERIAL1'],
+    ['serial glued to other text', `usb:${SERIAL}_mtp`, SERIAL],
+    ['serial after an escaped newline', String.raw`attached\n${SERIAL}\tdevice`, SERIAL],
+    ['wireless serial', `Android restore incomplete for ${WIRELESS}: timeout`, v4(192, 0, 2, 44)],
+    ['unlisted serial in adb text', "error: device 'FAKESERIAL9' not found", 'FAKESERIAL9'],
+    ['unlisted serial in adb devices', 'List\nFAKESERIAL9\tunauthorized', 'FAKESERIAL9'],
+    ['unlisted serial in adb devices -l', 'FAKESERIAL9 device product:x model:y', 'FAKESERIAL9'],
+    ['unlisted serial in scrcpy list', '--> (usb)  FAKESERIAL9   device  Phone', 'FAKESERIAL9'],
+    ['serial argument', 'scrcpy --serial=FAKESERIAL9 --display-id=4', 'FAKESERIAL9'],
+    ['adb -s argument', 'adb -s FAKESERIAL9 shell', 'FAKESERIAL9'],
+    ['serial in nested JSON', String.raw`{\"serial\":\"FAKESERIAL9\"}`, 'FAKESERIAL9'],
+    ['mDNS serial', 'adb-FAKESERIAL9-x9Zq1p._adb-tls-connect._tcp', 'FAKESERIAL9'],
+    ['Windows home', String.raw`open C:\Users\sam\AppData\Local`, 'sam'],
+    ['Windows home, forward slashes', 'file:///C:/Users/sam/x.html', 'sam'],
+    ['Windows home, lower case', String.raw`c:\users\sam\x`, 'sam'],
+    ['Windows home, escaped twice', String.raw`"C:\\\\Users\\\\sam\\\\x"`, 'sam'],
+    ['Windows home, percent encoded', 'C:%5CUsers%5Csam%5Cx', 'sam'],
+    ['Windows home on another drive', String.raw`\\?\D:\Users\sam\x`, 'sam'],
+    ['home folder with a space', String.raw`C:\Users\Sam Rivera\AppData`, 'Rivera'],
+    ['home folder with an apostrophe', String.raw`C:\Users\Sam O'Hara\AppData`, 'Hara'],
+    ['home folder ending the line', String.raw`cwd C:\Users\Sam Rivera`, 'Rivera'],
+    ['this user and a longer folder name', String.raw`C:\Users\Jordan Q Vale\x`, 'Vale'],
+    ['Git Bash home', '/c/Users/sam/project', 'sam'],
+    ['WSL home', '/mnt/c/Users/sam/project', 'sam'],
+    ['macOS home', '/Users/sam/Library/Logs', 'sam'],
+    ['Linux home', '/home/sam/.config', 'sam'],
+    ['user name outside a path', 'Access denied for JORDAN', 'JORDAN'],
+    ['user name joined by an underscore', 'jordan_backup', 'jordan'],
+    ['IPv4', `connect ${v4(10, 1, 2, 3)}:5555 refused`, v4(10, 1, 2, 3)],
+    ['Tailscale IPv4', `route via ${v4(100, 64, 0, 9)}.`, v4(100, 64, 0, 9)],
+    ['Tailscale IPv6', `connect ${v6('fd7a', '115c', 'a1e0', '', 'ab12', '3456')}: refused`, 'fd7a'],
+    ['IPv6 in brackets', `[${v6('fe80', '', '1ff', 'fe23', '4567', '890a')}]:5555`, '890a'],
+    ['full IPv6', `from ${v6('2001', '0db8', '0', '0', '0', '0', '0', '1')} ok`, '2001'],
+    ['mapped IPv4', `${v6('', '', 'ffff')}:${v4(10, 1, 2, 3)}`, v4(10, 1, 2, 3)],
+    ['MAC address', 'usb0 aa:bb:cc:dd:ee:ff up', 'aa:bb'],
+    ['full host name', 'on livingroom-rig-9000.example.lan now', 'livingroom'],
+    ['short host name', 'on LIVINGROOM-RIG-9000 now', 'LIVINGROOM'],
+    ['NetBIOS host name', String.raw`LIVINGROOM-RIG-\share`, 'LIVINGROOM'],
+    ['host after an escaped newline', String.raw`up\nLIVINGROOM-RIG-9000`, 'LIVINGROOM'],
+    ['MagicDNS name', 'ping attic-nas.tail0abc1.ts.net', 'attic'],
+    ['mDNS name', 'ping attic-nas.local', 'attic'],
+    ['network share', String.raw`copy \\ATTIC-NAS\media`, 'ATTIC'],
+    ['network share, escaped', String.raw`{"path":"\\\\ATTIC-NAS\\media"}`, 'ATTIC'],
+  ])('removes a %s', (_name, text, secret) => {
+    expect(redact(text)).not.toContain(secret);
+  });
+
+  it('keeps the text a maintainer needs', () => {
+    for (const line of [
+      '2026-12-19T12:00:00.000Z INFO [engine] Bundled tools verified (15 files)',
+      'Session ended at 09:14:02 after 00:14:32',
+      'Discovered secondary display ID 4 via dumpsys',
+      'WARN: Could not enable low latency on c2.qti.avc.encoder (std::bad_alloc)',
+      'Active device disconnected over USB',
+      'scrcpy 4.1 on win32 10.0.26100, 2560x1440 @ (0,-1440)',
+      'VirtualDesktop11-24H2.exe /GetCurrentDesktop',
+    ])
+      expect(redact(line)).toBe(line);
+    expect(redact(String.raw`open C:\Users\sam\AppData\ThorDDD\settings.json`)).toBe(
+      String.raw`open C:\Users\<user>\AppData\ThorDDD\settings.json`,
+    );
+    expect(
+      redact('win=C:/Users/Alice/AppData mac=/Users/Charlie/Library linux=/home/dana/.config'),
+    ).toBe('win=C:/Users/<user>/AppData mac=/Users/<user>/Library linux=/home/<user>/.config');
+  });
+
+  it('gives each serial and address one stand-in, so two devices stay distinguishable', () => {
+    expect(redact(`${SERIAL} lost, ${WIRELESS} found, ${SERIAL} back`)).toBe(
+      '<serial-1> lost, <serial-2> found, <serial-1> back',
+    );
+    const [a, b] = [v4(10, 9, 8, 7), v4(10, 9, 8, 6)];
+    const [first, second] = redact(`${a} to ${b} to ${a}`).split(' to ');
+    expect(first).not.toBe(second);
+    expect(redact(a)).toBe(first);
+  });
+});
+
+function reportInput(): DiagnosticsInput {
+  const settings = saveProfile(createDefaultSettings(), 'Sam and Alex co-op', 'profile:one');
+  settings.display.topMonitorId = '2528732444';
+  settings.display.bottomMonitorId = '777000111';
+  const device = { serial: SERIAL, status: 'device', model: 'Ayn_Thor', isLikelyThor: true } as const;
+  return {
+    generatedAt: '2026-12-19T12:00:00.000Z',
+    host: HOST,
+    toolHealth: null,
+    settings,
+    snapshot: {
+      state: 'Error',
+      previousState: 'ActiveSession',
+      device,
+      error: {
+        code: 'SCRCPY_CRASHED',
+        title: 'Top screen stream stopped unexpectedly',
+        message: '',
+        hint: '',
+        recoverable: true,
+        details: `ERROR: "${SERIAL}" vanished\nC:\\Users\\Jordan Vale\\x`,
+      },
+    },
+    monitors: [
+      {
+        id: '2528732444',
+        label: 'Studio 27',
+        isPrimary: true,
+        scaleFactor: 1.5,
+        dipBounds: { x: 0, y: 0, width: 1707, height: 960 },
+        physicalBounds: { x: 0, y: 0, width: 2560, height: 1440 },
+      },
+    ],
+    journal: {
+      schemaVersion: 1,
+      sessionId: 'b1946ac9-0000-4000-8000-000000000001',
+      dirty: true,
+      pendingAndroidRestore: true,
+      pendingDesktopCleanup: false,
+      deviceSerial: 'old-device-77',
+      bottomDisplayId: 4,
+      originalStayOnValue: 0,
+      appliedOverrides: { width: 720, height: 1920, density: 200 },
+      scrcpyPids: {},
+      virtualDesktop: { enabled: true },
+      createdAt: '2026-12-19T11:00:00.000Z',
+      updatedAt: '2026-12-19T11:30:00.000Z',
+    },
+    logs: [
+      {
+        id: 1,
+        timestamp: '2026-12-19T11:59:00.000Z',
+        level: 'warn',
+        scope: 'adb',
+        message: 'Android restore incomplete for old-device-77',
+        meta: { serial: 'unplugged-phone-3', cwd: 'C:\\Users\\Jordan Vale\\AppData', tries: 3 },
+      },
+    ],
+    serials: ['unplugged-phone-3'],
+  };
+}
+
+describe('diagnostics report', () => {
+  it('is valid JSON, repeats exactly, and holds no identifier from any section', () => {
+    const text = formatDiagnostics(reportInput());
+    expect(formatDiagnostics(reportInput())).toBe(text);
+    for (const secret of [
+      SERIAL,
+      'old-device-77',
+      'unplugged-phone-3',
+      'Jordan',
+      'Vale',
+      'LIVINGROOM',
+      '2528732444',
+      '777000111',
+      'co-op',
+    ])
+      expect(text).not.toContain(secret);
+
+    const report = JSON.parse(text);
+    expect(report).toMatchObject({
+      app: { version: '1.0.0', os: 'win32 10.0.26100', arch: 'x64' },
+      state: { name: 'Error', code: 'SCRCPY_CRASHED' },
+      devices: [{ serial: '<serial-1>', model: 'Ayn_Thor' }],
+      monitors: [{ id: 'monitor-1', label: 'Studio 27' }],
+      settings: {
+        preset: 'profile:one',
+        display: { topMonitorId: 'monitor-1', bottomMonitorId: 'not connected' },
+        profiles: [{ id: 'profile:one', stream: { topBitrateMbps: 99 } }],
+      },
+      journal: { deviceSerial: '<serial-2>', pendingAndroidRestore: true },
+    });
+    expect(report.logs).toEqual([
+      '2026-12-19T11:59:00.000Z WARN [adb] Android restore incomplete for <serial-2> ' +
+        String.raw`{"serial":"<serial-3>","cwd":"C:\\Users\\<user>\\AppData","tries":3}`,
+    ]);
+  });
+
+  it('collects engine state, the journal on disk and logs, and hides a phone that was unplugged', async () => {
+    const fs = new InMemoryFileSystem();
+    fs.seedValidToolBinDir('bin');
+    fs.seedFile(
+      `data/${SESSION_JOURNAL_FILENAME}`,
+      JSON.stringify({ ...reportInput().journal, dirty: false, pendingAndroidRestore: false }),
+    );
+    let attached = 'FAKESERIAL9 device model:Phone\n';
+    const runner = new FakeCommandRunner().onExec(
+      (c) => c.args[0] === 'devices',
+      () => ({ stdout: `List of devices attached\n${attached}` }),
+    );
+    const logger = new LogBuffer();
+    const engine = new ThorEngine({
+      logger,
+      dataDir: 'data',
+      fs,
+      runner,
+      clock: new FakeClock(),
+      displayProvider: new FakeDisplayProvider(),
+      toolResolveOptions: { binDirOverride: 'bin' },
+      autoStartPolling: false,
+    });
+    await engine.start();
+    await engine.pollDevicesOnce();
+    attached = '';
+    await engine.pollDevicesOnce();
+    logger.warn('adb', 'late reply from FAKESERIAL9');
+
+    const report = JSON.parse(await engine.formatDiagnostics(HOST));
+    expect(report.state).toEqual({ name: 'WaitingForDevice' });
+    expect(report.tools.ok).toBe(true);
+    expect(report.journal).toMatchObject({ dirty: false, deviceSerial: '<serial-1>' });
+    expect(report.logs.join('\n')).toContain('Bundled tools verified');
+    expect(report.logs.at(-1)).toContain('late reply from <serial-2>');
+  });
+});

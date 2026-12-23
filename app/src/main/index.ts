@@ -1,6 +1,7 @@
-import { app, BrowserWindow, clipboard, nativeTheme, screen, shell } from 'electron';
-import { release } from 'node:os';
-import { dirname, join } from 'node:path';
+import { app, BrowserWindow, clipboard, dialog, nativeTheme, screen, shell } from 'electron';
+import { writeFile } from 'node:fs/promises';
+import { homedir, hostname, release, userInfo } from 'node:os';
+import { basename, dirname, join } from 'node:path';
 import { registerIPC } from './ipc';
 import { ThorEngine, type ThorSettings } from '../core';
 import { parseBoard, type Events, type Board } from '../shared';
@@ -42,7 +43,7 @@ function createWindow(board?: Board) {
   const tray = board?.startsWith('tray-');
   const win = new BrowserWindow({
     width: (tray ? 260 : 820) + (capturing ? 4 : 0),
-    height: (tray ? 208 : 580) + (capturing ? 4 : 0),
+    height: (tray ? 240 : 580) + (capturing ? 4 : 0),
     useContentSize: true,
     show: false,
     resizable: false,
@@ -165,6 +166,7 @@ async function live() {
   screen.on('display-metrics-changed', displays);
   const offState = engine.onStateChange((s) => send('onStateChange', s));
   const offLogs = engine.onLogsAppend((logs) => send('onLogsAppend', logs));
+  const offSettings = engine.onSettingsChange(settings);
   detachListeners = () => {
     nativeTheme.off('updated', onThemeUpdated);
     screen.off('display-added', displays);
@@ -173,12 +175,30 @@ async function live() {
     app.off('second-instance', open);
     offState();
     offLogs();
+    offSettings();
   };
   const handlers = commands(engine, {
     version: app.getVersion(),
     theme,
-    settings,
+    machine: () => ({
+      platform: process.platform,
+      release: release(),
+      arch: process.arch,
+      hostname: hostname(),
+      usernames: [userInfo().username, basename(homedir())],
+    }),
     copy: (text) => clipboard.writeText(text),
+    saveReport: async (text) => {
+      const day = new Date().toISOString().slice(0, 10);
+      const { canceled, filePath } = await dialog.showSaveDialog(win, {
+        title: 'Export Diagnostics',
+        defaultPath: join(app.getPath('documents'), `thorddd-diagnostics-${day}.json`),
+        filters: [{ name: 'JSON', extensions: ['json'] }],
+      });
+      if (canceled) return null;
+      await writeFile(filePath, text, 'utf8');
+      return basename(filePath);
+    },
     help: () => shell.openExternal('https://developer.android.com/studio/debug/dev-options#enable'),
   });
   registerIPC(win, renderer, handlers, () => closing);

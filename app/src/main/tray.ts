@@ -1,6 +1,8 @@
 import { Menu, Tray, globalShortcut, nativeTheme, nativeImage } from 'electron';
 import { join } from 'node:path';
 import type { ThorEngine } from '../core';
+import { presetChoices, resolvePresetLabel } from '../core/presets';
+import { locksSettings } from '../core/state-machine';
 import { elapsed } from '../shared';
 
 export function companion(engine: ThorEngine, assets: string, open: () => void, quit: () => void) {
@@ -74,7 +76,15 @@ export function companion(engine: ThorEngine, assets: string, open: () => void, 
       tray.setToolTip(tooltip);
     }
 
-    const menuKey = `${live ? '1' : '0'}|${ready ? '1' : '0'}|${menuStatus}`;
+    const { preset, profiles } = engine.getSettings();
+    const locked = locksSettings(s.state);
+    // Electron checks the first item of a radio group that has no checked item, and a separator
+    // starts a new group. So unsaved edits show as Custom, and the list has no separator.
+    const choices = presetChoices(profiles).filter(({ id }) => id !== 'custom' || preset === id);
+    // A running session keeps the preset it started with, so the locked item names that one.
+    const label = live ? s.session.presetLabel : resolvePresetLabel(preset, profiles);
+
+    const menuKey = JSON.stringify([live, ready, menuStatus, locked, label, preset, choices]);
     if (lastMenuKey !== menuKey) {
       lastMenuKey = menuKey;
       tray.setContextMenu(
@@ -98,6 +108,23 @@ export function companion(engine: ThorEngine, assets: string, open: () => void, 
             },
           },
           {
+            label: escapeMenuLabel(`Preset · ${label}`),
+            enabled: !locked,
+            submenu: choices.map((choice) => ({
+              label: escapeMenuLabel(choice.label),
+              type: 'radio',
+              checked: choice.id === preset,
+              click: () => {
+                if (locksSettings(engine.getSnapshot().state)) return;
+                // Windows moves the check on click. If the save fails, rebuild from what is saved.
+                engine.applyPreset(choice.id).catch(() => {
+                  lastMenuKey = '';
+                  refresh();
+                });
+              },
+            })),
+          },
+          {
             label: 'Restore Thor Display Defaults',
             click: () => {
               void engine.emergencyRestore();
@@ -112,10 +139,12 @@ export function companion(engine: ThorEngine, assets: string, open: () => void, 
   }
   refresh();
   const off = engine.onStateChange(refresh);
+  const offSettings = engine.onSettingsChange(refresh);
   nativeTheme.on('updated', refresh);
   return () => {
     disposed = true;
     off();
+    offSettings();
     nativeTheme.off('updated', refresh);
     clearInterval(timer);
     timer = undefined;

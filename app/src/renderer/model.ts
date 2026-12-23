@@ -1,30 +1,48 @@
 import type {
   AppBootstrapPayload,
+  Arrangement,
   AudioCodec,
   EngineSnapshot,
   ThorSettings,
   LogEntry,
-  QualityPresetId,
+  PresetId,
+  PresetStream,
+  ProfileId,
   SessionJournal,
   ThemePreference,
   WindowsMonitorInfo,
   ToolHealthReport,
   DeviceInfo,
+  UserProfile,
 } from '../core/types';
 import { resolveMonitorLayout } from '../core/monitor-layout';
-import { QUALITY_PRESETS, QUALITY_PRESET_MAP } from '../core/presets';
+import { arrangementOf, presetChoices, QUALITY_PRESETS } from '../core/presets';
 import type { Board, Bridge, Patch } from '../shared';
 
 export const audio = { raw: 'Raw PCM', opus: 'Opus', aac: 'AAC', flac: 'FLAC', none: 'Off' };
 export const presets = QUALITY_PRESETS.map((p) => p.label);
-export const presetId = (name: string): QualityPresetId =>
-  QUALITY_PRESETS.find((p) => p.label === name)?.id ?? 'balanced';
+export const presetId = (name: string, profiles: readonly UserProfile[] = []): PresetId =>
+  presetChoices(profiles).find((p) => p.label === name)?.id ?? 'balanced';
+export { resolvePresetLabel } from '../core/presets';
 
-export function resolvePresetLabel(preset: QualityPresetId | string | undefined): string {
-  if (typeof preset === 'string' && Object.hasOwn(QUALITY_PRESET_MAP, preset)) {
-    return QUALITY_PRESET_MAP[preset as QualityPresetId].label;
-  }
-  return QUALITY_PRESET_MAP.balanced.label;
+export const codecLabel = ({ videoCodec }: Pick<PresetStream, 'videoCodec'>) =>
+  videoCodec === 'h264' ? 'H.264' : 'H.265';
+
+export function describeStream(stream: PresetStream): string {
+  const { topBitrateMbps, bottomBitrateMbps, operatingRateFps } = stream;
+  return `Top ${topBitrateMbps} Mbps, bottom ${bottomBitrateMbps} Mbps, ${codecLabel(stream)} at ${operatingRateFps} Hz`;
+}
+
+export function describeArrangement(
+  arrangement: Arrangement,
+  monitors: readonly WindowsMonitorInfo[],
+): string {
+  if (arrangement.useManualCoordinates) return 'Fixed window position';
+  if (arrangement.mappingMode === 'auto') return 'Auto-detect';
+  const position = (id: string | null) => monitors.findIndex((m) => m.id === id) + 1;
+  const top = position(arrangement.topMonitorId);
+  const bottom = position(arrangement.bottomMonitorId);
+  return top && bottom ? `Top ${top} · Bottom ${bottom}` : 'Monitors not connected';
 }
 
 export function resolveAudioLabel(codec: AudioCodec | string | undefined): string {
@@ -233,6 +251,11 @@ export type UI = AppBootstrapPayload & {
   go: (board: Board) => void;
   update: (patch: Patch) => void;
   preset: (name: string) => void;
+  profile: {
+    save: (name: string) => void;
+    rename: (id: ProfileId, name: string) => void;
+    remove: (id: ProfileId) => void;
+  };
 };
 export function targets({ monitors, settings, snapshot }: UI) {
   const { topMonitor, bottomMonitor } =
@@ -258,8 +281,41 @@ export function fixture(
   resolvedTheme: 'light' | 'dark',
   defaults: ThorSettings,
 ): AppBootstrapPayload {
-  const settings = {
+  const settings: ThorSettings = {
     ...defaults,
+    profiles: [
+      {
+        id: 'profile:night-racing',
+        name: 'Night racing',
+        stream: {
+          topBitrateMbps: 80,
+          bottomBitrateMbps: 24,
+          videoCodec: 'h265',
+          operatingRateFps: 120,
+          audioCodec: 'opus',
+          gamepadUhid: true,
+        },
+        arrangement: {
+          ...arrangementOf(defaults.display),
+          mappingMode: 'manual',
+          topMonitorId: '1',
+          bottomMonitorId: '2',
+        },
+      },
+      {
+        id: 'profile:couch-rpg',
+        name: 'Couch RPG',
+        stream: {
+          topBitrateMbps: 48,
+          bottomBitrateMbps: 32,
+          videoCodec: 'h264',
+          operatingRateFps: 60,
+          audioCodec: 'flac',
+          gamepadUhid: true,
+        },
+        arrangement: arrangementOf(defaults.display),
+      },
+    ],
     onboardingCompleted: !demoState.startsWith('onboarding'),
     general: { ...defaults.general, autoDockOnConnect: true },
   };
@@ -280,7 +336,7 @@ export function fixture(
     '09:14:05 Secondary display ID 4 found',
     `09:14:06 Display 4 override at ${settings.display.bottomDensity} dpi`,
     '09:14:07 Top and bottom streams active',
-    '09:21:40 Bottom stream dropped 3 frames',
+    '09:28:31 Top screen: WARN: Device disconnected',
     '09:28:34 Session ended · Display 4 restored',
   ].map((line, id) => ({
     id,
@@ -321,7 +377,13 @@ export function fixture(
         bottomAlive: true,
         virtualDesktopActive: true,
         monitorAssignment: resolveMonitorLayout(monitors, settings),
-        effectiveBitrates: { topMbps: 99, bottomMbps: 48 },
+        presetLabel: 'Maximum 99M',
+        stream: settings.stream,
+        health: {
+          top: { warnings: 0, errors: 0 },
+          bottom: { warnings: 0, errors: 0 },
+          reconnects: 0,
+        },
       },
     };
   if (demoState === 'error')

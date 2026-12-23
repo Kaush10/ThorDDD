@@ -67,10 +67,17 @@ async function smoke() {
   const base = commands(engine, {
     theme: () => 'light',
     version: 'test',
-    settings: (s) => page.send('thor:onSettingsChange', s),
+    machine: () => ({
+      platform: 'win32',
+      release: '10.0.26100',
+      arch: 'x64',
+      hostname: 'TEST-PC',
+      usernames: ['tester'],
+    }),
     copy: (text) => {
       copied = text;
     },
+    saveReport: async () => null,
     help: async () => {},
   });
   // Holds a device switch in flight, as a slow main process would.
@@ -90,6 +97,7 @@ async function smoke() {
   };
   registerIPC(win, renderer, handlers, () => false);
   engine.onStateChange((s) => page.send('thor:onStateChange', s));
+  engine.onSettingsChange((s) => page.send('thor:onSettingsChange', s));
   await win.loadFile(renderer);
   const run = (script: string) => page.executeJavaScript(script);
   const waitFor = (expr: string) =>

@@ -14,7 +14,6 @@ import {
   NodeCommandRunner,
   NodeFileSystemPort,
   parseCurrentDesktopResult,
-  sanitizeDiagnosticText,
   SleepAbortedError,
   SystemClock,
   VirtualDesktopManager,
@@ -295,18 +294,6 @@ describe('Core I/O, Parsers, Journal, LogBuffer, IPC & Self-Test Hardening', () 
 
     infLogs.info('engine', 'Loaded /Users/Carol/app and /home/dave/bin');
     expect(infLogs.getEntries()).toHaveLength(1);
-
-    const report = nanLogs.formatDiagnosticsReport();
-    expect(report).not.toContain('Alice');
-    expect(report).not.toContain('Bob');
-    expect(report).toContain('C:/Users/<user>/AppData');
-    expect(report).toContain('C:\\\\Users\\\\<user>\\\\AppData\\\\Local');
-
-    expect(
-      sanitizeDiagnosticText(
-        'file:///C:/Users/Eve/index.html /Users/Frank/work /home/grace/.ssh',
-      ),
-    ).toBe('file:///C:/Users/<user>/index.html /Users/<user>/work /home/<user>/.ssh');
   });
 
   it('registerIPC guards destroyed window/webContents and returns an idempotent unregister disposer', async () => {

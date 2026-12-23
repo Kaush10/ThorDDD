@@ -201,8 +201,15 @@ describe('SettingsStore, Presets & Commands Hardening', () => {
     const api = commands(engine, {
       version: 'test',
       theme: () => 'dark',
-      settings: vi.fn(),
+      machine: () => ({
+        platform: 'win32',
+        release: '10.0.26100',
+        arch: 'x64',
+        hostname: 'TEST-PC',
+        usernames: ['tester'],
+      }),
       copy: vi.fn(),
+      saveReport: vi.fn(),
       help: vi.fn(),
     });
 

@@ -15,7 +15,6 @@ import {
   parseBitrateToMbps,
   parseLegacySettings,
   QUALITY_PRESETS,
-  sanitizeDiagnosticText,
   SESSION_JOURNAL_FILENAME,
   SessionJournalStore,
   SETTINGS_FILENAME,
@@ -231,35 +230,73 @@ describe('Settings Store, Quality Presets & Legacy config/settings.txt Migration
     expect(current.stream.topBitrateMbps).toBe(80);
   });
 
-  it('bounds LogBuffer capacity and redacts Windows user profile paths in diagnostic reports', () => {
+  it('bounds LogBuffer capacity', () => {
     const clock = new FakeClock();
     const logs = new LogBuffer({ capacity: 3, clock });
 
     logs.info('engine', 'Entry 1');
     logs.info('engine', 'Entry 2');
-    logs.warn('adb', 'Loaded from C:\\Users\\PrivateAccount\\AppData\\ThorDDD');
+    logs.warn('adb', 'Entry 3');
     logs.error('scrcpy', 'Stream error');
 
     const entries = logs.getEntries();
     expect(entries).toHaveLength(3);
     expect(entries[0]?.message).toBe('Entry 2');
+  });
 
-    const report = logs.formatDiagnosticsReport({ appVersion: '1.0.0' });
-    expect(report).not.toContain('PrivateAccount');
-    expect(report).toContain('C:\\Users\\<user>\\AppData\\ThorDDD');
+  it('loads a settings.json written before profiles existed without changing any of its values', async () => {
+    const fs = new InMemoryFileSystem();
+    const store = new SettingsStore({ dataDir: 'data', fs, clock: new FakeClock() });
+    const { profiles: _, ...before } = {
+      ...applyPresetToSettings(createDefaultSettings(), 'competitive-120'),
+      onboardingCompleted: true,
+    };
+    fs.seedFile(`data/${SETTINGS_FILENAME}`, JSON.stringify(before));
 
-    expect(
-      sanitizeDiagnosticText(
-        [
-          'win-fwd=C:/Users/Alice/AppData',
-          'file-url=file:///C:/Users/Bob/Documents/index.html',
-          'mac=/Users/Charlie/Library/Logs',
-          'linux=/home/dana/.config/thorddd',
-        ].join(' '),
-      ),
-    ).toBe(
-      'win-fwd=C:/Users/<user>/AppData file-url=file:///C:/Users/<user>/Documents/index.html mac=/Users/<user>/Library/Logs linux=/home/<user>/.config/thorddd',
-    );
+    const loaded = await store.load();
+    expect(loaded).toEqual({ ...before, profiles: [] });
+    expect(loaded.schemaVersion).toBe(1);
+
+    // An edited stream keeps its Custom label, as it did before.
+    const custom = { ...before, preset: 'custom', stream: { ...before.stream, topBitrateMbps: 80 } };
+    fs.seedFile(`data/${SETTINGS_FILENAME}`, JSON.stringify(custom));
+    expect(await store.load()).toEqual({ ...custom, profiles: [] });
+  });
+
+  it('keeps the usable profiles from a hand-edited settings.json and drops the rest', async () => {
+    const fs = new InMemoryFileSystem();
+    const store = new SettingsStore({ dataDir: 'data', fs, clock: new FakeClock() });
+    const base = createDefaultSettings();
+    const good = { id: 'profile:a', name: 'Racing', stream: base.stream, arrangement: base.display };
+    const load = async (raw: object) => {
+      fs.seedFile(`data/${SETTINGS_FILENAME}`, JSON.stringify({ ...base, ...raw }));
+      return store.load();
+    };
+
+    const { profiles, preset } = await load({
+      preset: 'profile:b',
+      profiles: [
+        good,
+        { ...good, id: 'profile:b', name: 'Loud', stream: { topBitrateMbps: 9999, audioCodec: 'mp3' } },
+        { ...good, id: 'profile:c', name: 'racing' },
+        { ...good, id: 'profile:a', name: 'Same ID' },
+        { ...good, id: 'balanced', name: 'Built-in ID' },
+        { ...good, id: 'profile:d', name: 'Balanced' },
+        { id: 'profile:e' },
+        null,
+        'Racing',
+      ],
+    });
+    expect(profiles.map((p) => p.name)).toEqual(['Racing', 'Loud']);
+    expect(profiles[1]).toMatchObject({
+      stream: { topBitrateMbps: 150, bottomBitrateMbps: 48, audioCodec: 'raw' },
+      arrangement: { mappingMode: 'auto' },
+    });
+    expect(preset).toBe('profile:b');
+
+    // A preset that names a missing profile falls back to whatever the values are.
+    expect((await load({ preset: 'profile:gone', profiles: [] })).preset).toBe('maximum-99m');
+    expect((await load({ profiles: 'none' })).profiles).toEqual([]);
   });
 
   it('strips UTF-8 BOM, deduplicates repeated legacy keys with last-wins values, and supports G bitrate suffix', () => {

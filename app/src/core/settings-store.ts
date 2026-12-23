@@ -3,14 +3,25 @@ import path from 'node:path';
 import type { LogBuffer } from './log-buffer';
 import type { Clock, FileSystemPort } from './ports';
 import { NodeFileSystemPort, SystemClock } from './ports';
-import { applyPresetToSettings, inferMatchingPreset, QUALITY_PRESET_MAP } from './presets';
+import {
+  applyPresetToSettings,
+  ARRANGEMENT_KEYS,
+  arrangementOf,
+  findProfileByName,
+  isKnownPreset,
+  isProfileId,
+  matchPreset,
+  parseProfileName,
+  presetStreamOf,
+} from './presets';
 import {
   AUDIO_CODECS,
   type AudioCodec,
   type DeepPartial,
-  type QualityPresetId,
+  type PresetId,
   type ThemePreference,
   type ThorSettings,
+  type UserProfile,
   type VideoCodec,
 } from './types';
 
@@ -48,6 +59,7 @@ export function createDefaultSettings(): ThorSettings {
     schemaVersion: 1,
     onboardingCompleted: false,
     preset: 'maximum-99m',
+    profiles: [],
     display: {
       mappingMode: 'auto',
       topMonitorId: null,
@@ -82,16 +94,9 @@ export function createDefaultSettings(): ThorSettings {
   };
 }
 
-export function sanitizeSettings(raw: unknown): ThorSettings {
+function sanitizeDisplay(raw: unknown): ThorSettings['display'] {
+  const rawDisplay = isRecord(raw) ? raw : {};
   const defaults = createDefaultSettings();
-  if (!isRecord(raw)) {
-    return defaults;
-  }
-
-  const rawDisplay = isRecord(raw.display) ? raw.display : {};
-  const rawStream = isRecord(raw.stream) ? raw.stream : {};
-  const rawGeneral = isRecord(raw.general) ? raw.general : {};
-  const rawMigration = isRecord(raw.migration) ? raw.migration : {};
 
   const mappingMode =
     rawDisplay.mappingMode === 'manual' || rawDisplay.mappingMode === 'auto'
@@ -103,6 +108,35 @@ export function sanitizeSettings(raw: unknown): ThorSettings {
     rawDisplay;
   const validBottomId =
     typeof bottomId === 'number' && Number.isInteger(bottomId) && bottomId >= 1 && bottomId <= 64;
+
+  return {
+    mappingMode,
+    topMonitorId: monitorId(rawDisplay.topMonitorId),
+    bottomMonitorId: monitorId(rawDisplay.bottomMonitorId),
+    manualBottomWindowY: clampInt(
+      rawDisplay.manualBottomWindowY,
+      defaults.display.manualBottomWindowY,
+      -16384,
+      16384,
+    ),
+    useManualCoordinates: asBool(
+      rawDisplay.useManualCoordinates,
+      defaults.display.useManualCoordinates,
+    ),
+    bottomDisplayIdMode:
+      validBottomId && rawDisplay.bottomDisplayIdMode === 'manual'
+        ? 'manual'
+        : defaults.display.bottomDisplayIdMode,
+    bottomDisplayIdOverride: validBottomId ? bottomId : defaults.display.bottomDisplayIdOverride,
+    bottomWidth: clampInt(rawDisplay.bottomWidth, defaults.display.bottomWidth, 320, 3840),
+    bottomHeight: clampInt(rawDisplay.bottomHeight, defaults.display.bottomHeight, 320, 3840),
+    bottomDensity: clampInt(rawDisplay.bottomDensity, defaults.display.bottomDensity, 100, 640),
+  };
+}
+
+function sanitizeStream(raw: unknown): ThorSettings['stream'] {
+  const rawStream = isRecord(raw) ? raw : {};
+  const defaults = createDefaultSettings();
 
   const videoCodec =
     typeof rawStream.videoCodec === 'string' &&
@@ -121,18 +155,7 @@ export function sanitizeSettings(raw: unknown): ThorSettings {
       ? rawStream.operatingRateFps
       : defaults.stream.operatingRateFps;
 
-  const theme =
-    typeof rawGeneral.theme === 'string' && VALID_THEMES.has(rawGeneral.theme as ThemePreference)
-      ? (rawGeneral.theme as ThemePreference)
-      : defaults.general.theme;
-
-  const globalStopShortcut =
-    typeof rawGeneral.globalStopShortcut === 'string' &&
-    rawGeneral.globalStopShortcut.trim().length > 0
-      ? rawGeneral.globalStopShortcut.trim()
-      : defaults.general.globalStopShortcut;
-
-  const stream: ThorSettings['stream'] = {
+  return {
     topBitrateMbps: clampInt(rawStream.topBitrateMbps, defaults.stream.topBitrateMbps, 4, 150),
     bottomBitrateMbps: clampInt(
       rawStream.bottomBitrateMbps,
@@ -146,11 +169,51 @@ export function sanitizeSettings(raw: unknown): ThorSettings {
     gamepadUhid: asBool(rawStream.gamepadUhid, defaults.stream.gamepadUhid),
     useVirtualDesktop: asBool(rawStream.useVirtualDesktop, defaults.stream.useVirtualDesktop),
   };
+}
 
-  const preset =
-    typeof raw.preset === 'string' && Object.hasOwn(QUALITY_PRESET_MAP, raw.preset)
-      ? (raw.preset as QualityPresetId)
-      : inferMatchingPreset(stream);
+function sanitizeProfiles(raw: unknown): UserProfile[] {
+  const profiles: UserProfile[] = [];
+  for (const entry of Array.isArray(raw) ? raw : []) {
+    if (!isRecord(entry) || !isProfileId(entry.id)) continue;
+    const { id } = entry;
+    const name = parseProfileName(entry.name);
+    if (!name || findProfileByName(profiles, name) || profiles.some((p) => p.id === id)) continue;
+    profiles.push({
+      id,
+      name,
+      stream: presetStreamOf(sanitizeStream(entry.stream)),
+      arrangement: arrangementOf(sanitizeDisplay(entry.arrangement)),
+    });
+  }
+  return profiles;
+}
+
+export function sanitizeSettings(raw: unknown): ThorSettings {
+  const defaults = createDefaultSettings();
+  if (!isRecord(raw)) {
+    return defaults;
+  }
+
+  const rawGeneral = isRecord(raw.general) ? raw.general : {};
+  const rawMigration = isRecord(raw.migration) ? raw.migration : {};
+
+  const theme =
+    typeof rawGeneral.theme === 'string' && VALID_THEMES.has(rawGeneral.theme as ThemePreference)
+      ? (rawGeneral.theme as ThemePreference)
+      : defaults.general.theme;
+
+  const globalStopShortcut =
+    typeof rawGeneral.globalStopShortcut === 'string' &&
+    rawGeneral.globalStopShortcut.trim().length > 0
+      ? rawGeneral.globalStopShortcut.trim()
+      : defaults.general.globalStopShortcut;
+
+  const display = sanitizeDisplay(raw.display);
+  const stream = sanitizeStream(raw.stream);
+  const profiles = sanitizeProfiles(raw.profiles);
+  const preset = isKnownPreset(raw.preset, profiles)
+    ? raw.preset
+    : matchPreset({ stream, display, profiles });
 
   const importedAt =
     typeof rawMigration.legacyConfigImportedAt === 'string' &&
@@ -162,29 +225,8 @@ export function sanitizeSettings(raw: unknown): ThorSettings {
     schemaVersion: 1,
     onboardingCompleted: asBool(raw.onboardingCompleted, defaults.onboardingCompleted),
     preset,
-    display: {
-      mappingMode,
-      topMonitorId: monitorId(rawDisplay.topMonitorId),
-      bottomMonitorId: monitorId(rawDisplay.bottomMonitorId),
-      manualBottomWindowY: clampInt(
-        rawDisplay.manualBottomWindowY,
-        defaults.display.manualBottomWindowY,
-        -16384,
-        16384,
-      ),
-      useManualCoordinates: asBool(
-        rawDisplay.useManualCoordinates,
-        defaults.display.useManualCoordinates,
-      ),
-      bottomDisplayIdMode:
-        validBottomId && rawDisplay.bottomDisplayIdMode === 'manual'
-          ? 'manual'
-          : defaults.display.bottomDisplayIdMode,
-      bottomDisplayIdOverride: validBottomId ? bottomId : defaults.display.bottomDisplayIdOverride,
-      bottomWidth: clampInt(rawDisplay.bottomWidth, defaults.display.bottomWidth, 320, 3840),
-      bottomHeight: clampInt(rawDisplay.bottomHeight, defaults.display.bottomHeight, 320, 3840),
-      bottomDensity: clampInt(rawDisplay.bottomDensity, defaults.display.bottomDensity, 100, 640),
-    },
+    profiles,
+    display,
     stream,
     general: {
       autoDockOnConnect: asBool(rawGeneral.autoDockOnConnect, defaults.general.autoDockOnConnect),
@@ -283,7 +325,7 @@ export class SettingsStore {
   }
 
   async save(
-    settings: Omit<ThorSettings, 'preset'> & { preset?: QualityPresetId },
+    settings: Omit<ThorSettings, 'preset'> & { preset?: PresetId },
   ): Promise<ThorSettings> {
     const sanitized = sanitizeSettings(settings);
     const serialized = `${JSON.stringify(sanitized, null, 2)}\n`;
@@ -296,13 +338,16 @@ export class SettingsStore {
     patch: DeepPartial<ThorSettings>,
   ): Promise<ThorSettings> {
     const stream = definedFields(patch.stream);
-    // Let sanitizeSettings infer the preset from the merged stream only for quality edits.
-    const qualityChanged = Object.keys(stream).some((key) => key !== 'useVirtualDesktop');
+    const display = definedFields(patch.display);
+    // Let sanitizeSettings rename the preset only when the edit touches what the preset stores.
+    const presetEdited =
+      Object.keys(stream).some((key) => key !== 'useVirtualDesktop') ||
+      (isProfileId(current.preset) && ARRANGEMENT_KEYS.some((key) => key in display));
     const merged = {
       ...current,
       onboardingCompleted: patch.onboardingCompleted ?? current.onboardingCompleted,
-      preset: patch.preset ?? (qualityChanged ? undefined : current.preset),
-      display: { ...current.display, ...definedFields(patch.display) },
+      preset: patch.preset ?? (presetEdited ? undefined : current.preset),
+      display: { ...current.display, ...display },
       stream: { ...current.stream, ...stream },
       general: { ...current.general, ...definedFields(patch.general) },
       migration: { ...current.migration, ...definedFields(patch.migration) },
@@ -310,7 +355,7 @@ export class SettingsStore {
     return this.save(merged);
   }
 
-  applyPreset(current: ThorSettings, presetId: QualityPresetId): Promise<ThorSettings> {
+  applyPreset(current: ThorSettings, presetId: PresetId): Promise<ThorSettings> {
     return this.save(applyPresetToSettings(current, presetId));
   }
 }

@@ -1,0 +1,193 @@
+import { describe, expect, it, vi } from 'vitest';
+import {
+  FakeClock,
+  FakeCommandRunner,
+  FakeDisplayProvider,
+  InMemoryFileSystem,
+  SETTINGS_FILENAME,
+  ThorEngine,
+} from '../src/core';
+import { commands } from '../src/main/commands';
+
+async function openApp(fs: InMemoryFileSystem) {
+  const engine = new ThorEngine({
+    dataDir: 'data',
+    fs,
+    runner: new FakeCommandRunner(),
+    clock: new FakeClock(),
+    displayProvider: new FakeDisplayProvider(),
+    toolResolveOptions: { binDirOverride: 'bin' },
+    autoStartPolling: false,
+  });
+  await engine.start();
+  const saveReport = vi.fn(async (_text: string): Promise<string | null> => 'report.json');
+  const copy = vi.fn();
+  const api = commands(engine, {
+    version: '9.9.9',
+    theme: () => 'light',
+    machine: () => ({
+      platform: 'win32',
+      release: '10.0.26100',
+      arch: 'x64',
+      hostname: 'ATTIC-PC',
+      usernames: ['sam'],
+    }),
+    copy,
+    saveReport,
+    help: async () => {},
+  });
+  return { engine, api, saveReport, copy };
+}
+
+describe('named profiles through the renderer commands', () => {
+  it('saves, activates, renames and deletes, and survives a restart', async () => {
+    const fs = new InMemoryFileSystem();
+    const first = await openApp(fs);
+    await first.api.updateSettings({
+      stream: { topBitrateMbps: 80, videoCodec: 'h265' },
+      display: { mappingMode: 'manual', topMonitorId: '2', bottomMonitorId: '1' },
+    });
+    const saved = await first.api.saveProfile('  Night   racing ');
+    const [profile] = saved.profiles;
+    expect(profile).toMatchObject({
+      name: 'Night racing',
+      stream: { topBitrateMbps: 80, bottomBitrateMbps: 48, videoCodec: 'h265' },
+      arrangement: { mappingMode: 'manual', topMonitorId: '2', bottomMonitorId: '1' },
+    });
+    expect(profile!.stream).not.toHaveProperty('useVirtualDesktop');
+    expect(saved.preset).toBe(profile!.id);
+
+    // Move away from every value the profile holds, then restart.
+    await first.api.updateSettings({
+      stream: { useVirtualDesktop: false },
+      display: { mappingMode: 'auto', bottomDensity: 240 },
+    });
+    await first.api.applyPreset('balanced');
+    const { api, engine } = await openApp(fs);
+    expect(engine.getSettings()).toMatchObject({ preset: 'balanced', profiles: [profile] });
+
+    const active = await api.applyPreset(profile!.id);
+    expect(active).toMatchObject({
+      preset: profile!.id,
+      stream: { topBitrateMbps: 80, videoCodec: 'h265', useVirtualDesktop: false },
+      display: { mappingMode: 'manual', topMonitorId: '2', bottomDensity: 240 },
+    });
+
+    const renamed = await api.renameProfile(profile!.id, 'Rally');
+    expect(renamed).toMatchObject({ preset: profile!.id, profiles: [{ name: 'Rally' }] });
+
+    const deleted = await api.deleteProfile(profile!.id);
+    expect(deleted).toMatchObject({
+      preset: 'custom',
+      profiles: [],
+      stream: { topBitrateMbps: 80 },
+      display: { topMonitorId: '2' },
+    });
+    expect(JSON.parse(await fs.readFile(`data/${SETTINGS_FILENAME}`))).toEqual(deleted);
+  });
+
+  it('replaces a profile saved again under its name, in any case, and keeps its ID', async () => {
+    const { api } = await openApp(new InMemoryFileSystem());
+    const before = (await api.saveProfile('Couch')).profiles[0]!;
+    await api.applyPreset('balanced');
+    const { profiles, preset } = await api.saveProfile('COUCH');
+    expect(profiles).toHaveLength(1);
+    expect(profiles[0]).toMatchObject({
+      id: before.id,
+      name: 'COUCH',
+      stream: { topBitrateMbps: 48 },
+    });
+    expect(preset).toBe(before.id);
+  });
+
+  it('names the active preset by what the settings are after an edit', async () => {
+    const { api } = await openApp(new InMemoryFileSystem());
+    await api.updateSettings({ stream: { topBitrateMbps: 70 } });
+    const { preset: profile } = await api.saveProfile('Handheld');
+
+    expect((await api.updateSettings({ stream: { topBitrateMbps: 71 } })).preset).toBe('custom');
+    expect((await api.updateSettings({ stream: { topBitrateMbps: 70 } })).preset).toBe(profile);
+    // Neither of these is stored in a profile.
+    expect((await api.updateSettings({ stream: { useVirtualDesktop: false } })).preset).toBe(profile);
+    expect((await api.updateSettings({ display: { bottomWidth: 800 } })).preset).toBe(profile);
+    // The arrangement is, but built-in presets do not set one.
+    const manual = { display: { mappingMode: 'manual', topMonitorId: '1' } } as const;
+    expect((await api.updateSettings(manual)).preset).toBe('custom');
+    await api.applyPreset('balanced');
+    expect((await api.updateSettings({ display: { mappingMode: 'auto' } })).preset).toBe('balanced');
+    // Custom chosen by hand stays Custom, even while the stream still equals Balanced.
+    await api.applyPreset('custom');
+    expect((await api.updateSettings({ display: { mappingMode: 'manual' } })).preset).toBe('custom');
+  });
+
+  it('rejects names and IDs the renderer should not send, and changes nothing', async () => {
+    const { api, engine } = await openApp(new InMemoryFileSystem());
+    const one = (await api.saveProfile('One')).profiles[0]!;
+    await api.saveProfile('Two');
+    const before = engine.getSettings();
+
+    for (const name of ['', '   ', '\n', 'x'.repeat(33), 'Balanced', 'maximum 99m', 'CUSTOM', 7, null])
+      await expect(api.saveProfile(name as string)).rejects.toThrow('Invalid profile name');
+    await expect(api.renameProfile(one.id, 'two')).rejects.toThrow('already in use');
+    await expect(api.renameProfile('profile:gone', 'Three')).rejects.toThrow('Unknown profile');
+    for (const id of ['balanced', 'profile:', 'profile:../x', null, {}])
+      await expect(api.deleteProfile(id as never)).rejects.toThrow('Unknown profile');
+    expect(() => api.applyPreset('profile:gone')).toThrow('Unknown preset');
+    expect(engine.getSettings()).toBe(before);
+
+    // Deleting twice is harmless, and changing only the case of a name is a rename.
+    await api.deleteProfile('profile:gone');
+    expect((await api.renameProfile(one.id, 'ONE')).profiles[0]?.name).toBe('ONE');
+  });
+
+  it('keeps every edit when the window and the tray write at the same moment', async () => {
+    const { api, engine } = await openApp(new InMemoryFileSystem());
+    const heard: string[] = [];
+    engine.onSettingsChange((s) => heard.push(s.preset));
+    await Promise.all([
+      api.updateSettings({ general: { theme: 'dark' } }),
+      engine.applyPreset('balanced'),
+      api.updateSettings({ display: { bottomDensity: 300 } }),
+      api.saveProfile('Desk'),
+    ]);
+    expect(engine.getSettings()).toMatchObject({
+      general: { theme: 'dark' },
+      display: { bottomDensity: 300 },
+      stream: { topBitrateMbps: 48 },
+      profiles: [{ name: 'Desk', stream: { topBitrateMbps: 48 } }],
+    });
+    expect(heard).toEqual(['maximum-99m', 'balanced', 'balanced', engine.getSettings().preset]);
+  });
+
+  it('keeps the old settings and accepts the next edit when a save fails', async () => {
+    const fs = new InMemoryFileSystem();
+    const { api, engine } = await openApp(fs);
+    const before = engine.getSettings();
+    vi.spyOn(fs, 'writeFileAtomic').mockRejectedValueOnce(new Error('disk full'));
+    await expect(api.saveProfile('Desk')).rejects.toThrow('disk full');
+    expect(engine.getSettings()).toBe(before);
+    expect((await api.saveProfile('Desk')).profiles).toHaveLength(1);
+  });
+});
+
+describe('diagnostics commands', () => {
+  it('exports and copies the same redacted report, and reports a cancelled save as null', async () => {
+    const { api, engine, saveReport, copy } = await openApp(new InMemoryFileSystem());
+    await api.updateSettings({ display: { mappingMode: 'auto' } });
+    expect(await api.exportDiagnostics()).toBe('report.json');
+    const text = saveReport.mock.calls[0]![0];
+    expect(JSON.parse(text)).toMatchObject({
+      app: { version: '9.9.9', os: 'win32 10.0.26100' },
+      state: { name: engine.getSnapshot().state },
+      settings: { preset: 'maximum-99m' },
+    });
+    expect(text).not.toMatch(/ATTIC-PC|\bsam\b/i);
+
+    await api.copyDiagnostics();
+    expect(copy).toHaveBeenCalledWith(text);
+    saveReport.mockResolvedValueOnce(null);
+    expect(await api.exportDiagnostics()).toBeNull();
+    saveReport.mockRejectedValueOnce(new Error('EACCES'));
+    await expect(api.exportDiagnostics()).rejects.toThrow('EACCES');
+  });
+});

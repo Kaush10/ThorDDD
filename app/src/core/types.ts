@@ -73,7 +73,8 @@ export type ThemePreference = 'system' | 'light' | 'dark';
 export interface ThorSettings {
   schemaVersion: 1;
   onboardingCompleted: boolean;
-  preset: QualityPresetId;
+  preset: PresetId;
+  profiles: UserProfile[];
   display: {
     mappingMode: 'auto' | 'manual';
     topMonitorId: string | null;
@@ -106,6 +107,29 @@ export interface ThorSettings {
     legacyConfigImported: boolean;
     legacyConfigImportedAt?: string;
   };
+}
+
+/** The stream values a preset sets. The virtual desktop choice is separate from quality. */
+export type PresetStream = Omit<ThorSettings['stream'], 'useVirtualDesktop'>;
+
+/** Which Windows monitor each Thor screen opens on. */
+export type Arrangement = Pick<
+  ThorSettings['display'],
+  | 'mappingMode'
+  | 'topMonitorId'
+  | 'bottomMonitorId'
+  | 'useManualCoordinates'
+  | 'manualBottomWindowY'
+>;
+
+export type ProfileId = `profile:${string}`;
+export type PresetId = QualityPresetId | ProfileId;
+
+export interface UserProfile {
+  id: ProfileId;
+  name: string;
+  stream: PresetStream;
+  arrangement: Arrangement;
 }
 
 export type DeepPartial<T> = {
@@ -158,6 +182,19 @@ export interface CoreError {
   details?: string;
 }
 
+/** Problems one scrcpy process has reported on stderr since it launched. */
+export interface StreamIssues {
+  warnings: number;
+  errors: number;
+}
+
+export interface SessionHealth {
+  top: StreamIssues;
+  bottom: StreamIssues;
+  /** Unplanned drops this device came back from since the last deliberate stop. */
+  reconnects: number;
+}
+
 export interface ActiveSessionContext {
   sessionId: string;
   device: DeviceInfo;
@@ -169,7 +206,10 @@ export interface ActiveSessionContext {
   bottomAlive: boolean;
   virtualDesktopActive: boolean;
   monitorAssignment: MonitorAssignment;
-  effectiveBitrates: { topMbps: number; bottomMbps: number };
+  /** Preset name and stream values the running scrcpy processes were launched with. */
+  presetLabel: string;
+  stream: ThorSettings['stream'];
+  health: SessionHealth;
 }
 
 export interface ToolFileCheck {

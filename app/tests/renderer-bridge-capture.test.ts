@@ -47,6 +47,7 @@ function makeUi(board: UI['board'], overrides: Partial<UI> = {}): UI {
     go: vi.fn(),
     update: vi.fn(),
     preset: vi.fn(),
+    profile: { save: vi.fn(), rename: vi.fn(), remove: vi.fn() },
     ...overrides,
   };
 }

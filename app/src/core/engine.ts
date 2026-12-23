@@ -2,12 +2,19 @@ import crypto from 'node:crypto';
 import { AdbClient, AdbServerError, selectPreferredDevice } from './adb-client';
 import type { CommandRunner } from './command-runner';
 import { NodeCommandRunner } from './command-runner';
+import { type DiagnosticsHost, formatDiagnostics } from './diagnostics';
 import { DisplayDiscoveryService } from './display-discovery';
 import { importLegacySettingsOnce } from './legacy-importer';
 import { LogBuffer } from './log-buffer';
 import { resolveMonitorLayout } from './monitor-layout';
 import type { Clock, FileSystemPort, WindowsDisplayProvider } from './ports';
 import { NodeFileSystemPort, SleepAbortedError, SystemClock } from './ports';
+import {
+  deleteProfile,
+  renameProfile,
+  resolvePresetLabel,
+  saveProfile,
+} from './presets';
 import { buildDualScrcpyArgs } from './scrcpy-args';
 import { ScrcpySupervisor, type SupervisedScrcpyProcess } from './scrcpy-supervisor';
 import { SessionJournalStore } from './session-journal';
@@ -32,8 +39,10 @@ import type {
   EngineSnapshot,
   LogEntry,
   LogLevel,
-  QualityPresetId,
+  PresetId,
+  ProfileId,
   RecoveryNotice,
+  SessionHealth,
   SessionJournal,
   ThorSettings,
   ToolHealthReport,
@@ -42,6 +51,7 @@ import type {
 import { DEFAULT_VIRTUAL_DESKTOP_NAME, VirtualDesktopManager } from './virtual-desktop';
 
 type SnapshotListener = (snapshot: EngineSnapshot) => void;
+type SettingsListener = (settings: ThorSettings) => void;
 
 interface EngineTimingConfig {
   wakeSettleMs?: number;
@@ -122,7 +132,13 @@ export class ThorEngine {
   private currentPollIntervalMs: number | null = null;
   private isShutdown = false;
 
+  /** Unplanned session ends for one device since its last deliberate stop. */
+  private drops: { serial: string; count: number } | null = null;
+  private readonly seenSerials = new Set<string>();
+  private settingsWrites: Promise<unknown> = Promise.resolve();
+
   private readonly stateListeners = new Set<SnapshotListener>();
+  private readonly settingsListeners = new Set<SettingsListener>();
 
   constructor(options: ThorEngineOptions) {
     this.clock = options.clock ?? new SystemClock();
@@ -172,6 +188,13 @@ export class ThorEngine {
     this.stateListeners.add(listener);
     return () => {
       this.stateListeners.delete(listener);
+    };
+  }
+
+  onSettingsChange(listener: SettingsListener): () => void {
+    this.settingsListeners.add(listener);
+    return () => {
+      this.settingsListeners.delete(listener);
     };
   }
 
@@ -340,6 +363,12 @@ export class ThorEngine {
     }
   }
 
+  private async listDevices(adb: AdbClient): Promise<DeviceInfo[]> {
+    const devices = await adb.listDevices();
+    for (const { serial } of devices) this.seenSerials.add(serial);
+    return devices;
+  }
+
   async pollDevicesOnce(): Promise<EngineSnapshot> {
     if (this.pollInFlight) {
       return this.pollInFlight;
@@ -370,9 +399,11 @@ export class ThorEngine {
       return this.snapshot;
     }
 
+    this.syncSessionHealth();
+
     let devices: DeviceInfo[];
     try {
-      devices = await this.adb.listDevices();
+      devices = await this.listDevices(this.adb);
     } catch (err) {
       if (this.isShutdown) {
         return this.snapshot;
@@ -443,6 +474,27 @@ export class ThorEngine {
       }
     }
     return this.snapshot;
+  }
+
+  /** Publishes new scrcpy stderr counts at the USB poll rate, so a noisy stream cannot flood IPC. */
+  private syncSessionHealth(): void {
+    const { topProc, bottomProc } = this.runtimeSession ?? {};
+    if (this.snapshot.state !== 'ActiveSession' || !topProc || !bottomProc) return;
+    const published = this.snapshot.session.health;
+    const health: SessionHealth = { ...published };
+    for (const { role, issues } of [topProc, bottomProc]) {
+      const { warnings, errors, lastWarning, lastError } = issues;
+      const newWarnings = warnings - published[role].warnings;
+      const newErrors = errors - published[role].errors;
+      if (newWarnings + newErrors === 0) continue;
+      health[role] = { warnings, errors };
+      const screen = role === 'top' ? 'Top screen' : 'Bottom screen';
+      if (newWarnings) this.logger.warn('scrcpy', `${screen}: ${lastWarning}`, { newWarnings });
+      if (newErrors) this.logger.error('scrcpy', `${screen}: ${lastError}`, { newErrors });
+    }
+    if (health.top !== published.top || health.bottom !== published.bottom) {
+      this.commit({ type: 'SESSION_HEALTH', health });
+    }
   }
 
   private commitSelection(device: DeviceInfo, devices: DeviceInfo[]): EngineSnapshot {
@@ -533,9 +585,11 @@ export class ThorEngine {
     const { device, toolHealth, adb, displayDiscovery, scrcpySupervisor, vdManager, signal } = ctx;
     const serial = device.serial;
     const sessionId = crypto.randomUUID();
+    // Both screens and the session record use the settings from this moment, whatever is saved later.
+    const { settings } = this;
     let bottomDisplayId =
-      this.settings.display.bottomDisplayIdMode === 'manual'
-        ? this.settings.display.bottomDisplayIdOverride
+      settings.display.bottomDisplayIdMode === 'manual'
+        ? settings.display.bottomDisplayIdOverride
         : 4;
 
     const runtime: ActiveRuntimeSession = {
@@ -567,12 +621,12 @@ export class ThorEngine {
         bottomDisplayId,
         originalStayOnValue,
         appliedOverrides: {
-          width: this.settings.display.bottomWidth,
-          height: this.settings.display.bottomHeight,
-          density: this.settings.display.bottomDensity,
+          width: settings.display.bottomWidth,
+          height: settings.display.bottomHeight,
+          density: settings.display.bottomDensity,
         },
         virtualDesktopEnabled:
-          this.settings.stream.useVirtualDesktop && toolHealth.virtualDesktopAvailable,
+          settings.stream.useVirtualDesktop && toolHealth.virtualDesktopAvailable,
       });
       ensureNotAborted();
 
@@ -598,7 +652,7 @@ export class ThorEngine {
 
       // Step 4: Discover secondary Android Display ID
       this.commit({ type: 'DOCK_STEP_PROGRESS', step: 'discovering-display', progressPct: 45 });
-      const discovered = await displayDiscovery.discoverBottomDisplay(serial, this.settings, signal);
+      const discovered = await displayDiscovery.discoverBottomDisplay(serial, settings, signal);
       ensureNotAborted();
       if (discovered.id !== bottomDisplayId) {
         bottomDisplayId = discovered.id;
@@ -617,9 +671,9 @@ export class ThorEngine {
         serial,
         bottomDisplayId,
         {
-          width: this.settings.display.bottomWidth,
-          height: this.settings.display.bottomHeight,
-          density: this.settings.display.bottomDensity,
+          width: settings.display.bottomWidth,
+          height: settings.display.bottomHeight,
+          density: settings.display.bottomDensity,
         },
         {
           maxAttempts: this.timings.displayMaxAttempts,
@@ -642,7 +696,7 @@ export class ThorEngine {
         step: 'creating-virtual-desktop',
         progressPct: 65,
       });
-      if (this.settings.stream.useVirtualDesktop && toolHealth.virtualDesktopAvailable) {
+      if (settings.stream.useVirtualDesktop && toolHealth.virtualDesktopAvailable) {
         const vdRes = await vdManager.createAndSwitch({
           desktopName: DEFAULT_VIRTUAL_DESKTOP_NAME,
           signal,
@@ -671,7 +725,7 @@ export class ThorEngine {
       // Resolve Windows monitor layout
       const monitors = await this.displayProvider.getMonitors();
       ensureNotAborted();
-      const monitorAssignment = resolveMonitorLayout(monitors, this.settings);
+      const monitorAssignment = resolveMonitorLayout(monitors, settings);
       if (monitorAssignment.warning) {
         this.logger.warn('monitor', monitorAssignment.warning);
       }
@@ -682,7 +736,7 @@ export class ThorEngine {
         topWindowOrigin: monitorAssignment.topWindowOrigin,
         bottomWindowOrigin: monitorAssignment.bottomWindowOrigin,
         fullscreen: monitorAssignment.fullscreen,
-        settings: this.settings,
+        settings,
       });
 
       // Step 7: Launch Top screen (Display 0) + 1000ms stagger
@@ -762,9 +816,12 @@ export class ThorEngine {
         bottomAlive: bottomProc.alive,
         virtualDesktopActive: Boolean(runtime.virtualDesktopName),
         monitorAssignment,
-        effectiveBitrates: {
-          topMbps: this.settings.stream.topBitrateMbps,
-          bottomMbps: this.settings.stream.bottomBitrateMbps,
+        presetLabel: resolvePresetLabel(settings.preset, settings.profiles),
+        stream: settings.stream,
+        health: {
+          top: { warnings: 0, errors: 0 },
+          bottom: { warnings: 0, errors: 0 },
+          reconnects: this.drops?.serial === serial ? this.drops.count : 0,
         },
       };
 
@@ -783,6 +840,8 @@ export class ThorEngine {
           bottomDisplayId,
         },
       );
+
+      this.syncSessionHealth();
 
       // Attach independent exit listeners for mid-session crash / window-close detection
       this.watchActiveStream(topProc, sessionId);
@@ -943,6 +1002,8 @@ export class ThorEngine {
       return this.activeCleanupPromise;
     }
 
+    this.recordSessionEnd(options);
+
     // Transition synchronously into CleaningUp before any await (Invariant #5)
     if (this.snapshot.state !== 'CleaningUp') {
       this.commit({
@@ -960,6 +1021,19 @@ export class ThorEngine {
         this.activeCleanupPromise = null;
       }
     });
+  }
+
+  private recordSessionEnd({ reason, postCleanupError }: InternalCleanupOptions): void {
+    // Neither ends a running session: one unwinds a failed start, the other finishes an old restore.
+    if (reason === 'dock-rollback' || reason === 'crash-recovery') return;
+    const serial = this.runtimeSession?.device.serial;
+    const unplanned =
+      reason === 'usb-disconnected' || (reason === 'stream-exited' && postCleanupError);
+    if (!serial || !unplanned) {
+      this.drops = null;
+      return;
+    }
+    this.drops = { serial, count: (this.drops?.serial === serial ? this.drops.count : 0) + 1 };
   }
 
   private async executeCleanupPipeline(options: InternalCleanupOptions): Promise<EngineSnapshot> {
@@ -1020,7 +1094,7 @@ export class ThorEngine {
     let effectiveSerial = targetSerial;
     if (!effectiveSerial && emergency && this.adb) {
       try {
-        const live = await this.adb.listDevices();
+        const live = await this.listDevices(this.adb);
         const ready = live.find((d) => d.status === 'device');
         if (ready) {
           effectiveSerial = ready.serial;
@@ -1125,7 +1199,7 @@ export class ThorEngine {
     let liveDevices: DeviceInfo[] = [];
     if (this.adb && !this.isShutdown) {
       try {
-        liveDevices = await this.adb.listDevices();
+        liveDevices = await this.listDevices(this.adb);
       } catch {
         liveDevices = [];
       }
@@ -1203,7 +1277,7 @@ export class ThorEngine {
     let devices: DeviceInfo[] = [];
     if (this.adb) {
       try {
-        devices = await this.adb.listDevices();
+        devices = await this.listDevices(this.adb);
       } catch {
         devices = [];
       }
@@ -1233,13 +1307,41 @@ export class ThorEngine {
   }
 
   async updateSettings(patch: DeepPartial<ThorSettings>): Promise<ThorSettings> {
-    this.settings = await this.settingsStore.update(this.settings, patch);
-    return this.settings;
+    return this.changeSettings((current) => this.settingsStore.update(current, patch));
   }
 
-  async applyPreset(presetId: QualityPresetId): Promise<ThorSettings> {
-    this.settings = await this.settingsStore.applyPreset(this.settings, presetId);
-    return this.settings;
+  async applyPreset(presetId: PresetId): Promise<ThorSettings> {
+    return this.changeSettings((current) => this.settingsStore.applyPreset(current, presetId));
+  }
+
+  async saveProfile(name: string): Promise<ThorSettings> {
+    return this.changeSettings((current) =>
+      this.settingsStore.save(saveProfile(current, name, `profile:${crypto.randomUUID()}`)),
+    );
+  }
+
+  async renameProfile(id: ProfileId, name: string): Promise<ThorSettings> {
+    return this.changeSettings((current) =>
+      this.settingsStore.save(renameProfile(current, id, name)),
+    );
+  }
+
+  async deleteProfile(id: ProfileId): Promise<ThorSettings> {
+    return this.changeSettings((current) => this.settingsStore.save(deleteProfile(current, id)));
+  }
+
+  /** Every settings write runs here in turn, so the window and the tray never lose each other's edit. */
+  private changeSettings(
+    write: (current: ThorSettings) => Promise<ThorSettings>,
+  ): Promise<ThorSettings> {
+    const run = this.settingsWrites.then(async () => {
+      const next = await write(this.settings);
+      this.settings = next;
+      for (const listener of this.settingsListeners) listener(next);
+      return next;
+    });
+    this.settingsWrites = run.catch(() => undefined);
+    return run;
   }
 
   async shutdown(timeoutMs = 8_000): Promise<void> {
@@ -1263,12 +1365,17 @@ export class ThorEngine {
     }
   }
 
-  async formatDiagnosticsReport(appVersion?: string): Promise<string> {
-    const monitors = await this.getMonitors().catch(() => []);
-    return this.logger.formatDiagnosticsReport({
-      appVersion,
-      toolHealth: this.toolHealth ?? undefined,
-      monitors,
+  async formatDiagnostics(host: DiagnosticsHost): Promise<string> {
+    return formatDiagnostics({
+      generatedAt: this.clock.isoNow(),
+      host,
+      snapshot: this.snapshot,
+      toolHealth: this.toolHealth,
+      settings: this.settings,
+      monitors: await this.getMonitors().catch(() => []),
+      journal: await this.journalStore.load(),
+      logs: this.logger.getEntries(),
+      serials: [...this.seenSerials],
     });
   }
 }

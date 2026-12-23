@@ -1,11 +1,38 @@
-import type { QualityPresetId, ThorSettings } from './types';
+import type {
+  Arrangement,
+  PresetId,
+  PresetStream,
+  ProfileId,
+  QualityPresetId,
+  ThorSettings,
+  UserProfile,
+} from './types';
 
 interface QualityPresetDefinition {
   id: QualityPresetId;
   label: string;
   subtitle: string;
-  stream?: Omit<ThorSettings['stream'], 'useVirtualDesktop'>;
+  stream?: PresetStream;
 }
+
+const PRESET_STREAM_KEYS = [
+  'topBitrateMbps',
+  'bottomBitrateMbps',
+  'videoCodec',
+  'operatingRateFps',
+  'audioCodec',
+  'gamepadUhid',
+] as const satisfies readonly (keyof PresetStream)[];
+
+export const ARRANGEMENT_KEYS = [
+  'mappingMode',
+  'topMonitorId',
+  'bottomMonitorId',
+  'useManualCoordinates',
+  'manualBottomWindowY',
+] as const satisfies readonly (keyof Arrangement)[];
+
+export const PROFILE_NAME_MAX = 32;
 
 export const QUALITY_PRESETS: readonly QualityPresetDefinition[] = [
   {
@@ -54,20 +81,41 @@ export const QUALITY_PRESETS: readonly QualityPresetDefinition[] = [
   },
 ];
 
-export const QUALITY_PRESET_MAP: Readonly<Record<QualityPresetId, QualityPresetDefinition>> = {
-  balanced: QUALITY_PRESETS[0]!,
-  'competitive-120': QUALITY_PRESETS[1]!,
-  'maximum-99m': QUALITY_PRESETS[2]!,
-  custom: QUALITY_PRESETS[3]!,
-};
+/** Built-in presets, then saved profiles, in the order every menu lists them. */
+export function presetChoices(
+  profiles: readonly UserProfile[],
+): { id: PresetId; label: string }[] {
+  return [
+    ...QUALITY_PRESETS.map(({ id, label }) => ({ id, label })),
+    ...profiles.map(({ id, name }) => ({ id, label: name })),
+  ];
+}
+
+export function isKnownPreset(value: unknown, profiles: readonly UserProfile[]): value is PresetId {
+  return presetChoices(profiles).some(({ id }) => id === value);
+}
+
+export function resolvePresetLabel(
+  preset: string | undefined,
+  profiles: readonly UserProfile[] = [],
+): string {
+  return presetChoices(profiles).find(({ id }) => id === preset)?.label ?? 'Balanced';
+}
 
 export function applyPresetToSettings(
   settings: ThorSettings,
-  presetId: QualityPresetId,
+  presetId: PresetId,
 ): ThorSettings {
-  const definition = Object.hasOwn(QUALITY_PRESET_MAP, presetId)
-    ? QUALITY_PRESET_MAP[presetId]
-    : undefined;
+  const profile = settings.profiles.find((p) => p.id === presetId);
+  if (profile) {
+    return {
+      ...settings,
+      preset: profile.id,
+      stream: { ...settings.stream, ...profile.stream },
+      display: { ...settings.display, ...profile.arrangement },
+    };
+  }
+  const definition = QUALITY_PRESETS.find((p) => p.id === presetId);
   if (!definition?.stream) {
     return {
       ...settings,
@@ -76,7 +124,7 @@ export function applyPresetToSettings(
   }
   return {
     ...settings,
-    preset: presetId,
+    preset: definition.id,
     stream: {
       ...settings.stream,
       ...definition.stream,
@@ -85,20 +133,95 @@ export function applyPresetToSettings(
 }
 
 export function inferMatchingPreset(stream: ThorSettings['stream']): QualityPresetId {
-  for (const preset of QUALITY_PRESETS) {
-    if (!preset.stream) {
-      continue;
-    }
-    if (
-      stream.topBitrateMbps === preset.stream.topBitrateMbps &&
-      stream.bottomBitrateMbps === preset.stream.bottomBitrateMbps &&
-      stream.videoCodec === preset.stream.videoCodec &&
-      stream.operatingRateFps === preset.stream.operatingRateFps &&
-      stream.audioCodec === preset.stream.audioCodec &&
-      stream.gamepadUhid === preset.stream.gamepadUhid
-    ) {
-      return preset.id;
-    }
-  }
-  return 'custom';
+  const match = QUALITY_PRESETS.find(
+    ({ stream: values }) => values && PRESET_STREAM_KEYS.every((key) => stream[key] === values[key]),
+  );
+  return match?.id ?? 'custom';
+}
+
+/** Names what these settings are. A profile also fixes the arrangement, so it wins over a built-in. */
+export function matchPreset({
+  stream,
+  display,
+  profiles,
+}: Pick<ThorSettings, 'stream' | 'display' | 'profiles'>): PresetId {
+  const profile = profiles.find(
+    (p) =>
+      PRESET_STREAM_KEYS.every((key) => p.stream[key] === stream[key]) &&
+      ARRANGEMENT_KEYS.every((key) => p.arrangement[key] === display[key]),
+  );
+  return profile?.id ?? inferMatchingPreset(stream);
+}
+
+export function presetStreamOf({ useVirtualDesktop: _, ...stream }: ThorSettings['stream']): PresetStream {
+  return stream;
+}
+
+export function arrangementOf(display: ThorSettings['display']): Arrangement {
+  const { mappingMode, topMonitorId, bottomMonitorId, useManualCoordinates, manualBottomWindowY } =
+    display;
+  return { mappingMode, topMonitorId, bottomMonitorId, useManualCoordinates, manualBottomWindowY };
+}
+
+export function isProfileId(value: unknown): value is ProfileId {
+  return typeof value === 'string' && /^profile:[\w-]{1,64}$/.test(value);
+}
+
+/** Lists show presets and profiles by name, so names are unique across both, ignoring case. */
+const sameName = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+
+/** The tidy form of a typed name, or null when it is empty, too long or a built-in preset's name. */
+export function parseProfileName(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
+  const name = value.replace(/[\p{Cc}\s]+/gu, ' ').trim();
+  const usable =
+    name.length > 0 &&
+    name.length <= PROFILE_NAME_MAX &&
+    !QUALITY_PRESETS.some((p) => sameName(p.label, name));
+  return usable ? name : null;
+}
+
+export function findProfileByName(
+  profiles: readonly UserProfile[],
+  name: string,
+): UserProfile | undefined {
+  return profiles.find((p) => sameName(p.name, name));
+}
+
+/** Stores the current quality and arrangement. An existing profile with this name is replaced. */
+export function saveProfile(settings: ThorSettings, name: string, newId: ProfileId): ThorSettings {
+  const existing = findProfileByName(settings.profiles, name);
+  const profile: UserProfile = {
+    id: existing?.id ?? newId,
+    name,
+    stream: presetStreamOf(settings.stream),
+    arrangement: arrangementOf(settings.display),
+  };
+  return {
+    ...settings,
+    preset: profile.id,
+    profiles: existing
+      ? settings.profiles.map((p) => (p === existing ? profile : p))
+      : [...settings.profiles, profile],
+  };
+}
+
+export function renameProfile(settings: ThorSettings, id: ProfileId, name: string): ThorSettings {
+  if (!settings.profiles.some((p) => p.id === id)) throw Error('Unknown profile');
+  const holder = findProfileByName(settings.profiles, name);
+  if (holder && holder.id !== id) throw Error('Profile name already in use');
+  return {
+    ...settings,
+    profiles: settings.profiles.map((p) => (p.id === id ? { ...p, name } : p)),
+  };
+}
+
+/** Removes the profile and keeps its values in use. They only lose their name. */
+export function deleteProfile(settings: ThorSettings, id: ProfileId): ThorSettings {
+  const profiles = settings.profiles.filter((p) => p.id !== id);
+  return {
+    ...settings,
+    profiles,
+    preset: settings.preset === id ? matchPreset({ ...settings, profiles }) : settings.preset,
+  };
 }

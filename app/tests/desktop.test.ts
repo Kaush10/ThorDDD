@@ -65,8 +65,15 @@ describe('IPC', () => {
     const api = commands(engine, {
       version: 'test',
       theme: () => 'dark',
-      settings: vi.fn(),
+      machine: () => ({
+        platform: 'win32',
+        release: '10.0.26100',
+        arch: 'x64',
+        hostname: 'TEST-PC',
+        usernames: ['tester'],
+      }),
       copy: vi.fn(),
+      saveReport: vi.fn(),
       help: vi.fn(),
     });
     await Promise.all([
@@ -97,6 +104,7 @@ describe('renderer', () => {
         go: vi.fn(),
         update: vi.fn(),
         preset: vi.fn(),
+        profile: { save: vi.fn(), rename: vi.fn(), remove: vi.fn() },
       };
       const screen = board.startsWith('tray')
         ? createElement(TrayPreview, { active: board === 'tray-active' })
@@ -227,6 +235,7 @@ describe('main lifecycle & command-runner resource hygiene', () => {
           getMonitors = getMonitors;
           onStateChange = vi.fn(() => () => {});
           onLogsAppend = vi.fn(() => () => {});
+          onSettingsChange = vi.fn(() => () => {});
           shutdown = shutdown;
         },
       };

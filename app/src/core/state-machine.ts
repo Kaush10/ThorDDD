@@ -7,6 +7,7 @@ import type {
   EngineSnapshot,
   EngineStateName,
   ErrorCode,
+  SessionHealth,
   SessionJournal,
   ToolHealthReport,
 } from './types';
@@ -22,6 +23,11 @@ const ALLOWED_TRANSITIONS: Readonly<Record<EngineStateName, readonly EngineState
   CleaningUp: ['Connecting', 'WaitingForDevice', 'Unauthorized', 'Error'],
   Error: ['CheckingTools', 'WaitingForDevice', 'Connecting', 'CleaningUp'],
 };
+
+/** While true, Preferences and the tray hold quality and arrangement still under the live streams. */
+export function locksSettings(state: EngineStateName): boolean {
+  return state === 'Docking' || state === 'ActiveSession' || state === 'CleaningUp';
+}
 
 export class InvalidTransitionError extends Error {
   readonly code: ErrorCode = 'INVALID_TRANSITION';
@@ -137,6 +143,7 @@ export type StateMachineEvent =
   | { type: 'START_DOCK'; step?: DockingStep; progressPct?: number }
   | { type: 'DOCK_STEP_PROGRESS'; step: DockingStep; progressPct: number }
   | { type: 'DOCK_READY'; session: ActiveSessionContext; journalDirty: boolean }
+  | { type: 'SESSION_HEALTH'; health: SessionHealth }
   | {
       type: 'STOP_SESSION';
       reason: CleanupReason;
@@ -321,6 +328,13 @@ export function transitionSnapshot(
         toolHealth,
         session: event.session,
       };
+    }
+
+    case 'SESSION_HEALTH': {
+      if (current.state !== 'ActiveSession') {
+        throw new InvalidTransitionError(current.state, 'ActiveSession', event.type);
+      }
+      return { ...current, session: { ...current.session, health: event.health } };
     }
 
     case 'STOP_SESSION': {

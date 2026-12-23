@@ -1,0 +1,244 @@
+import type {
+  DeviceInfo,
+  EngineSnapshot,
+  LogEntry,
+  SessionJournal,
+  ThorSettings,
+  ToolHealthReport,
+  WindowsMonitorInfo,
+} from './types';
+
+/** Facts about this PC. The names are used only to find and remove them from the report. */
+export interface DiagnosticsHost {
+  appVersion: string;
+  platform: string;
+  release: string;
+  arch: string;
+  hostname: string;
+  /** The account name and the home folder name, which Windows lets differ. */
+  usernames: string[];
+}
+
+export interface DiagnosticsInput {
+  generatedAt: string;
+  host: DiagnosticsHost;
+  snapshot: EngineSnapshot;
+  toolHealth: ToolHealthReport | null;
+  settings: ThorSettings;
+  monitors: readonly WindowsMonitorInfo[];
+  journal: SessionJournal | null;
+  logs: readonly LogEntry[];
+  /** Every serial ADB has listed since launch, connected or not. */
+  serials: readonly string[];
+}
+
+export interface KnownIdentifiers {
+  serials: readonly string[];
+  hostnames: readonly string[];
+  usernames: readonly string[];
+}
+
+const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+// A word starts after a non-word character, or after an escaped newline or tab in quoted text.
+const WORD_START = String.raw`(?:(?<![\p{L}\p{N}])|(?<=\\[nrt]))`;
+const WORD_END = String.raw`(?![\p{L}\p{N}])`;
+const SEPARATOR = String.raw`(?:\\+|/+|%5C|%2F)`;
+const HEX = '[0-9a-f]{1,4}';
+const HEX_GROUPS = `${HEX}(?::${HEX})*`;
+const ADB_STATUS =
+  '(?:device|unauthorized|offline|authorizing|connecting|recovery|sideload|bootloader|no permissions)';
+
+/** Matches any of `values`, longest first so a value never hides inside a shorter one. */
+function anyOf(values: readonly string[], start = '', end = ''): RegExp | null {
+  const known = values.filter(Boolean).sort((a, b) => b.length - a.length);
+  return known.length > 0
+    ? new RegExp(`${start}(?:${known.map(escapeRegExp).join('|')})${end}`, 'giu')
+    : null;
+}
+
+// Folder names may hold spaces and apostrophes, so the name runs to the next separator. Without one
+// it runs to a character Windows forbids in names, which can take the rest of the sentence with it.
+const HOME_FOLDER = new RegExp(
+  String.raw`(${SEPARATOR}(?:Users|home)${SEPARATOR})(?:[^\\/"<>|:;,*?\r\n]+?(?=${SEPARATOR})|[^\\/"<>|:;,*?\r\n]+)`,
+  'giu',
+);
+
+// Serials that adb or scrcpy prints for a device this app never listed.
+const TOKEN_START = String.raw`(?<=^|\s|\\[nrt])`;
+const PRINTED_SERIALS = [
+  /(?<=--serial[= ]|(?:^|\s)-s )[^\s"'`<>,;\\]+/giu,
+  /(?<=\bserial[\\"']*\s*[:=]\s*[\\"']*)[^\s"'`<>,;}\\]+/giu,
+  /(?<=\bdevice ')[^'<>]+(?=')/giu,
+  /\badb-[\w-]+\._adb-tls-\w+\._tcp\b/giu,
+  // scrcpy's device list, then `adb devices` with and without -l
+  new RegExp(String.raw`(?<=\((?:usb|tcpip)\)\s+)[^\s<>\\]+(?=\s+${ADB_STATUS}\b)`, 'giu'),
+  new RegExp(String.raw`${TOKEN_START}[^\s<>\\]+(?=(?:\t|\\t| {2,})${ADB_STATUS}\b)`, 'giu'),
+  new RegExp(
+    String.raw`${TOKEN_START}[^\s<>\\]+(?= ${ADB_STATUS} (?:usb|product|model|device|transport_id):)`,
+    'giu',
+  ),
+];
+
+const PRINTED_HOSTS = [
+  // \\server\share
+  /(?<=(?:^|[\s"'`=(,;])\\{2,})[\w-][\w.-]*/gu,
+  /(?:[\w-]+\.)+(?:ts\.net|local|lan|internal|localdomain|home\.arpa)(?![\w-]|\.\w)/giu,
+];
+
+const ADDRESSES = [
+  /(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}(?!\d)/gu,
+  // IPv6, which covers Tailscale's fd7a:115c:a1e0::/48. Clock times have too few groups to match.
+  new RegExp(`${WORD_START}(?:${HEX_GROUPS}::(?:${HEX_GROUPS})?|::${HEX_GROUPS})(?!\\w)`, 'giu'),
+  new RegExp(`${WORD_START}(?:${HEX}:){7}${HEX}(?!\\w)`, 'giu'),
+  // MAC
+  new RegExp(`${WORD_START}(?:[0-9a-f]{2}[:-]){5}[0-9a-f]{2}(?!\\w)`, 'giu'),
+];
+
+/**
+ * Removes device serials, user names, host names and network addresses from text. Each serial, host
+ * and address gets a numbered stand-in, so a reader can still tell two devices apart. Stand-ins are
+ * not hashes, because a serial is short enough to recover from its hash.
+ */
+export function createRedactor(known: KnownIdentifiers): (text: string) => string {
+  const standIns = new Map<string, string>();
+  const totals = { serial: 0, host: 0, address: 0 };
+  const standIn = (kind: keyof typeof totals) => (value: string) => {
+    const key = `${kind}:${value.toLowerCase()}`;
+    const name = standIns.get(key) ?? `<${kind}-${++totals[kind]}>`;
+    standIns.set(key, name);
+    return name;
+  };
+  // Numbered in the order given, so the report does not depend on which log line comes first.
+  known.serials.filter(Boolean).forEach(standIn('serial'));
+
+  // Windows also shows a host by its first label, or by its first 15 characters.
+  const hosts = known.hostnames.flatMap((h) => [h, h.split('.')[0] ?? '', h.slice(0, 15)]);
+  const serials = anyOf(known.serials);
+  const hostnames = anyOf(hosts, WORD_START, WORD_END);
+  const usernames = anyOf(known.usernames, WORD_START, WORD_END);
+
+  return (text) => {
+    let out = text;
+    if (serials) out = out.replace(serials, standIn('serial'));
+    for (const pattern of PRINTED_SERIALS) out = out.replace(pattern, standIn('serial'));
+    out = out.replace(HOME_FOLDER, '$1<user>');
+    if (hostnames) out = out.replace(hostnames, '<this-pc>');
+    if (usernames) out = out.replace(usernames, '<user>');
+    for (const pattern of PRINTED_HOSTS) out = out.replace(pattern, standIn('host'));
+    for (const pattern of ADDRESSES) out = out.replace(pattern, standIn('address'));
+    return out;
+  };
+}
+
+function devicesIn(snapshot: EngineSnapshot): DeviceInfo[] {
+  if ('devices' in snapshot) return snapshot.devices;
+  if (snapshot.state === 'ActiveSession') return [snapshot.session.device];
+  return 'device' in snapshot && snapshot.device ? [snapshot.device] : [];
+}
+
+function describeState(snapshot: EngineSnapshot) {
+  switch (snapshot.state) {
+    case 'ActiveSession': {
+      const { startedAtMs, bottomDisplayId, virtualDesktopActive, stream, health } = snapshot.session;
+      const { mode, fullscreen } = snapshot.session.monitorAssignment;
+      return {
+        name: snapshot.state,
+        startedAt: new Date(startedAtMs).toISOString(),
+        bottomDisplayId,
+        virtualDesktopActive,
+        layout: { mode, fullscreen },
+        stream,
+        health,
+      };
+    }
+    case 'Docking':
+      return { name: snapshot.state, step: snapshot.step };
+    case 'CleaningUp':
+      return { name: snapshot.state, step: snapshot.step, reason: snapshot.reason };
+    case 'Error': {
+      const { code, title, details } = snapshot.error;
+      return { name: snapshot.state, previous: snapshot.previousState, code, title, details };
+    }
+    default:
+      return { name: snapshot.state };
+  }
+}
+
+/** One report for both Copy and Export. The same input always gives the same text. */
+export function formatDiagnostics(input: DiagnosticsInput): string {
+  const { host, settings, monitors, journal, toolHealth } = input;
+  const devices = devicesIn(input.snapshot);
+  // Windows monitor IDs identify this PC, so the report numbers them.
+  const monitorRef = (id: string | null) => {
+    const index = monitors.findIndex((m) => m.id === id);
+    return id === null ? null : index < 0 ? 'not connected' : `monitor-${index + 1}`;
+  };
+  const withMonitorRefs = <T extends { topMonitorId: string | null; bottomMonitorId: string | null }>(
+    layout: T,
+  ) => ({
+    ...layout,
+    topMonitorId: monitorRef(layout.topMonitorId),
+    bottomMonitorId: monitorRef(layout.bottomMonitorId),
+  });
+
+  const report = {
+    report: 'ThorDDD diagnostics',
+    generatedAt: input.generatedAt,
+    app: { version: host.appVersion, os: `${host.platform} ${host.release}`, arch: host.arch },
+    state: describeState(input.snapshot),
+    tools: toolHealth && {
+      ok: toolHealth.ok,
+      virtualDesktopAvailable: toolHealth.virtualDesktopAvailable,
+      missingRequired: toolHealth.missingRequired,
+      corruptFiles: toolHealth.corruptFiles,
+      warnings: toolHealth.warnings,
+    },
+    devices: devices.map(({ serial, status, model, isLikelyThor }) => ({
+      serial,
+      status,
+      model,
+      isLikelyThor,
+    })),
+    monitors: monitors.map(({ id, label, isPrimary, scaleFactor, physicalBounds }) => ({
+      id: monitorRef(id),
+      label,
+      isPrimary,
+      scaleFactor,
+      physicalBounds,
+    })),
+    settings: {
+      ...settings,
+      display: withMonitorRefs(settings.display),
+      // Names are the user's own words. The IDs are enough to follow the active one.
+      profiles: settings.profiles.map(({ id, stream, arrangement }) => ({
+        id,
+        stream,
+        arrangement: withMonitorRefs(arrangement),
+      })),
+    },
+    journal,
+    logs: input.logs.map(
+      ({ timestamp, level, scope, message, meta }) =>
+        `${timestamp} ${level.toUpperCase()} [${scope}] ${message}${meta ? ` ${JSON.stringify(meta)}` : ''}`,
+    ),
+  };
+
+  const redact = createRedactor({
+    serials: [
+      ...new Set([
+        ...devices.map((d) => d.serial),
+        ...(journal ? [journal.deviceSerial] : []),
+        ...input.serials,
+      ]),
+    ],
+    hostnames: [host.hostname],
+    usernames: host.usernames,
+  });
+  // The replacer sees each string before JSON escapes it, so the patterns read the original text.
+  return JSON.stringify(
+    report,
+    (_key, value: unknown) => (typeof value === 'string' ? redact(value) : value),
+    2,
+  );
+}
