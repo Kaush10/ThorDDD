@@ -54,7 +54,7 @@ $env:ELECTRON_RUN_AS_NODE = $null
 
 1. On the Ayn Thor, open **Settings**, then **About handheld**, and tap **Build number** seven times. Turn on **USB debugging** under **System** and **Developer options**.
 2. Connect the Thor, unlock it, and approve the USB debugging prompt for your PC. Use a direct USB 3 port for 120 Hz.
-3. Check the monitor assignments in **Companion**. If they are reversed, open **Preferences**, choose **Displays**, and click **Swap Screens**.
+3. Check the monitor assignments in **Companion**. If they are reversed, open **Preferences**, choose **Displays**, and click **Swap Screens**. To pick a monitor pair yourself, use **Arrangement** under **Preferences → Displays**.
 4. Click **Start Dual-Screen**. Turn on **Auto-dock when plugged in** and leave ThorDDD in the system tray to start automatically next time.
 5. Click **End Session** or press **Ctrl + Shift + Q** before unplugging. Closing the window keeps the app in the tray by default.
 

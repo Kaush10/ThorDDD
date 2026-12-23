@@ -52,7 +52,7 @@ export function Setup({ ui: { board, go, snapshot, isDemoMode } }: { ui: UI }) {
             />
           </div>
           <div className="grow center">
-            <ThorPlate width={220} state="waiting" />
+            <ThorPlate width={182} state="waiting" />
           </div>
         </div>
       ) : (
@@ -60,7 +60,7 @@ export function Setup({ ui: { board, go, snapshot, isDemoMode } }: { ui: UI }) {
           className="column center grow"
           style={{ gap: step === 1 ? 28 : 20, paddingBottom: step === 1 ? 8 : 0 }}
         >
-          <ThorPlate state={step === 1 ? 'ready' : 'unauthorized'} width={step === 1 ? 254 : 228} />
+          <ThorPlate state={step === 1 ? 'ready' : 'unauthorized'} width={step === 1 ? 210 : 188} />
           <div className="column" style={{ width: 460, gap: 8, textAlign: 'center' }}>
             {step === 1 ? (
               <>

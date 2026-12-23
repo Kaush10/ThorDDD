@@ -376,7 +376,7 @@ kbd {
 
 .stage {
   position: relative;
-  aspect-ratio: 1200 / 500;
+  aspect-ratio: 1200 / 520;
 }
 
 .stage > * {
@@ -384,25 +384,25 @@ kbd {
 }
 
 .desk {
-  top: 4%;
+  top: 6%;
   left: 45%;
 }
 
 .name {
-  top: 23.4%;
-  left: 7.5%;
+  top: 10.4%;
+  left: 8.6%;
 }
 
 .monitors {
-  top: 10%;
+  top: 11.92%;
   left: 45%;
   width: 32.5%;
 }
 
 .thor {
-  top: 28.6%;
-  left: 7.5%;
-  width: 26.7%;
+  top: 15.38%;
+  left: 8.33%;
+  width: 22.33%;
 }
 
 .cable {
@@ -422,12 +422,12 @@ kbd {
 
 .readouts > div {
   position: absolute;
-  top: calc(24.1% - 0.775em);
+  top: calc(25.48% - 0.775em);
   white-space: nowrap;
 }
 
 .readouts > div:last-child {
-  top: calc(70.7% - 0.775em);
+  top: calc(70.29% - 0.775em);
 }
 
 .readouts dt {
@@ -458,21 +458,6 @@ kbd {
 
 .tasks {
   fill: var(--tasks);
-}
-
-.glass {
-  fill: #08090c;
-}
-
-.stick {
-  fill: #1d1f26;
-  stroke: #41444c;
-}
-
-.key {
-  fill: #0b0c10;
-  stroke: #545761;
-  stroke-width: 0.75;
 }
 
 .ground,
@@ -511,15 +496,9 @@ kbd {
   stroke-width: 7;
 }
 
-.port {
-  stroke: #08090c;
-  stroke-width: 3;
-}
-
 .stream,
 .rate,
 .live,
-.stick circle:first-child,
 .cord,
 .plug,
 .lit {
@@ -560,9 +539,8 @@ kbd {
   visibility: visible;
 }
 
-[data-state='docked'] .stick circle:first-child {
-  stroke: #4ae07a;
-  stroke-width: 1.75;
+[data-state='docked'] .thor {
+  --led: #8fe9f0;
 }
 
 /* Docking runs in order: cable goes live, then the top stream, then the bottom one. */
@@ -611,15 +589,15 @@ kbd {
 }
 
 [data-state='unplugged'] .plug {
-  transform: translateX(var(--pull));
+  transform: translateY(var(--pull));
 }
 
 .wide {
-  --pull: 44px;
+  --pull: 26px;
 }
 
 .tall {
-  --pull: 26px;
+  --pull: 18px;
 }
 
 @container (max-width: 52rem) {
@@ -660,7 +638,7 @@ kbd {
     --u: calc(min(100cqw, 27rem) / 360);
     width: calc(360 * var(--u));
     margin-inline: auto;
-    padding: calc(620 * var(--u)) 1rem 1rem;
+    padding: calc(720 * var(--u)) 1rem 1rem;
     aspect-ratio: auto;
   }
 
@@ -671,7 +649,7 @@ kbd {
 
   .name {
     top: calc(376 * var(--u) - 1.5rem);
-    left: 13.9%;
+    left: 14.4%;
   }
 
   .cable {
@@ -694,8 +672,8 @@ kbd {
 
   .thor {
     top: calc(380 * var(--u));
-    left: 13.9%;
-    width: 58.3%;
+    left: 13.6%;
+    width: 61.7%;
   }
 
   .readouts {

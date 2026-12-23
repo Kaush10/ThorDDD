@@ -1,54 +1,38 @@
 /* The handheld scales as one unit across setup and Companion. */
 .thor {
   container-type: inline-size;
+  position: relative;
   flex: none;
+  aspect-ratio: 308 / 378;
   filter: drop-shadow(0 2px 2px #0002) drop-shadow(0 10px 12px #0002);
 }
-.lid,
-.deck {
-  background: linear-gradient(155deg, #444751, var(--device-shell) 55%, #1c1e24);
-  box-shadow:
-    inset 0 0 0 1px #ffffff2b,
-    inset 0 2px 1px #ffffff1c,
-    inset 0 -3px 2px #0005;
-  border-radius: 6cqw;
+.thor svg {
+  display: block;
 }
-.lid {
-  padding: 4cqw;
-}
-.hinge {
-  width: 78%;
-  height: 2.2cqw;
-  margin: auto;
-  background: linear-gradient(#121317, #51545c 35%, #15161b);
-}
-.deck {
-  display: grid;
-  grid-template-columns: 1fr 56% 1fr;
-  grid-template-rows: 1fr 1fr;
-  place-items: center;
-  padding-block: 4cqw 5cqw;
-  border-radius: 5cqw 5cqw 9cqw 9cqw;
-}
+/* Screen boxes in thor.svg units. Its viewBox starts at x = -4. */
 .glass {
-  width: 100%;
-  background: var(--device-glass) center / cover;
-  border-radius: 2.6cqw;
-  box-shadow:
-    0 0 0 1cqw #101115,
-    0 0 0 1.3cqw #ffffff12;
+  position: absolute;
+  left: calc((var(--x) + 4) / 308 * 100%);
+  top: calc(var(--y) / 378 * 100%);
+  width: calc(var(--w) / 308 * 100%);
+  height: calc(var(--h) / 378 * 100%);
+  background: center / cover;
   display: grid;
   place-items: center;
 }
-.deck .glass {
-  grid-row: 1 / 3;
-  grid-column: 2;
+.glass.top {
+  --x: 12;
+  --y: 11;
+  --w: 276;
+  --h: 155.25;
   border-radius: 2cqw;
 }
-/* Both views show the physical screens, independent of Android's size override. */
-.peaks,
-.valley {
-  aspect-ratio: 16 / 9;
+.glass.bottom {
+  --x: 74.5;
+  --y: 208;
+  --w: 151;
+  --h: 131.5;
+  border-radius: 0.8cqw;
 }
 .peaks {
   --scene: url('../../assets/peaks.svg');
@@ -63,65 +47,18 @@
   background-image: var(--scene);
   filter: grayscale(1) brightness(0.46);
 }
-.thor[data-state='active'] .stick {
-  outline: 0.55cqw solid #52dda7;
-}
-.stick,
-.buttons,
-.dpad {
-  width: 11cqw;
-  aspect-ratio: 1;
-}
-.stick {
-  border-radius: 50%;
-  background: radial-gradient(circle, #25272d 45%, #141519 48%, #41444c 53%, #1d1f26 66%);
-  box-shadow:
-    0 0 0 1cqw #121317,
-    0 0.8cqw 0 1cqw #ffffff24;
-}
-.dpad {
-  background: linear-gradient(140deg, #24262d, #090a0e);
-  clip-path: polygon(
-    33% 0,
-    67% 0,
-    67% 33%,
-    100% 33%,
-    100% 67%,
-    67% 67%,
-    67% 100%,
-    33% 100%,
-    33% 67%,
-    0 67%,
-    0 33%,
-    33% 33%
-  );
-}
-.buttons {
-  --key: radial-gradient(
-      circle,
-      #21232a 38%,
-      #101116 52%,
-      #08090c 61%,
-      #ffffff45 69%,
-      transparent 70%
-    )
-    no-repeat;
-  background:
-    var(--key) top,
-    var(--key) right,
-    var(--key) bottom,
-    var(--key) left;
-  background-size: 4cqw 4cqw;
+.thor[data-state='active'] {
+  --led: #8fe9f0;
 }
 .prompt {
   background: #2a2b30;
   color: #eee;
   border-radius: 3cqw;
   padding: 4cqw;
-  font: 3.35cqw/1.5 var(--font-ui);
+  font: 4cqw/1.5 var(--font-ui);
 }
 .prompt > b {
-  font-size: 4cqw;
+  font-size: 4.8cqw;
 }
 .prompt div:last-child {
   text-align: right;

@@ -39,8 +39,6 @@
   --color-light-amber-bg: rgb(255 159 10 / 14%);
   --color-light-red: #c02626;
   --color-light-red-bg: rgb(255 59 48 / 11%);
-  --color-light-device-shell: #232428;
-  --color-light-device-glass: #0c0c0e;
   --color-dark-canvas: #141416;
   --color-dark-surface: #1c1c1f;
   --color-dark-recessed: #26262a;
@@ -62,8 +60,6 @@
   --color-dark-amber-bg: rgb(255 159 10 / 16%);
   --color-dark-red: #ff6961;
   --color-dark-red-bg: rgb(255 69 58 / 15%);
-  --color-dark-device-shell: #2c2d32;
-  --color-dark-device-glass: #0a0a0c;
   --font-ui: 'ThorDDD UI', 'Segoe UI', system-ui;
   --font-display: 'ThorDDD UI', 'Segoe UI', system-ui;
   --font-mono: 'ThorDDD Mono', 'Cascadia Mono', Consolas, ui-monospace;
@@ -123,8 +119,6 @@
   --amber-bg: var(--color-light-amber-bg);
   --red: var(--color-light-red);
   --red-bg: var(--color-light-red-bg);
-  --device-shell: var(--color-light-device-shell);
-  --device-glass: var(--color-light-device-glass);
 }
 [data-theme='dark'] {
   color-scheme: dark;
@@ -149,6 +143,4 @@
   --amber-bg: var(--color-dark-amber-bg);
   --red: var(--color-dark-red);
   --red-bg: var(--color-dark-red-bg);
-  --device-shell: var(--color-dark-device-shell);
-  --device-glass: var(--color-dark-device-glass);
 }

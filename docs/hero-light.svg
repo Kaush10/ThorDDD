@@ -18,9 +18,6 @@
     .mono { font-family: ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace; fill: var(--detail) }
   </style>
   <defs>
-    <linearGradient id="shell" x2=".25" y2="1">
-      <stop stop-color="#393B43"/><stop offset="1" stop-color="#14151A"/>
-    </linearGradient>
     <linearGradient id="sky" x2=".1" y2="1">
       <stop stop-color="#0059d5"/><stop offset=".48" stop-color="#53baff"/>
       <stop offset=".73" stop-color="#ffdcc6"/><stop offset="1" stop-color="#ffad83"/>
@@ -31,7 +28,6 @@
     <linearGradient id="water" x2=".1" y2="1">
       <stop stop-color="#77dfff"/><stop offset="1" stop-color="#0879fb"/>
     </linearGradient>
-    <clipPath id="glass"><rect width="288" height="162" rx="8"/></clipPath>
     <g id="peaks">
       <rect width="288" height="162" fill="url(#sky)"/>
       <circle cx="188" cy="85" r="31" fill="#ffeed5" opacity=".2"/>
@@ -51,31 +47,65 @@
       <path fill="#05245f" d="M0 112 63 118 159 111 225 108 288 89V162H0Z"/>
       <path fill="url(#water)" d="M152 87C83 99 190 94 180 105S69 119 219 162H73C-36 118 146 111 160 106S75 99 152 87Z"/>
     </g>
-    <g id="stick">
-      <circle r="9.5" fill="#101115" stroke="#545761"/>
-      <circle r="5.5" fill="#25272D" stroke="#41444C"/>
+    <g id="thor" fill="none">
+      <defs>
+        <linearGradient id="thor-shell" x2=".3" y2="1">
+          <stop stop-color="#3A3C42"/><stop offset=".5" stop-color="#222327"/><stop offset="1" stop-color="#16171A"/>
+        </linearGradient>
+        <linearGradient id="thor-barrel" x2="0" y2="1">
+          <stop stop-color="#0C0D0F"/><stop offset=".3" stop-color="#4A4D55"/><stop offset=".55" stop-color="#25272B"/><stop offset="1" stop-color="#08090A"/>
+        </linearGradient>
+        <linearGradient id="thor-face" x2=".7" y2="1">
+          <stop stop-color="#101114"/><stop offset=".45" stop-color="#26282D"/><stop offset="1" stop-color="#33353B"/>
+        </linearGradient>
+        <radialGradient id="thor-cap">
+          <stop stop-color="#17181B"/><stop offset=".62" stop-color="#2A2C31"/><stop offset=".7" stop-color="#3D4047"/><stop offset="1" stop-color="#1B1C20"/>
+        </radialGradient>
+        <g id="thor-stick">
+          <circle r="19" fill="#08090B" stroke="#4A4D55" stroke-width=".8"/>
+          <circle r="15.2" stroke="var(--led, #30343B)" stroke-width="2.6"/>
+          <circle r="11.5" fill="url(#thor-cap)" stroke="#08090B" stroke-width="1.4"/>
+        </g>
+        <circle id="thor-dot" r="3.6" fill="#1B1C20" stroke="#5A5D66" stroke-width=".8"/>
+      </defs>
+      <rect x="-3.5" y="187" width="307" height="20" rx="6" fill="#0E0F11" stroke="#3A3D44" stroke-width=".8"/>
+      <path d="M15 .5h270a14.5 14.5 0 0 1 14.5 14.5v159a4 4 0 0 1-4 4h-291a4 4 0 0 1-4-4V15A14.5 14.5 0 0 1 15 .5Z" fill="url(#thor-shell)" stroke="#5D6068"/>
+      <path d="M15 3.5h270a11.5 11.5 0 0 1 11.5 11.5v160h-293V15A11.5 11.5 0 0 1 15 3.5Z" fill="#050607"/>
+      <rect id="thor-top-screen" x="12" y="11" width="276" height="155.25" rx="6" fill="#0B0C0E"/>
+      <path d="M6 199h288a5.5 5.5 0 0 1 5.5 5.5V360a17.5 17.5 0 0 1-17.5 17.5H18A17.5 17.5 0 0 1 .5 360V204.5A5.5 5.5 0 0 1 6 199Z" fill="url(#thor-shell)" stroke="#5D6068"/>
+      <path d="M3.5 201h293v144a14 14 0 0 1-14 14h-59.5l-5-14.5H82L77 359H17.5a14 14 0 0 1-14-14Z" fill="url(#thor-face)" stroke="#0A0B0C" stroke-width=".8"/>
+      <rect x="1" y="176.5" width="298" height="24" rx="6" fill="url(#thor-barrel)" stroke="#08090A" stroke-width=".8"/>
+      <path d="M44 177v23M256 177v23" stroke="#050607" stroke-width="1.6"/>
+      <path d="M45.5 177.5v22M257.5 177.5v22" stroke="#6B6F78" stroke-opacity=".5" stroke-width=".6"/>
+      <rect id="thor-bottom-screen" x="74.5" y="208" width="151" height="131.5" rx="2.5" fill="#0B0C0E"/>
+      <use href="#thor-dot" x="65" y="210"/>
+      <use href="#thor-stick" x="35" y="235"/>
+      <circle cx="35" cy="290" r="19" fill="#0F1012"/>
+      <path d="M29.5 274.5h11v10h10v11h-10v10h-11v-10h-10v-11h10Z" fill="#24262A" stroke="#50535B" stroke-width=".8" stroke-linejoin="round"/>
+      <path d="M32 287l3 3 3-3M32 293l3-3 3 3" stroke="#0B0C0E" stroke-width="1.2"/>
+      <path d="M13 331h22M265 331h22" stroke="#050607" stroke-width="2.6" stroke-linecap="round"/>
+      <use href="#thor-dot" x="59" y="327"/>
+      <use href="#thor-dot" x="235" y="210"/>
+      <circle cx="265" cy="237" r="23" fill="#0F1012"/>
+      <g fill="#24262A" stroke="#50535B" stroke-width=".8">
+        <circle cx="265" cy="224.5" r="7.2"/><circle cx="252.5" cy="237" r="7.2"/><circle cx="277.5" cy="237" r="7.2"/><circle cx="265" cy="249.5" r="7.2"/>
+      </g>
+      <g font-family="'Segoe UI', Helvetica, Arial, sans-serif" font-size="8" font-weight="600" text-anchor="middle" fill="#D9DBE0">
+        <text x="265" y="227.4">X</text><text x="252.5" y="239.9">Y</text><text x="277.5" y="239.9">A</text><text x="265" y="252.4">B</text>
+      </g>
+      <use href="#thor-stick" x="265" y="290"/>
+      <use href="#thor-dot" x="241" y="327"/>
+      <rect x="135.5" y="347" width="29" height="10" rx="2" fill="#141518" stroke="#50535B" stroke-width=".8"/>
+      <text x="150.8" y="354.6" font-family="'Segoe UI', Helvetica, Arial, sans-serif" font-size="7" font-weight="700" letter-spacing="1.4" text-anchor="middle" fill="#9A9DA6">AYN</text>
+      <g fill="#0E0F11" stroke="#50535B" stroke-width=".8">
+        <circle cx="95" cy="352" r="3"/><circle cx="205" cy="352" r="3"/>
+        <rect x="38" y="364.5" width="38" height="7" rx="3.5"/><rect x="91" y="364.5" width="16" height="7" rx="3.5"/>
+        <circle cx="181" cy="368" r="3.5"/><rect x="202" y="364.5" width="40" height="7" rx="2"/>
+      </g>
+      <path d="M44 368h5M65 368h5m-2.5-2.5v5" stroke="#9A9DA6" stroke-width=".8"/>
+      <rect id="thor-usb-c" x="142" y="365" width="16" height="6" rx="3" fill="#000" stroke="#8B8E97"/>
     </g>
-    <!-- 164 x 170: lid, hinge, deck -->
-    <g id="thor">
-      <path fill="#101115" d="M18 96h128v8H18z"/>
-      <g fill="url(#shell)" stroke="#656873">
-        <rect x=".5" y=".5" width="163" height="97" rx="10"/>
-        <path d="M8.5 102.5h147a8 8 0 0 1 8 8v44a15 15 0 0 1-15 15h-133a15 15 0 0 1-15-15v-44a8 8 0 0 1 8-8Z"/>
-      </g>
-      <g fill="#101115">
-        <rect x="4.5" y="4.5" width="155" height="89" rx="6"/>
-        <rect x="34.5" y="108.5" width="95" height="55" rx="4"/>
-      </g>
-      <use href="#peaks" clip-path="url(#glass)" transform="translate(6 6.25) scale(.527778)"/>
-      <use href="#valley" clip-path="url(#glass)" transform="translate(36 110.125) scale(.319444)"/>
-      <use href="#stick" x="18" y="122"/>
-      <use href="#stick" x="146" y="150"/>
-      <path fill="#0B0C0F" stroke="#545761" d="M15 141.5h6v5.5h5.5v6h-5.5v5.5h-6v-5.5h-5.5v-6h5.5z"/>
-      <g fill="#0B0C0F" stroke="#656873">
-        <circle cx="146" cy="115.5" r="2.9"/><circle cx="152.5" cy="122" r="2.9"/>
-        <circle cx="146" cy="128.5" r="2.9"/><circle cx="139.5" cy="122" r="2.9"/>
-      </g>
-    </g>
+    <clipPath id="thor-glass"><use href="#thor-top-screen"/><use href="#thor-bottom-screen"/></clipPath>
   </defs>
 
   <rect x=".75" y=".75" width="958.5" height="418.5" rx="14" fill="var(--paper)" stroke="var(--rule)" stroke-width="1.5"/>
@@ -101,8 +131,7 @@
   <!-- Desk -->
   <path stroke="var(--rule)" stroke-width="2" d="M412 369h500"/>
   <g fill="var(--stand)">
-    <path d="M756 205h28v20h-28zM760 340h20v16h-20zM497 320h18v44h-18z"/>
-    <rect x="466" y="362" width="80" height="6" rx="2"/>
+    <path d="M756 205h28v20h-28zM760 340h20v16h-20z"/>
   </g>
 
   <!-- Monitors, both drawn at the same pixels-per-unit -->
@@ -123,7 +152,13 @@
   </g>
 
   <!-- Handheld and its one cable -->
-  <use href="#thor" x="424" y="160"/>
-  <path stroke="var(--ink)" stroke-width="4" d="M560 338v13q0 12 12 12h126"/>
-  <path fill="var(--ink)" d="M555 330h10v11h-10zM694 358h12v10h-12z"/>
+  <path stroke="var(--ink)" stroke-width="4" d="M502 318v23q0 22 22 22h174"/>
+  <path fill="var(--ink)" d="M496 308h12v15h-12zM694 358h12v10h-12z"/>
+  <g transform="translate(418 98) scale(0.56)" style="--led: #8FE9F0">
+    <use href="#thor"/>
+    <g clip-path="url(#thor-glass)">
+      <svg x="12" y="11" width="276" height="155.25" viewBox="0 0 288 162" preserveAspectRatio="xMidYMid slice"><use href="#peaks"/></svg>
+      <svg x="74.5" y="208" width="151" height="131.5" viewBox="0 0 288 162" preserveAspectRatio="xMidYMid slice"><use href="#valley"/></svg>
+    </g>
+  </g>
 </svg>
