@@ -54,6 +54,8 @@ export interface WindowsMonitorInfo {
   physicalBounds: RectBounds;
 }
 
+export type ScreenRole = 'top' | 'bottom';
+
 export interface MonitorAssignment {
   mode: 'dual-auto' | 'dual-manual' | 'single-windowed';
   topMonitor: WindowsMonitorInfo;

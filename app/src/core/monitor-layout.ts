@@ -1,4 +1,11 @@
-import type { MonitorAssignment, RectBounds, ThorSettings, WindowsMonitorInfo } from './types';
+import type {
+  EngineSnapshot,
+  MonitorAssignment,
+  RectBounds,
+  ScreenRole,
+  ThorSettings,
+  WindowsMonitorInfo,
+} from './types';
 
 interface DipDisplayLike {
   id: number | string;
@@ -95,7 +102,34 @@ export function computeSingleWindowedOrigins(bounds: RectBounds): {
   };
 }
 
-function centerOf(bounds: RectBounds): { x: number; y: number } {
+interface Point {
+  x: number;
+  y: number;
+}
+
+const distance = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.y - b.y);
+
+function closest(
+  monitors: readonly WindowsMonitorInfo[],
+  distanceTo: (monitor: WindowsMonitorInfo) => number,
+): WindowsMonitorInfo | undefined {
+  return [...monitors].sort((a, b) => distanceTo(a) - distanceTo(b))[0];
+}
+
+/** The monitor under a point on the Windows desktop, or the closest one to it. */
+export function monitorNearest(
+  monitors: readonly WindowsMonitorInfo[],
+  point: Point,
+): WindowsMonitorInfo {
+  const gap = ({ physicalBounds: { x, y, width, height } }: WindowsMonitorInfo) =>
+    distance(point, {
+      x: Math.min(Math.max(point.x, x), x + width - 1),
+      y: Math.min(Math.max(point.y, y), y + height - 1),
+    });
+  return monitors.reduce((best, m) => (gap(m) < gap(best) ? m : best));
+}
+
+function centerOf(bounds: RectBounds): Point {
   const safe = sanitizeBounds(bounds);
   return {
     x: safe.x + safe.width / 2,
@@ -181,17 +215,21 @@ export function resolveMonitorLayout(
 
   // Manual monitor selection override
   if (settings.display.mappingMode === 'manual') {
-    const chosenTop =
-      monitors.find((m) => m.id === settings.display.topMonitorId) ?? primary;
-    const chosenBottom = monitors.find((m) => m.id === settings.display.bottomMonitorId);
+    const savedTop = monitors.find((m) => m.id === settings.display.topMonitorId);
+    const savedBottom = monitors.find((m) => m.id === settings.display.bottomMonitorId);
+    const kept = savedTop ?? savedBottom;
 
-    if (chosenBottom) {
-      return chosenBottom.id === chosenTop.id
+    if (kept) {
+      // When one saved monitor is unplugged, only its screen moves.
+      const spare = [primary, ...monitors].find((m) => m.id !== kept.id) ?? kept;
+      const top = savedTop ?? spare;
+      const bottom = savedBottom ?? spare;
+      return top.id === bottom.id
         ? windowed(
-            chosenTop,
+            top,
             'Both screens are assigned to the same monitor. Windows will open side by side.',
           )
-        : fullscreen(chosenTop, chosenBottom, 'dual-manual');
+        : fullscreen(top, bottom, 'dual-manual');
     }
   }
 
@@ -230,29 +268,72 @@ export function resolveMonitorLayout(
     );
   }
 
-  const directlyBelow = candidates
-    .filter((m) => {
-      const c = centerOf(m.physicalBounds);
-      return c.y > topCenter.y && hasHorizontalOverlap(topMonitor.physicalBounds, m.physicalBounds);
-    })
-    .sort((a, b) => {
-      const dyA = centerOf(a.physicalBounds).y - topCenter.y;
-      const dyB = centerOf(b.physicalBounds).y - topCenter.y;
-      return dyA - dyB;
-    });
-
-  let bottomMonitor: WindowsMonitorInfo;
-  if (directlyBelow[0]) {
-    bottomMonitor = directlyBelow[0];
-  } else {
-    bottomMonitor = [...candidates].sort((a, b) => {
-      const ca = centerOf(a.physicalBounds);
-      const cb = centerOf(b.physicalBounds);
-      const distA = Math.hypot(ca.x - topCenter.x, ca.y - topCenter.y);
-      const distB = Math.hypot(cb.x - topCenter.x, cb.y - topCenter.y);
-      return distA - distB;
-    })[0]!;
-  }
+  const bottomMonitor =
+    closest(
+      candidates.filter((m) => {
+        const c = centerOf(m.physicalBounds);
+        return c.y > topCenter.y && hasHorizontalOverlap(topMonitor.physicalBounds, m.physicalBounds);
+      }),
+      (m) => centerOf(m.physicalBounds).y - topCenter.y,
+    ) ?? closest(candidates, (m) => distance(centerOf(m.physicalBounds), topCenter))!;
 
   return fullscreen(topMonitor, bottomMonitor, 'dual-auto');
+}
+
+/** Where the screens are during a session, or where the next one would put them. */
+export function currentAssignment({
+  snapshot,
+  monitors,
+  settings,
+}: {
+  snapshot: EngineSnapshot;
+  monitors: readonly WindowsMonitorInfo[];
+  settings: ThorSettings;
+}): MonitorAssignment {
+  return snapshot.state === 'ActiveSession'
+    ? snapshot.session.monitorAssignment
+    : resolveMonitorLayout(monitors, settings);
+}
+
+/** The settings that put one screen on a monitor. If the other screen is there, the two trade places. */
+export function moveScreen(
+  { topMonitor, bottomMonitor }: Pick<MonitorAssignment, 'topMonitor' | 'bottomMonitor'>,
+  role: ScreenRole,
+  target: WindowsMonitorInfo,
+) {
+  const [from, other] =
+    role === 'top' ? [topMonitor, bottomMonitor] : [bottomMonitor, topMonitor];
+  const displaced = other.id === target.id ? from : other;
+  const [top, bottom] = role === 'top' ? [target, displaced] : [displaced, target];
+  return {
+    mappingMode: 'manual',
+    topMonitorId: top.id,
+    bottomMonitorId: bottom.id,
+    useManualCoordinates: false,
+  } as const;
+}
+
+export type Direction = 'left' | 'right' | 'up' | 'down';
+
+/**
+ * The closest monitor in one direction. A neighbor counts once its center is past this monitor's
+ * edge, so rounded edges that overlap by a pixel and stacks of unequal width still read correctly.
+ */
+export function monitorToward(
+  monitors: readonly WindowsMonitorInfo[],
+  from: WindowsMonitorInfo,
+  direction: Direction,
+): WindowsMonitorInfo | undefined {
+  const { x, y, width, height } = from.physicalBounds;
+  const isPast = {
+    left: (center: Point) => center.x < x,
+    right: (center: Point) => center.x > x + width,
+    up: (center: Point) => center.y < y,
+    down: (center: Point) => center.y > y + height,
+  }[direction];
+  const start = centerOf(from.physicalBounds);
+  return closest(
+    monitors.filter((m) => isPast(centerOf(m.physicalBounds))),
+    (m) => distance(centerOf(m.physicalBounds), start),
+  );
 }

@@ -1,0 +1,167 @@
+import { useRef, useState } from 'react';
+import { monitorNearest, monitorToward, moveScreen, type Direction } from '../core/monitor-layout';
+import type { MonitorAssignment, ScreenRole, WindowsMonitorInfo } from '../core/types';
+import { resolution, resolveMonitorNumber } from './model';
+
+const STAGE = { width: 540, height: 200 };
+/** Space between neighboring monitors, and around two windows that share one. */
+const GAP = 6;
+const ARROWS: Partial<Record<string, Direction>> = {
+  ArrowLeft: 'left',
+  ArrowRight: 'right',
+  ArrowUp: 'up',
+  ArrowDown: 'down',
+};
+const SCREENS = [
+  { role: 'top', name: 'Top', scene: 'peaks' },
+  { role: 'bottom', name: 'Bottom', scene: 'valley' },
+] as const;
+const describe = (monitor: WindowsMonitorInfo) => `${monitor.label}, ${resolution(monitor)}`;
+
+/**
+ * Every Windows monitor at its real position and scale, with the Thor's two screens on top. A screen
+ * moves by drag or arrow keys and always lands on a monitor. The assignment is the only record of
+ * where they are, so a move that is not saved puts the screen back.
+ */
+export function MonitorCanvas({
+  monitors,
+  assignment,
+  onMove,
+}: {
+  monitors: readonly WindowsMonitorInfo[];
+  assignment: MonitorAssignment;
+  onMove: (role: ScreenRole, target: WindowsMonitorInfo) => void;
+}) {
+  const stage = useRef<HTMLDivElement>(null);
+  const [drag, setDrag] = useState<{
+    role: ScreenRole;
+    from: { x: number; y: number };
+    by: { x: number; y: number };
+    /** The pointer in Windows desktop coordinates. */
+    point: { x: number; y: number };
+  } | null>(null);
+
+  // A session can hold a monitor that Windows no longer reports.
+  const { topMonitor, bottomMonitor } = assignment;
+  const shown = new Map([topMonitor, bottomMonitor, ...monitors].map((m) => [m.id, m]));
+  const bounds = [...shown.values()].map((m) => m.physicalBounds);
+  const left = Math.min(...bounds.map((b) => b.x));
+  const top = Math.min(...bounds.map((b) => b.y));
+  const width = Math.max(...bounds.map((b) => b.x + b.width)) - left;
+  const height = Math.max(...bounds.map((b) => b.y + b.height)) - top;
+  const scale = Math.min(STAGE.width / width, STAGE.height / height);
+
+  const frame = ({ physicalBounds: b }: WindowsMonitorInfo) => ({
+    left: (b.x - left) * scale + GAP / 2,
+    top: (b.y - top) * scale + GAP / 2,
+    width: b.width * scale - GAP,
+    height: b.height * scale - GAP,
+  });
+  type Pair = Record<ScreenRole, WindowsMonitorInfo>;
+  const place = (role: ScreenRole, pair: Pair) => {
+    const box = frame(pair[role]);
+    if (pair.top.id !== pair.bottom.id) return box;
+    const half = (box.width - 3 * GAP) / 2;
+    return {
+      left: box.left + GAP + (role === 'bottom' ? half + GAP : 0),
+      top: box.top + GAP,
+      width: half,
+      height: box.height - 2 * GAP,
+    };
+  };
+
+  const current: Pair = { top: topMonitor, bottom: bottomMonitor };
+  const over = drag && monitorNearest(monitors, drag.point);
+  const move = over && moveScreen(assignment, drag.role, over);
+  const next: Pair = move
+    ? {
+        top: shown.get(move.topMonitorId) ?? topMonitor,
+        bottom: shown.get(move.bottomMonitorId) ?? bottomMonitor,
+      }
+    : current;
+
+  const follow = (event: React.PointerEvent, role: ScreenRole, from = drag?.from) => {
+    const origin = stage.current?.getBoundingClientRect();
+    if (!origin || !from) return;
+    const { clientX, clientY } = event;
+    setDrag({
+      role,
+      from,
+      by: { x: clientX - from.x, y: clientY - from.y },
+      point: {
+        x: left + (clientX - origin.left) / scale,
+        y: top + (clientY - origin.top) / scale,
+      },
+    });
+  };
+  const controls = (role: ScreenRole, label: string) => ({
+    role: 'slider',
+    tabIndex: 0,
+    'aria-label': label,
+    'aria-valuemin': 1,
+    'aria-valuemax': monitors.length,
+    'aria-valuenow': resolveMonitorNumber(monitors, current[role], 0),
+    'aria-valuetext': `Monitor ${resolveMonitorNumber(monitors, current[role], 0)}, ${resolution(current[role])}`,
+    onKeyDown: (event: React.KeyboardEvent) => {
+      if (event.key === 'Escape') setDrag(null);
+      const direction = ARROWS[event.key];
+      if (!direction) return;
+      event.preventDefault();
+      const target = monitorToward(monitors, current[role], direction);
+      if (target) onMove(role, target);
+    },
+    onPointerDown: (event: React.PointerEvent) => {
+      if (event.button !== 0) return;
+      event.currentTarget.setPointerCapture(event.pointerId);
+      follow(event, role, { x: event.clientX, y: event.clientY });
+    },
+    onPointerMove: (event: React.PointerEvent) => follow(event, role),
+    onPointerUp: () => {
+      if (over && over.id !== current[role].id) onMove(role, over);
+      setDrag(null);
+    },
+    onLostPointerCapture: () => setDrag(null),
+  });
+
+  return (
+    <div className="center stack">
+      <div ref={stage} className="stage" style={{ width: width * scale, height: height * scale }}>
+        {[...shown.values()].map((monitor) => {
+          const box = frame(monitor);
+          const free = monitor.id !== next.top.id && monitor.id !== next.bottom.id;
+          return (
+            <div
+              key={monitor.id}
+              className={`column center slot ${over?.id === monitor.id ? 'over' : ''}`}
+              style={box}
+              title={describe(monitor)}
+              aria-hidden="true"
+            >
+              {free && <b>{resolveMonitorNumber(monitors, monitor, 0)}</b>}
+              {free && box.width >= 80 && <code>{resolution(monitor)}</code>}
+            </div>
+          );
+        })}
+        {SCREENS.map(({ role, name, scene }) => {
+          const label = `${name} screen`;
+          const held = drag?.role === role;
+          const box = place(role, held ? current : next);
+          const small = box.width < 130 || box.height < 58;
+          const number = resolveMonitorNumber(monitors, next[role], role === 'top' ? 0 : 1);
+          return (
+            <div
+              key={role}
+              className={`column monitor ${scene} ${small ? 'small' : ''} ${held ? 'held' : ''}`}
+              style={{ ...box, ...(held && { translate: `${drag.by.x}px ${drag.by.y}px` }) }}
+              title={describe(next[role])}
+              {...(monitors.length > 1 && controls(role, label))}
+            >
+              <b>{small ? number : `${number} · ${label}`}</b>
+              <code>{small ? name : resolution(next[role])}</code>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}

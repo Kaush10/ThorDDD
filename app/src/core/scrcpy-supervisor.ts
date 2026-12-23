@@ -4,9 +4,7 @@ import type { LogBuffer } from './log-buffer';
 import type { Clock } from './ports';
 import { SystemClock } from './ports';
 import { buildToolChildEnv } from './tool-resolver';
-import type { BundledToolPaths, StreamIssues } from './types';
-
-type ScreenRole = 'top' | 'bottom';
+import type { BundledToolPaths, ScreenRole, StreamIssues } from './types';
 
 export interface SupervisedScrcpyProcess {
   readonly role: ScreenRole;

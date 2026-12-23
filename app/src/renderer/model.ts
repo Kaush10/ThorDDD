@@ -15,7 +15,7 @@ import type {
   DeviceInfo,
   UserProfile,
 } from '../core/types';
-import { resolveMonitorLayout } from '../core/monitor-layout';
+import { currentAssignment, resolveMonitorLayout } from '../core/monitor-layout';
 import { arrangementOf, presetChoices, QUALITY_PRESETS } from '../core/presets';
 import type { Board, Bridge, Patch } from '../shared';
 
@@ -257,11 +257,9 @@ export type UI = AppBootstrapPayload & {
     remove: (id: ProfileId) => void;
   };
 };
-export function targets({ monitors, settings, snapshot }: UI) {
-  const { topMonitor, bottomMonitor } =
-    snapshot.state === 'ActiveSession'
-      ? snapshot.session.monitorAssignment
-      : resolveMonitorLayout(monitors, settings);
+export function targets(ui: UI) {
+  const { monitors } = ui;
+  const { topMonitor, bottomMonitor } = currentAssignment(ui);
   const shared = topMonitor.id === bottomMonitor.id;
   return [
     { monitor: topMonitor, number: resolveMonitorNumber(monitors, topMonitor, 0), label: 'Top screen' },

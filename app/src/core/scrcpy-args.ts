@@ -1,7 +1,7 @@
-import type { AudioCodec, ThorSettings, VideoCodec } from './types';
+import type { AudioCodec, ScreenRole, ThorSettings, VideoCodec } from './types';
 
 interface ScrcpyScreenArgsInput {
-  role: 'top' | 'bottom';
+  role: ScreenRole;
   serial: string;
   displayId: number;
   windowOrigin: { x: number; y: number };
