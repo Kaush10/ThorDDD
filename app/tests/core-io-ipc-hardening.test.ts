@@ -315,7 +315,7 @@ describe('Core I/O, Parsers, Journal, LogBuffer, IPC & Self-Test Hardening', () 
 
     try {
       const { registerIPC } = await import('../src/main/ipc');
-      const rendererPath = path.join(os.tmpdir(), 'thor-renderer', 'index.html');
+      const rendererPath = path.join(os.tmpdir(), 'RUNNER~1', 'thor-renderer', 'index.html');
       const rendererUrl = new URL(`file:///${rendererPath.replace(/\\/g, '/').replace(/^\/+/, '')}`).href;
 
       let winDestroyed = false;
@@ -348,6 +348,10 @@ describe('Core I/O, Parsers, Journal, LogBuffer, IPC & Self-Test Hardening', () 
       // Valid request works
       expect(handler!({ senderFrame: mainFrame }, 'ok')).toBe('pong:ok');
       expect(ping).toHaveBeenCalledWith('ok');
+
+      mainFrame.url = rendererUrl + '?demo=ready';
+      expect(() => handler!({ senderFrame: mainFrame }, 'ok')).toThrow('Invalid request');
+      mainFrame.url = rendererUrl;
 
       // Destroyed BrowserWindow throws 'Invalid request' without touching mainFrame
       mainFrameGetter.mockClear();

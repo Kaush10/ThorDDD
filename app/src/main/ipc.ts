@@ -8,7 +8,8 @@ export function registerIPC(
   handlers: Commands,
   closing: () => boolean,
 ): () => void {
-  const url = pathToFileURL(renderer).href;
+  // Electron's loadFile keeps the tilde in Windows short paths such as RUNNER~1.
+  const url = pathToFileURL(renderer).href.replaceAll('%7E', '~');
   const channels: string[] = [];
   for (const [key, handler] of Object.entries(handlers)) {
     const channel = 'thor:' + key;
