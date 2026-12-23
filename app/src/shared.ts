@@ -3,7 +3,8 @@ import type {
   DeepPartial,
   EngineSnapshot,
   LogEntry,
-  QualityPresetId,
+  PresetId,
+  ProfileId,
   ThorSettings,
   WindowsMonitorInfo,
 } from './core/types';
@@ -18,6 +19,7 @@ export const states = [
   'error',
   'settings',
   'settings-video',
+  'settings-profiles',
   'settings-general',
   'diagnostics',
   'tray-active',
@@ -40,7 +42,11 @@ export type Commands = {
   dismissError: () => Promise<void>;
   selectDevice: (serial: string) => Promise<void>;
   updateSettings: (patch: Patch) => Promise<ThorSettings>;
-  applyPreset: (preset: QualityPresetId) => Promise<ThorSettings>;
+  applyPreset: (preset: PresetId) => Promise<ThorSettings>;
+  /** Saves the current quality and arrangement. An existing profile with this name is replaced. */
+  saveProfile: (name: string) => Promise<ThorSettings>;
+  renameProfile: (id: ProfileId, name: string) => Promise<ThorSettings>;
+  deleteProfile: (id: ProfileId) => Promise<ThorSettings>;
   completeOnboarding: () => Promise<void>;
   reopenOnboarding: () => Promise<void>;
   copyDiagnostics: () => Promise<string>;

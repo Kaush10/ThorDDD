@@ -1,8 +1,23 @@
-import type { ThemePreference } from '../core/types';
+import { useState } from 'react';
+import { findProfileByName, parseProfileName, PROFILE_NAME_MAX } from '../core/presets';
+import { locksSettings } from '../core/state-machine';
+import type { ThemePreference, UserProfile } from '../core/types';
 import { Keys } from './Companion';
-import { Button, PrefRow, Segmented, Surface, Toggle, ValueControl } from './kit';
+import {
+  Button,
+  PrefRow,
+  Segmented,
+  Status,
+  Surface,
+  TextField,
+  Toggle,
+  ValueControl,
+} from './kit';
 import {
   audio,
+  codecLabel,
+  describeArrangement,
+  describeStream,
   presets,
   resolution,
   resolveAudioCodec,
@@ -47,6 +62,21 @@ const icons = [
     xmlns="http://www.w3.org/2000/svg"
     style={{ display: 'inline-block', width: '12px', height: '12px', flexShrink: 0 }}
   >
+    <path
+      d="M3 1.2H9V10.8L6 8.4L3 10.8Z"
+      fill="none"
+      stroke="#FFFFFF"
+      strokeWidth="1.2"
+      strokeLinejoin="round"
+    />
+  </svg>,
+  <svg
+    width="12"
+    height="12"
+    viewBox="0 0 12 12"
+    xmlns="http://www.w3.org/2000/svg"
+    style={{ display: 'inline-block', width: '12px', height: '12px', flexShrink: 0 }}
+  >
     <circle cx="6" cy="6" r="2" fill="none" stroke="#FFFFFF" strokeWidth="1.2" />
     <path
       d="M6 1V2.6M6 9.4V11M1 6H2.6M9.4 6H11M2.5 2.5L3.6 3.6M8.4 8.4L9.5 9.5M2.5 9.5L3.6 8.4M8.4 3.6L9.5 2.5"
@@ -64,7 +94,7 @@ const bounds = {
   topBitrateMbps: [4, 150],
   bottomBitrateMbps: [2, 100],
 } as const;
-const panes = ['settings', 'settings-video', 'settings-general'] as const;
+const panes = ['settings', 'settings-video', 'settings-profiles', 'settings-general'] as const;
 export function Preferences({ ui }: { ui: UI }) {
   return (
     <div className="grow row prefs">
@@ -77,21 +107,20 @@ export function Preferences({ ui }: { ui: UI }) {
             onClick={() => ui.go(pane)}
           >
             <span className="center">{icons[i]}</span>
-            {['Displays', 'Video & Audio', 'General'][i]}
+            {['Displays', 'Video & Audio', 'Profiles', 'General'][i]}
           </button>
         ))}
       </nav>
       <section
         className="column grow groups"
-        inert={
-          ui.board !== 'settings-general' &&
-          ['Docking', 'ActiveSession', 'CleaningUp'].includes(ui.snapshot.state)
-        }
+        inert={ui.board !== 'settings-general' && locksSettings(ui.snapshot.state)}
       >
         {ui.board === 'settings' ? (
           <Displays ui={ui} />
         ) : ui.board === 'settings-video' ? (
           <Video ui={ui} />
+        ) : ui.board === 'settings-profiles' ? (
+          <Profiles ui={ui} />
         ) : (
           <General ui={ui} />
         )}
@@ -245,10 +274,10 @@ function Displays({ ui }: { ui: UI }) {
 
 function Video({ ui }: { ui: UI }) {
   const {
-    settings: { stream: v, preset },
+    settings: { stream: v, preset, profiles },
     update,
   } = ui;
-  const codec = v.videoCodec === 'h264' ? 'H.264' : 'H.265';
+  const profile = profiles.find((p) => p.id === preset);
   const field = (key: 'topBitrateMbps' | 'bottomBitrateMbps') => (
     <>
       <ValueControl
@@ -270,13 +299,17 @@ function Video({ ui }: { ui: UI }) {
       <h2>Quality preset</h2>
       <Segmented
         options={presets}
-        value={resolvePresetLabel(preset)}
+        value={resolvePresetLabel(preset, profiles)}
         stretch
         onChange={ui.preset}
       />
       <span className="summary">
-        {preset === 'maximum-99m' ? 'Highest fidelity over USB 3. ' : ''}Top {v.topBitrateMbps} Mbps,
-        bottom {v.bottomBitrateMbps} Mbps, {codec} at {v.operatingRateFps} Hz.
+        {profile
+          ? `Profile “${profile.name}”. `
+          : preset === 'maximum-99m'
+            ? 'Highest fidelity over USB 3. '
+            : ''}
+        {describeStream(v)}.
       </span>
       <h2>Video</h2>
       <Surface>
@@ -288,7 +321,7 @@ function Video({ ui }: { ui: UI }) {
           trailing={
             <Segmented
               options={['H.264', 'H.265']}
-              value={codec}
+              value={codecLabel(v)}
               segmentWidth={64}
               onChange={(name) => update({ stream: { videoCodec: name === 'H.264' ? 'h264' : 'h265' } })}
             />
@@ -348,6 +381,155 @@ function Video({ ui }: { ui: UI }) {
         />
       </Surface>
     </>
+  );
+}
+
+function Profiles({ ui }: { ui: UI }) {
+  const {
+    settings: { stream, display, profiles },
+    monitors,
+    profile,
+  } = ui;
+  const [draft, setDraft] = useState('');
+  const name = parseProfileName(draft);
+  const replaced = name && findProfileByName(profiles, name);
+  const save = () => {
+    if (!name) return;
+    profile.save(name);
+    setDraft('');
+  };
+  return (
+    <>
+      <h2>Save current setup</h2>
+      <Surface>
+        <div className="row save-profile">
+          <TextField
+            label="Profile name"
+            placeholder="Name this setup, for example a game"
+            maxLength={PROFILE_NAME_MAX}
+            value={draft}
+            onChange={setDraft}
+            onEnter={save}
+          />
+          <Button
+            label={replaced ? 'Replace Profile' : 'Save Profile'}
+            size="regular"
+            variant="secondary"
+            disabled={!name}
+            onClick={save}
+          />
+        </div>
+      </Surface>
+      <span className="summary">
+        {draft.trim() && !name
+          ? 'That name belongs to a built-in preset. Choose another one.'
+          : replaced
+            ? `Replaces what “${replaced.name}” stores with the current setup.`
+            : `${describeStream(stream)}. Arrangement: ${describeArrangement(display, monitors)}.`}
+      </span>
+      <h2>Saved profiles</h2>
+      <Surface style={{ minHeight: 0, flexShrink: 1 }}>
+        <div className="profiles">
+          {profiles.length === 0 ? (
+            <p>
+              Nothing saved yet. Set up Displays and Video &amp; Audio for a game, then save it here.
+            </p>
+          ) : (
+            profiles.map((item, i) => (
+              <ProfileRow key={item.id} ui={ui} item={item} divider={i > 0} />
+            ))
+          )}
+        </div>
+      </Surface>
+    </>
+  );
+}
+
+function ProfileRow({ ui, item, divider }: { ui: UI; item: UserProfile; divider: boolean }) {
+  const { settings, monitors, profile } = ui;
+  const [mode, setMode] = useState<'view' | 'rename' | 'delete'>('view');
+  const [draft, setDraft] = useState(item.name);
+  const name = parseProfileName(draft);
+  const holder = name && findProfileByName(settings.profiles, name);
+  const free = name && (!holder || holder.id === item.id);
+  const view = () => setMode('view');
+  const rename = () => {
+    if (!free) return;
+    if (name !== item.name) profile.rename(item.id, name);
+    view();
+  };
+  const { topBitrateMbps, bottomBitrateMbps, operatingRateFps } = item.stream;
+  return (
+    <PrefRow
+      divider={divider}
+      label={
+        mode === 'rename' ? (
+          <TextField
+            label={`New name for ${item.name}`}
+            maxLength={PROFILE_NAME_MAX}
+            value={draft}
+            onChange={setDraft}
+            onEnter={rename}
+            onEscape={view}
+            autoFocus
+          />
+        ) : (
+          item.name
+        )
+      }
+      subtitle={
+        mode === 'rename'
+          ? free
+            ? 'Enter saves, Escape cancels'
+            : 'Choose a name no other preset or profile uses'
+          : `${topBitrateMbps} / ${bottomBitrateMbps} Mbps · ${operatingRateFps} Hz · ${codecLabel(item.stream)} · ${describeArrangement(item.arrangement, monitors)}`
+      }
+      trailing={
+        mode === 'view' ? (
+          <>
+            {settings.preset === item.id ? (
+              <Status label="In use" />
+            ) : (
+              <Button
+                label="Use"
+                size="regular"
+                variant="secondary"
+                onClick={() => ui.preset(item.name)}
+              />
+            )}
+            <Button
+              label="Rename"
+              variant="plain"
+              onClick={() => {
+                setDraft(item.name);
+                setMode('rename');
+              }}
+            />
+            <Button label="Delete" variant="plain" onClick={() => setMode('delete')} />
+          </>
+        ) : (
+          <>
+            <Button label="Cancel" variant="plain" onClick={view} />
+            {mode === 'rename' ? (
+              <Button
+                label="Save Name"
+                size="regular"
+                variant="secondary"
+                disabled={!free}
+                onClick={rename}
+              />
+            ) : (
+              <Button
+                label="Delete Profile"
+                size="regular"
+                variant="destructive"
+                onClick={() => profile.remove(item.id)}
+              />
+            )}
+          </>
+        )
+      }
+    />
   );
 }
 

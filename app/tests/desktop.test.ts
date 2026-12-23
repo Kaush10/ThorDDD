@@ -65,7 +65,6 @@ describe('IPC', () => {
     const api = commands(engine, {
       version: 'test',
       theme: () => 'dark',
-      settings: vi.fn(),
       copy: vi.fn(),
       help: vi.fn(),
     });
@@ -97,6 +96,7 @@ describe('renderer', () => {
         go: vi.fn(),
         update: vi.fn(),
         preset: vi.fn(),
+        profile: { save: vi.fn(), rename: vi.fn(), remove: vi.fn() },
       };
       const screen = board.startsWith('tray')
         ? createElement(TrayPreview, { active: board === 'tray-active' })
@@ -227,6 +227,7 @@ describe('main lifecycle & command-runner resource hygiene', () => {
           getMonitors = getMonitors;
           onStateChange = vi.fn(() => () => {});
           onLogsAppend = vi.fn(() => () => {});
+          onSettingsChange = vi.fn(() => () => {});
           shutdown = shutdown;
         },
       };

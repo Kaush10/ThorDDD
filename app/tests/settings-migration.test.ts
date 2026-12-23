@@ -262,6 +262,61 @@ describe('Settings Store, Quality Presets & Legacy config/settings.txt Migration
     );
   });
 
+  it('loads a settings.json written before profiles existed without changing any of its values', async () => {
+    const fs = new InMemoryFileSystem();
+    const store = new SettingsStore({ dataDir: 'data', fs, clock: new FakeClock() });
+    const { profiles: _, ...before } = {
+      ...applyPresetToSettings(createDefaultSettings(), 'competitive-120'),
+      onboardingCompleted: true,
+    };
+    fs.seedFile(`data/${SETTINGS_FILENAME}`, JSON.stringify(before));
+
+    const loaded = await store.load();
+    expect(loaded).toEqual({ ...before, profiles: [] });
+    expect(loaded.schemaVersion).toBe(1);
+
+    // An edited stream keeps its Custom label, as it did before.
+    const custom = { ...before, preset: 'custom', stream: { ...before.stream, topBitrateMbps: 80 } };
+    fs.seedFile(`data/${SETTINGS_FILENAME}`, JSON.stringify(custom));
+    expect(await store.load()).toEqual({ ...custom, profiles: [] });
+  });
+
+  it('keeps the usable profiles from a hand-edited settings.json and drops the rest', async () => {
+    const fs = new InMemoryFileSystem();
+    const store = new SettingsStore({ dataDir: 'data', fs, clock: new FakeClock() });
+    const base = createDefaultSettings();
+    const good = { id: 'profile:a', name: 'Racing', stream: base.stream, arrangement: base.display };
+    const load = async (raw: object) => {
+      fs.seedFile(`data/${SETTINGS_FILENAME}`, JSON.stringify({ ...base, ...raw }));
+      return store.load();
+    };
+
+    const { profiles, preset } = await load({
+      preset: 'profile:b',
+      profiles: [
+        good,
+        { ...good, id: 'profile:b', name: 'Loud', stream: { topBitrateMbps: 9999, audioCodec: 'mp3' } },
+        { ...good, id: 'profile:c', name: 'racing' },
+        { ...good, id: 'profile:a', name: 'Same ID' },
+        { ...good, id: 'balanced', name: 'Built-in ID' },
+        { ...good, id: 'profile:d', name: 'Balanced' },
+        { id: 'profile:e' },
+        null,
+        'Racing',
+      ],
+    });
+    expect(profiles.map((p) => p.name)).toEqual(['Racing', 'Loud']);
+    expect(profiles[1]).toMatchObject({
+      stream: { topBitrateMbps: 150, bottomBitrateMbps: 48, audioCodec: 'raw' },
+      arrangement: { mappingMode: 'auto' },
+    });
+    expect(preset).toBe('profile:b');
+
+    // A preset that names a missing profile falls back to whatever the values are.
+    expect((await load({ preset: 'profile:gone', profiles: [] })).preset).toBe('maximum-99m');
+    expect((await load({ profiles: 'none' })).profiles).toEqual([]);
+  });
+
   it('strips UTF-8 BOM, deduplicates repeated legacy keys with last-wins values, and supports G bitrate suffix', () => {
     const bomLegacy = [
       '\uFEFFBOTTOM_WIDTH=720',

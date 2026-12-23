@@ -2,9 +2,9 @@ import { useEffect, useRef, useState } from 'react';
 import { elapsed } from '../shared';
 import { Button, PrefRow, Status, Surface, Toggle, ValueControl } from './kit';
 import { ThorPlate } from './ThorPlate';
+import { presetChoices } from '../core/presets';
 import {
   dockChoice,
-  presets,
   recoveryBannerKey,
   resolution,
   resolveAudioLabel,
@@ -36,7 +36,7 @@ export function Companion({ ui }: { ui: UI }) {
   const {
     board,
     snapshot: s,
-    settings: { stream: v, display: d, general, preset },
+    settings: { stream: v, display: d, general, preset, profiles },
     go,
     isDemoMode: demo,
   } = ui;
@@ -61,7 +61,7 @@ export function Companion({ ui }: { ui: UI }) {
   const codec = v.videoCodec === 'h264' ? 'H.264' : 'H.265';
   const sound = v.audioCodec === 'none' ? 'Audio off' : resolveAudioLabel(v.audioCodec) + ' audio';
   const desktop = session?.virtualDesktopActive ?? v.useVirtualDesktop;
-  const quality = resolvePresetLabel(preset);
+  const quality = resolvePresetLabel(preset, profiles);
   const rate = session?.effectiveBitrates;
   const details = [
     `${v.operatingRateFps} Hz · ${rate?.topMbps ?? v.topBitrateMbps} Mbps`,
@@ -323,7 +323,7 @@ export function Companion({ ui }: { ui: UI }) {
                 <ValueControl
                   name="Quality preset"
                   label={quality}
-                  options={running ? undefined : presets}
+                  options={running ? undefined : presetChoices(profiles).map((c) => c.label)}
                   onChange={ui.preset}
                 />
               }

@@ -8,6 +8,11 @@ import { LogBuffer } from './log-buffer';
 import { resolveMonitorLayout } from './monitor-layout';
 import type { Clock, FileSystemPort, WindowsDisplayProvider } from './ports';
 import { NodeFileSystemPort, SleepAbortedError, SystemClock } from './ports';
+import {
+  deleteProfile,
+  renameProfile,
+  saveProfile,
+} from './presets';
 import { buildDualScrcpyArgs } from './scrcpy-args';
 import { ScrcpySupervisor, type SupervisedScrcpyProcess } from './scrcpy-supervisor';
 import { SessionJournalStore } from './session-journal';
@@ -32,7 +37,8 @@ import type {
   EngineSnapshot,
   LogEntry,
   LogLevel,
-  QualityPresetId,
+  PresetId,
+  ProfileId,
   RecoveryNotice,
   SessionJournal,
   ThorSettings,
@@ -42,6 +48,7 @@ import type {
 import { DEFAULT_VIRTUAL_DESKTOP_NAME, VirtualDesktopManager } from './virtual-desktop';
 
 type SnapshotListener = (snapshot: EngineSnapshot) => void;
+type SettingsListener = (settings: ThorSettings) => void;
 
 interface EngineTimingConfig {
   wakeSettleMs?: number;
@@ -122,7 +129,10 @@ export class ThorEngine {
   private currentPollIntervalMs: number | null = null;
   private isShutdown = false;
 
+  private settingsWrites: Promise<unknown> = Promise.resolve();
+
   private readonly stateListeners = new Set<SnapshotListener>();
+  private readonly settingsListeners = new Set<SettingsListener>();
 
   constructor(options: ThorEngineOptions) {
     this.clock = options.clock ?? new SystemClock();
@@ -172,6 +182,13 @@ export class ThorEngine {
     this.stateListeners.add(listener);
     return () => {
       this.stateListeners.delete(listener);
+    };
+  }
+
+  onSettingsChange(listener: SettingsListener): () => void {
+    this.settingsListeners.add(listener);
+    return () => {
+      this.settingsListeners.delete(listener);
     };
   }
 
@@ -1233,13 +1250,41 @@ export class ThorEngine {
   }
 
   async updateSettings(patch: DeepPartial<ThorSettings>): Promise<ThorSettings> {
-    this.settings = await this.settingsStore.update(this.settings, patch);
-    return this.settings;
+    return this.changeSettings((current) => this.settingsStore.update(current, patch));
   }
 
-  async applyPreset(presetId: QualityPresetId): Promise<ThorSettings> {
-    this.settings = await this.settingsStore.applyPreset(this.settings, presetId);
-    return this.settings;
+  async applyPreset(presetId: PresetId): Promise<ThorSettings> {
+    return this.changeSettings((current) => this.settingsStore.applyPreset(current, presetId));
+  }
+
+  async saveProfile(name: string): Promise<ThorSettings> {
+    return this.changeSettings((current) =>
+      this.settingsStore.save(saveProfile(current, name, `profile:${crypto.randomUUID()}`)),
+    );
+  }
+
+  async renameProfile(id: ProfileId, name: string): Promise<ThorSettings> {
+    return this.changeSettings((current) =>
+      this.settingsStore.save(renameProfile(current, id, name)),
+    );
+  }
+
+  async deleteProfile(id: ProfileId): Promise<ThorSettings> {
+    return this.changeSettings((current) => this.settingsStore.save(deleteProfile(current, id)));
+  }
+
+  /** Every settings write runs here in turn, so the window and the tray never lose each other's edit. */
+  private changeSettings(
+    write: (current: ThorSettings) => Promise<ThorSettings>,
+  ): Promise<ThorSettings> {
+    const run = this.settingsWrites.then(async () => {
+      const next = await write(this.settings);
+      this.settings = next;
+      for (const listener of this.settingsListeners) listener(next);
+      return next;
+    });
+    this.settingsWrites = run.catch(() => undefined);
+    return run;
   }
 
   async shutdown(timeoutMs = 8_000): Promise<void> {

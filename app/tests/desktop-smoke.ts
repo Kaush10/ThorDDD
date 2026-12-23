@@ -67,7 +67,6 @@ async function smoke() {
   const base = commands(engine, {
     theme: () => 'light',
     version: 'test',
-    settings: (s) => page.send('thor:onSettingsChange', s),
     copy: (text) => {
       copied = text;
     },
@@ -90,6 +89,7 @@ async function smoke() {
   };
   registerIPC(win, renderer, handlers, () => false);
   engine.onStateChange((s) => page.send('thor:onStateChange', s));
+  engine.onSettingsChange((s) => page.send('thor:onSettingsChange', s));
   await win.loadFile(renderer);
   const run = (script: string) => page.executeJavaScript(script);
   const waitFor = (expr: string) =>

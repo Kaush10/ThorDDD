@@ -98,6 +98,27 @@ button:enabled:hover {
 .control:has(input) > span {
   min-width: 0;
 }
+.text-field {
+  flex: 1;
+  height: 30px;
+  padding-inline: 10px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-input);
+  background: var(--canvas);
+}
+[data-theme='dark'] .text-field {
+  background: var(--recessed);
+}
+.text-field input {
+  height: 100%;
+  text-align: left;
+  font: 13px/18px var(--font-ui);
+  color: var(--text-primary);
+  user-select: text;
+}
+.text-field input::placeholder {
+  color: var(--text-secondary);
+}
 .row,
 .center,
 .column,
@@ -388,6 +409,16 @@ nav button[aria-pressed='true'] span {
 .prefs section {
   padding: 0 24px 24px 0;
   min-width: 0;
+}
+.save-profile {
+  gap: 10px;
+  padding: 10px 12px;
+}
+.profiles {
+  overflow-y: auto;
+}
+.profiles > p {
+  padding: 14px 16px;
 }
 .stack {
   background: radial-gradient(var(--hairline) 1px, transparent 1px) center / 14px 14px var(--canvas);

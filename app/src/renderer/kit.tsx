@@ -483,7 +483,7 @@ export function PrefRow({
   dividerInset = leading ? 52 : 16,
   style,
 }: {
-  label?: string;
+  label?: React.ReactNode;
   subtitle?: string;
   divider?: boolean;
   disabled?: boolean;
@@ -530,6 +530,8 @@ export function PrefRow({
             fontWeight: 500,
             color: c.text,
             whiteSpace: 'nowrap',
+            // A field in place of the text needs room for its focus ring.
+            ...(typeof label === 'string' && { overflow: 'hidden', textOverflow: 'ellipsis' }),
           }}
         >
           {label}
@@ -555,6 +557,44 @@ export function PrefRow({
       >
         {trailing}
       </div>
+    </div>
+  );
+}
+
+export function TextField({
+  value,
+  onChange,
+  onEnter,
+  onEscape,
+  label,
+  placeholder,
+  maxLength,
+  autoFocus,
+}: {
+  value: string;
+  onChange: (value: string) => void;
+  onEnter: () => void;
+  onEscape?: () => void;
+  label: string;
+  placeholder?: string;
+  maxLength: number;
+  autoFocus?: boolean;
+}) {
+  return (
+    <div className="control text-field">
+      <input
+        aria-label={label}
+        placeholder={placeholder}
+        maxLength={maxLength}
+        autoFocus={autoFocus}
+        spellCheck={false}
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') onEnter();
+          if (e.key === 'Escape') onEscape?.();
+        }}
+      />
     </div>
   );
 }
@@ -623,6 +663,11 @@ export function ValueControl({
           fontWeight: isKbd ? 600 : 400,
           color: variant === 'disclosure' ? c.text2 : c.text,
           whiteSpace: 'nowrap',
+          ...(variant === 'popup' && {
+            maxWidth: 280,
+            overflow: 'hidden',
+            textOverflow: 'ellipsis',
+          }),
         }}
       >
         {variant === 'field' ? (

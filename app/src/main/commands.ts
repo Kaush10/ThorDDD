@@ -1,7 +1,7 @@
 import type { Commands, Patch } from '../shared';
-import { QUALITY_PRESET_MAP } from '../core/presets';
+import { isKnownPreset, isProfileId, parseProfileName } from '../core/presets';
 import { sanitizeSettings } from '../core/settings-store';
-import type { ThorEngine, ThorSettings } from '../core';
+import type { ProfileId, ThorEngine } from '../core';
 
 type PatchGroup = keyof Patch;
 
@@ -50,28 +50,26 @@ export function validatePatch(value: unknown): Patch {
   return snapshot;
 }
 
+function profileName(value: unknown): string {
+  const name = parseProfileName(value);
+  if (!name) throw Error('Invalid profile name');
+  return name;
+}
+
+function profileId(value: unknown): ProfileId {
+  if (!isProfileId(value)) throw Error('Unknown profile');
+  return value;
+}
+
 export function commands(
   engine: ThorEngine,
   host: {
     version: string;
     theme: () => 'light' | 'dark';
-    settings: (s: ThorSettings) => void;
     copy: (text: string) => void;
     help: () => Promise<void>;
   },
 ): Commands {
-  let pending = Promise.resolve();
-  function save(write: () => Promise<ThorSettings>) {
-    const result = pending.then(write).then((settings) => {
-      host.settings(settings);
-      return settings;
-    });
-    pending = result.then(
-      () => {},
-      () => {},
-    );
-    return result;
-  }
   return {
     async getInitialState() {
       const monitors = await engine.getMonitors();
@@ -114,19 +112,26 @@ export function commands(
       await engine.selectDevice(serial);
     },
     updateSettings(patch) {
-      const valid = validatePatch(patch);
-      return save(() => engine.updateSettings(valid));
+      return engine.updateSettings(validatePatch(patch));
     },
     applyPreset(id) {
-      if (typeof id !== 'string' || !Object.hasOwn(QUALITY_PRESET_MAP, id))
-        throw Error('Unknown preset');
-      return save(() => engine.applyPreset(id));
+      if (!isKnownPreset(id, engine.getSettings().profiles)) throw Error('Unknown preset');
+      return engine.applyPreset(id);
+    },
+    async saveProfile(name) {
+      return engine.saveProfile(profileName(name));
+    },
+    async renameProfile(id, name) {
+      return engine.renameProfile(profileId(id), profileName(name));
+    },
+    async deleteProfile(id) {
+      return engine.deleteProfile(profileId(id));
     },
     async completeOnboarding() {
-      await save(() => engine.updateSettings({ onboardingCompleted: true }));
+      await engine.updateSettings({ onboardingCompleted: true });
     },
     async reopenOnboarding() {
-      await save(() => engine.updateSettings({ onboardingCompleted: false }));
+      await engine.updateSettings({ onboardingCompleted: false });
     },
     async copyDiagnostics() {
       const report = await engine.formatDiagnosticsReport(host.version);

@@ -165,6 +165,7 @@ async function live() {
   screen.on('display-metrics-changed', displays);
   const offState = engine.onStateChange((s) => send('onStateChange', s));
   const offLogs = engine.onLogsAppend((logs) => send('onLogsAppend', logs));
+  const offSettings = engine.onSettingsChange(settings);
   detachListeners = () => {
     nativeTheme.off('updated', onThemeUpdated);
     screen.off('display-added', displays);
@@ -173,11 +174,11 @@ async function live() {
     app.off('second-instance', open);
     offState();
     offLogs();
+    offSettings();
   };
   const handlers = commands(engine, {
     version: app.getVersion(),
     theme,
-    settings,
     copy: (text) => clipboard.writeText(text),
     help: () => shell.openExternal('https://developer.android.com/studio/debug/dev-options#enable'),
   });

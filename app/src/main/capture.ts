@@ -52,5 +52,5 @@ export async function capture(create: (state: Board) => BrowserWindow, renderer:
       }
     }
   if (errors.length) throw Error(errors.join('\n'));
-  console.log('Captured 28 boards @2x. 0 console or preload errors.');
+  console.log(`Captured ${states.length * 2} boards @2x. 0 console or preload errors.`);
 }

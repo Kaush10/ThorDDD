@@ -23,6 +23,11 @@ const ALLOWED_TRANSITIONS: Readonly<Record<EngineStateName, readonly EngineState
   Error: ['CheckingTools', 'WaitingForDevice', 'Connecting', 'CleaningUp'],
 };
 
+/** While true, Preferences and the tray hold quality and arrangement still under the live streams. */
+export function locksSettings(state: EngineStateName): boolean {
+  return state === 'Docking' || state === 'ActiveSession' || state === 'CleaningUp';
+}
+
 export class InvalidTransitionError extends Error {
   readonly code: ErrorCode = 'INVALID_TRANSITION';
   readonly from: EngineStateName;

@@ -1,7 +1,13 @@
 import { useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import type { AppBootstrapPayload, ThorSettings } from '../core/types';
-import { applyPresetToSettings, inferMatchingPreset } from '../core/presets';
+import {
+  applyPresetToSettings,
+  deleteProfile,
+  inferMatchingPreset,
+  renameProfile,
+  saveProfile,
+} from '../core/presets';
 import { parseBoard, type Board } from '../shared';
 import { companionBoard, fixture, presetId, safeCall, subscribeToBridge, type UI } from './model';
 import { Theme, TitleBar } from './kit';
@@ -69,6 +75,10 @@ function App({ initial }: { initial: AppBootstrapPayload }) {
       go('ready');
     }
   }, [route, snapshot.state, setup]);
+  const change = (inDemo: (current: ThorSettings) => ThorSettings, live: () => unknown) => {
+    if (demo) set((d) => ({ ...d, settings: inDemo(d.settings) }));
+    else safeCall(live);
+  };
   const ui: UI = {
     ...data,
     board,
@@ -111,9 +121,28 @@ function App({ initial }: { initial: AppBootstrapPayload }) {
       });
     },
     preset: (name) => {
-      const id = presetId(name);
-      if (demo) set((d) => ({ ...d, settings: applyPresetToSettings(d.settings, id) }));
-      else safeCall(() => window.thorddd?.applyPreset(id));
+      const id = presetId(name, settings.profiles);
+      change(
+        (s) => applyPresetToSettings(s, id),
+        () => window.thorddd?.applyPreset(id),
+      );
+    },
+    profile: {
+      save: (name) =>
+        change(
+          (s) => saveProfile(s, name, `profile:${crypto.randomUUID()}`),
+          () => window.thorddd?.saveProfile(name),
+        ),
+      rename: (id, name) =>
+        change(
+          (s) => renameProfile(s, id, name),
+          () => window.thorddd?.renameProfile(id, name),
+        ),
+      remove: (id) =>
+        change(
+          (s) => deleteProfile(s, id),
+          () => window.thorddd?.deleteProfile(id),
+        ),
     },
   };
   const tray = board.startsWith('tray-');

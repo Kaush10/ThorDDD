@@ -201,7 +201,6 @@ describe('SettingsStore, Presets & Commands Hardening', () => {
     const api = commands(engine, {
       version: 'test',
       theme: () => 'dark',
-      settings: vi.fn(),
       copy: vi.fn(),
       help: vi.fn(),
     });
