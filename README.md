@@ -1,11 +1,15 @@
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/hero-dark.svg">
-  <img src="docs/hero-light.svg" width="960" alt="ThorDDD. Both Ayn Thor screens on Windows.">
-</picture>
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/hero-dark.svg">
+    <img src="docs/hero-light.svg" width="960" alt="ThorDDD running both Ayn Thor screens on Windows over USB.">
+  </picture>
+</p>
 
-**ThorDDD is a one-click USB dock for the Ayn Thor on Windows.** Plug in your Thor and click **Start Dual-Screen**. The app puts each screen on its own monitor. If you only have one monitor, both screens open side by side.
+<p align="center">
+  <a href="#quick-start">Quick start</a> &nbsp;·&nbsp; <a href="#how-it-works">How it works</a> &nbsp;·&nbsp; <a href="#development">Development</a> &nbsp;·&nbsp; <a href="https://kaushrajesh.com/projects/thorddd/">Project page</a>
+</p>
 
-[Quick start](#quick-start) · [How it works](#how-it-works) · [Development](#development) · [Project page](https://kaushrajesh.com/projects/thorddd/)
+Plug in your Ayn Thor over USB and click **Start Dual-Screen**. ThorDDD places the top screen and the horizontal landscape bottom screen on their own Windows monitors. If you have one monitor, both screens open side by side.
 
 <p align="center">
   <picture>
@@ -13,27 +17,24 @@
     <img src="docs/screenshots/ready-light.png" width="820" alt="The Companion shows the connected Thor, both monitor assignments, Start Dual-Screen, auto-dock and the quality preset.">
   </picture>
 </p>
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/docked-dark.png">
+    <img src="docs/screenshots/docked-light.png" width="406" alt="An active dual-screen session with the timer, both streams and End Session.">
+  </picture>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/preferences-dark.png">
+    <img src="docs/screenshots/preferences-light.png" width="406" alt="Display preferences with stacked monitors, Swap Screens and lower display settings.">
+  </picture>
+</p>
 
-The standalone Electron app follows your Windows theme. You can also pick [Light](docs/screenshots/ready-light.png) or [Dark](docs/screenshots/ready-dark.png) in **Preferences → General**. Both themes draw on Apple’s Human Interface Guidelines.
-
-<details>
-<summary>See the display settings and an active session</summary>
-
-**Preferences → Displays** lets you swap monitors and adjust the lower screen’s resolution and density.
-
-<img src="docs/screenshots/preferences-light.png" width="820" alt="Display preferences with stacked monitors, Swap Screens and lower display settings.">
-
-**Companion** shows both streams while you’re docked. All screenshots are from the app’s demo mode.
-
-<img src="docs/screenshots/docked-dark.png" width="820" alt="An active dual-screen session with the timer, both streams and End Session.">
-
-</details>
+The standalone Electron app follows your Windows theme, or you can pick Light or Dark in **Preferences** under **General**. All screenshots are from the app’s demo mode.
 
 ## Quick start
 
-You’ll need a Windows x64 PC, a USB data cable and an Ayn Thor. The Windows tools are already in [`bin/`](bin/).
+Requires a Windows x64 PC, a USB data cable, and an Ayn Thor. Bundled Windows tools (`adb.exe`, `scrcpy.exe`, and `VirtualDesktop11-24H2.exe`) live in [`bin/`](bin/).
 
-**Build from source.** Install Git and Node.js 22.12 or newer with npm. Open PowerShell and run these commands once.
+Install Git and Node.js 22.12 or newer with npm. Run these commands once in PowerShell:
 
 ```powershell
 git clone https://github.com/Kaush10/ThorDDD.git
@@ -42,57 +43,49 @@ npm --prefix app ci
 npm --prefix app run build
 ```
 
-If you used the batch launcher, put your old [`config/settings.txt`](config/settings.txt) in place before you first open the app. ThorDDD imports supported display, bitrate and audio settings once. Make later changes in **Preferences**.
+If you previously used `ThorDock.bat`, copy your old [`config/settings.txt`](config/settings.txt) into place before the first launch. ThorDDD imports supported display, bitrate, and audio settings once.
 
-**Launch ThorDDD** from the repository root. The first line clears a setting some editors use to run Electron as Node.js.
+Launch ThorDDD from the repository root. The first line clears an environment variable that some editors set for Electron:
 
 ```powershell
 $env:ELECTRON_RUN_AS_NODE = $null
 .\app\node_modules\.bin\electron.cmd .\app
 ```
 
-1. On the Thor, open **Settings → About handheld** and tap **Build number** seven times. Turn on **USB debugging** under **System → Developer options**.
-2. Connect the Thor, unlock it and approve the USB debugging prompt for your PC. Use a direct USB 3 port for 120 Hz.
-3. Check the monitor assignments in **Companion**. If they’re backwards, choose **Preferences → Displays → Swap Screens**.
-4. Click **Start Dual-Screen**. To skip the click next time, turn on **Auto-dock when plugged in** and leave ThorDDD running in the tray.
-5. Click **End Session** or press **Ctrl + Shift + Q** before unplugging. Closing the window leaves the app in the tray by default.
+1. On the Ayn Thor, open **Settings**, then **About handheld**, and tap **Build number** seven times. Turn on **USB debugging** under **System** and **Developer options**.
+2. Connect the Thor, unlock it, and approve the USB debugging prompt for your PC. Use a direct USB 3 port for 120 Hz.
+3. Check the monitor assignments in **Companion**. If they are reversed, open **Preferences**, choose **Displays**, and click **Swap Screens**. To pick a monitor pair yourself, use **Arrangement** under **Preferences → Displays**.
+4. Click **Start Dual-Screen**. Turn on **Auto-dock when plugged in** and leave ThorDDD in the system tray to start automatically next time.
+5. Click **End Session** or press **Ctrl + Shift + Q** before unplugging. Closing the window keeps the app in the tray by default.
 
-## Tune your setup
+## Quality presets
 
-ThorDDD reads the live Windows monitor layout. If you stack two monitors, the top screen goes on the upper monitor. If you put them side by side, it goes on your primary display. You can also pick a pair under **Preferences → Displays → Arrangement**.
-
-Choose a **Quality preset** before starting a session. If you see stutter, try **Balanced** first.
+Pick a quality preset before starting a session. If you see stutter, switch to **Balanced** first. Open **Preferences** and **Video & Audio** to customize bitrates, switch between H.264 and H.265, or disable controller passthrough.
 
 | Preset | Refresh target | Top / bottom bitrate | Audio |
 | --- | ---: | ---: | --- |
-| Balanced | 60 Hz | 48 / 24 Mbps | Opus |
-| Competitive 120Hz | 120 Hz | 64 / 32 Mbps | Raw PCM |
-| Maximum 99M (default) | 120 Hz | 99 / 48 Mbps | Raw PCM |
-
-For a custom setup, open **Preferences → Video & Audio**. You can set each bitrate, switch between H.264 and H.265, or turn off controller passthrough.
+| **Balanced**<br><sub>Lower USB and CPU load for laptops.</sub> | 60 Hz | 48 / 24 Mbps | Opus |
+| **Competitive 120Hz**<br><sub>Low-latency 120 Hz with lean bitrates.</sub> | 120 Hz | 64 / 32 Mbps | Raw PCM |
+| **Maximum 99M (default)**<br><sub>Full ThorDock.bat bitrates and uncompressed audio.</sub> | 120 Hz | 99 / 48 Mbps | Raw PCM |
 
 ## How it works
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/architecture-dark.svg">
-  <img src="docs/architecture-light.svg" width="960" alt="ADB connects the Thor over USB. The Electron app records recovery information and runs one scrcpy process for each screen.">
-</picture>
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/architecture-dark.svg">
+    <img src="docs/architecture-light.svg" width="960" alt="ADB connects the Thor over USB. The Electron app records recovery information and runs one scrcpy process for each screen.">
+  </picture>
+</p>
 
-ThorDDD uses ADB to wake the Thor and set the lower display’s size and density. It starts two scrcpy windows. The top stream handles audio and controller input. By default, the app opens a dedicated Windows virtual desktop. If the helper is unavailable, it uses your current desktop.
+ThorDDD wakes the Ayn Thor over ADB, applies the lower screen size and density override so the secondary display renders cleanly as a horizontal landscape screen on Windows, and starts two scrcpy streams. The top stream carries audio and UHID controller input. By default, ThorDDD opens a dedicated Windows virtual desktop and falls back to your current desktop if the helper is unavailable.
 
-**When you stop**, ThorDDD closes both streams, returns you to your original desktop, resets the lower display to its Android defaults and puts the Thor to sleep.
+When you end a session, ThorDDD closes both streams, returns to your original desktop, resets the lower display to its Android defaults, and puts the Thor to sleep.
 
-**After a crash**, reopen ThorDDD. It reads the session journal and cleans up the Windows side automatically. If the Thor is unplugged, reconnect the same device so the app can finish restoring it. You can also use **Diagnostics → Restore Thor Display Defaults**.
+If a session ends unexpectedly, reopen ThorDDD. It reads the session journal and cleans up the Windows side automatically. Reconnect the same Thor if it was unplugged, or run **Diagnostics** and **Restore Thor Display Defaults**.
 
 ## Development
 
-The [Electron main process](app/src/main/) runs the [docking engine](app/src/core/). The [React interface](app/src/renderer/) talks to it through a [preload bridge](app/src/preload/).
-
-When you change the code, run `npm --prefix app run build` and relaunch. To try the interface without a Thor, append `--demo-state=ready --demo-theme=dark` to the launch command.
-
-### Testing
-
-Run these from the repository root on Windows. None requires a connected Thor.
+The Electron main process ([`app/src/main/`](app/src/main/)) runs the docking engine ([`app/src/core/`](app/src/core/)). The React UI ([`app/src/renderer/`](app/src/renderer/)) communicates through the preload bridge ([`app/src/preload/`](app/src/preload/)). After editing code, run `npm --prefix app run build` and relaunch. Append `--demo-state=ready --demo-theme=dark` to test the UI without a connected Thor.
 
 ```powershell
 npm --prefix app run typecheck
@@ -101,14 +94,10 @@ npm --prefix app run test:desktop
 python -m unittest tests/test_thordock.py -v
 ```
 
-The desktop smoke test builds and opens Electron. The Python suite tests the legacy launcher with temporary mock executables compiled by the .NET Framework C# compiler.
-
 <details>
-<summary><strong>Legacy command line · ThorDock.bat</strong></summary>
+<summary><strong>Legacy command line (ThorDock.bat)</strong></summary>
 
-The [batch launcher](ThorDock.bat) still runs without Node.js. It requires the virtual desktop helper in `bin/`. End any app session first and turn off auto-dock.
-
-Edit [`config/settings.txt`](config/settings.txt), run `.\ThorDock.bat` from PowerShell and connect the Thor with USB debugging enabled. Press **Q** in that terminal to stop and clean up.
+[`ThorDock.bat`](ThorDock.bat) runs without Node.js and uses the tools in `bin/`. End any desktop app session and turn off auto-dock first. Edit [`config/settings.txt`](config/settings.txt), run `.\ThorDock.bat` from PowerShell, connect your Thor with USB debugging enabled, and press **Q** in the terminal to stop and restore defaults.
 
 | Setting | Default | Purpose |
 | --- | --- | --- |
@@ -127,4 +116,4 @@ Edit [`config/settings.txt`](config/settings.txt), run `.\ThorDock.bat` from Pow
 
 ## License
 
-ThorDDD is [MIT licensed](LICENSE). The bundled tools and app dependencies have [their own licenses](THIRD_PARTY_NOTICES.md).
+ThorDDD is [MIT licensed](LICENSE). Bundled tools and dependencies follow their own licenses in [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).

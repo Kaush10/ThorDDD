@@ -405,6 +405,7 @@ nav button[aria-pressed='true'] span {
 }
 .monitor {
   width: 168px;
+  aspect-ratio: 16 / 9;
   background:
     linear-gradient(transparent 8%, #031838b8 52%, #031838ed),
     var(--scene) center / cover;

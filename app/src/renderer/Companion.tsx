@@ -112,7 +112,7 @@ export function Companion({ ui }: { ui: UI }) {
       )}
       <Surface variant="hero" direction="row" style={{ flexGrow: 1, minHeight: 0 }}>
         <div className="center device">
-          <ThorPlate width={banner ? 248 : 298} state={board} />
+          <ThorPlate width={banner ? 205 : 246} state={board} />
         </div>
         <section className="column grow session">
           <div className="column start" style={{ gap: 6 }}>
