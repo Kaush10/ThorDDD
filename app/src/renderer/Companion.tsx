@@ -2,8 +2,9 @@ import { useEffect, useRef, useState } from 'react';
 import { elapsed } from '../shared';
 import { Button, PrefRow, Status, Surface, Toggle, ValueControl } from './kit';
 import { ThorPlate } from './ThorPlate';
-import { HealthStrip } from './Screens';
+import { Checklist, HealthStrip } from './Screens';
 import { presetChoices } from '../core/presets';
+import { checkDevice, checkReadiness } from '../core/readiness';
 import {
   codecLabel,
   dockChoice,
@@ -73,6 +74,8 @@ export function Companion({ ui }: { ui: UI }) {
         `${v.operatingRateFps} Hz · ${v.topBitrateMbps} Mbps`,
         `${d.bottomDensity} dpi · ${v.bottomBitrateMbps} Mbps`,
       ];
+  const deviceCheck = checkDevice(s);
+  const blocked = ready && deviceCheck.level === 'blocked';
   const choice = dockChoice(s, general.autoDockOnConnect, switchingTo);
   const retry = () => {
     if (demo) {
@@ -133,7 +136,7 @@ export function Companion({ ui }: { ui: UI }) {
             ) : ready ? (
               <Status label="USB connected" />
             ) : (
-              <Status label="Not connected" tone="neutral" />
+              <Status label={deviceCheck.status} tone="neutral" />
             )}
             <div className="column" style={{ gap: 4 }}>
               {session ? (
@@ -150,7 +153,9 @@ export function Companion({ ui }: { ui: UI }) {
                         (approval
                           ? 'Approve this PC on your Ayn Thor'
                           : ready
-                            ? 'Ayn Thor is ready'
+                            ? blocked
+                              ? deviceCheck.status
+                              : 'Ayn Thor is ready'
                             : 'Connect your Ayn Thor'))}
                   </h1>
                   {running ? (
@@ -182,7 +187,7 @@ export function Companion({ ui }: { ui: UI }) {
                       {error?.message ??
                         (approval
                           ? 'Check “Always allow from this computer”, then tap Allow. ThorDDD continues on its own.'
-                          : 'Plug in with a USB cable to start dual-screen mode.')}
+                          : deviceCheck.detail)}
                     </p>
                   )}
                 </>
@@ -197,6 +202,11 @@ export function Companion({ ui }: { ui: UI }) {
             </p>
           ) : approval ? (
             <div style={{ height: 28 }} />
+          ) : waiting && !running ? (
+            <Checklist
+              checks={checkReadiness(ui).filter((c) => c.label !== deviceCheck.label)}
+              compact
+            />
           ) : (
             <div className="targets">
               {targets(ui).map(({ monitor, number, label }, i) => (
@@ -204,7 +214,7 @@ export function Companion({ ui }: { ui: UI }) {
                   <b aria-label={`Monitor ${number}`}>{number}</b>
                   <div className="column grow">
                     <strong>{label}</strong>
-                    {!waiting && <span>{details[i]}</span>}
+                    <span>{details[i]}</span>
                   </div>
                   <code>{resolution(monitor)}</code>
                 </div>
@@ -260,12 +270,7 @@ export function Companion({ ui }: { ui: UI }) {
               <>
                 <Button
                   leading={<span className="play" />}
-                  disabled={
-                    !ready ||
-                    running ||
-                    switchingTo !== null ||
-                    (s.state === 'Connecting' && s.pendingRecovery?.pendingAndroidRestore)
-                  }
+                  disabled={!ready || running || switchingTo !== null || blocked}
                   style={{ width: '100%' }}
                   onClick={() =>
                     demo ? go('active') : safeCall(() => window.thorddd?.startDock())
@@ -277,9 +282,11 @@ export function Companion({ ui }: { ui: UI }) {
                   </button>
                 ) : (
                   <span>
-                    {[sound, v.gamepadUhid && 'Controller', desktop && 'Dedicated desktop']
-                      .filter(Boolean)
-                      .join(' · ')}
+                    {deviceCheck.level === 'ready'
+                      ? [sound, v.gamepadUhid && 'Controller', desktop && 'Dedicated desktop']
+                          .filter(Boolean)
+                          .join(' · ')
+                      : deviceCheck.detail}
                   </span>
                 )}
               </>

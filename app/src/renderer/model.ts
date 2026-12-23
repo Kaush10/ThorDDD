@@ -73,10 +73,6 @@ export function resolveMonitorNumber(
   return idx >= 0 ? idx + 1 : fallbackIndex + 1;
 }
 
-export function isScrcpyBrokenFile(filename: string): boolean {
-  return !/^adb/i.test(filename) && !/virtualdesktop/i.test(filename);
-}
-
 export function formatLogTimestamp(timestamp: string, isDemoMode: boolean): string {
   if (isDemoMode) return timestamp;
   const parsed = Date.parse(timestamp);

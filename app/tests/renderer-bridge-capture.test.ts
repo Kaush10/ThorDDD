@@ -26,7 +26,6 @@ import {
   dockChoice,
   fixture,
   formatLogTimestamp,
-  isScrcpyBrokenFile,
   presetId,
   recoveryBannerKey,
   resolveAudioCodec,
@@ -341,9 +340,6 @@ describe('renderer model & component crash-safety', () => {
   });
 
   it('Diagnostics does not mark scrcpy Unavailable when only VirtualDesktop helper is corrupt and formats invalid timestamps safely', () => {
-    expect(isScrcpyBrokenFile('VirtualDesktop11-24H2.exe')).toBe(false);
-    expect(isScrcpyBrokenFile('adb.exe')).toBe(false);
-    expect(isScrcpyBrokenFile('scrcpy-server')).toBe(true);
     expect(formatLogTimestamp('not-a-timestamp', false)).toBe('not-a-timestamp');
     expect(formatLogTimestamp('09:14:02', true)).toBe('09:14:02');
 

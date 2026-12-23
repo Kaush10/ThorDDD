@@ -210,7 +210,7 @@ i {
 }
 .session {
   justify-content: safe center;
-  padding: 20px 40px 20px 4px;
+  padding: 12px 40px 12px 4px;
   min-width: 0;
   overflow-wrap: anywhere;
   overflow-y: auto;
@@ -259,11 +259,64 @@ time {
   background: currentColor;
   bottom: -6px;
 }
-[data-board='waiting'] .target {
-  height: 42px;
+.checks {
+  margin: 0;
+  padding: 6px 0;
+  list-style: none;
 }
-[data-board='waiting'] .targets {
-  padding: 10px 0 14px;
+.checks li {
+  display: grid;
+  grid-template-columns: 16px 1fr auto;
+  align-items: center;
+  column-gap: 10px;
+  padding: 6px 16px;
+}
+.checks svg {
+  fill: var(--green);
+  stroke: var(--surface);
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.checks circle {
+  stroke: none;
+}
+.checks .note svg {
+  fill: var(--accent-text);
+}
+.checks .blocked svg {
+  fill: var(--amber);
+}
+.checks .unknown svg {
+  fill: var(--text-tertiary);
+}
+.checks strong {
+  font-weight: 500;
+}
+.checks span {
+  color: var(--text-secondary);
+}
+.checks .blocked span {
+  color: var(--amber);
+}
+.checks p {
+  grid-column: 2 / -1;
+  font-size: 12px;
+  line-height: 16px;
+}
+/* Roomy, but gives its space up first when the recovery banner shortens the card. */
+.session .checks {
+  flex: 0 1 152px;
+  min-height: max-content;
+  justify-content: center;
+  padding: 4px 0;
+}
+.session .checks li {
+  padding: 4px 0;
+}
+.between {
+  height: 19px;
+  justify-content: space-between;
 }
 /* The heading block shrinks to its text. The choice needs the full row to truncate a serial. */
 .start > :has(> .choice) {
