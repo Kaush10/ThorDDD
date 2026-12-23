@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import type { ActiveSessionContext } from '../core/types';
 import { AppIcon, Button, PrefRow, Segmented, Status, Surface } from './kit';
 import { ThorPlate } from './ThorPlate';
 import { formatLogTimestamp, isScrcpyBrokenFile, safeCall, type UI } from './model';
@@ -206,6 +207,39 @@ export function Diagnostics({ ui: { snapshot, recentLogs, isDemoMode } }: { ui: 
         </Surface>
       </section>
     </main>
+  );
+}
+
+/** Counts the engine observed: running processes, scrcpy's own stderr lines, and recovered drops. */
+export function HealthStrip({
+  session: { presetLabel, topAlive, bottomAlive, health },
+  openLog,
+}: {
+  session: ActiveSessionContext;
+  openLog: () => void;
+}) {
+  const { top, bottom, reconnects } = health;
+  const warnings = top.warnings + bottom.warnings;
+  const errors = top.errors + bottom.errors;
+  const cells = [
+    ['Preset', presetLabel, 'The preset or profile this session started with'],
+    ['Streams', `${Number(topAlive) + Number(bottomAlive)} of 2`, 'scrcpy processes running'],
+    ['Reconnects', reconnects, 'Unplanned drops recovered since you last ended a session'],
+    ['Warnings', warnings, 'Warning lines scrcpy printed during this session', 'warn'],
+    ['Errors', errors, 'Error lines scrcpy printed during this session', 'error'],
+  ] as const;
+  return (
+    <div className="row health">
+      <dl className="row grow">
+        {cells.map(([name, value, meaning, tone]) => (
+          <div key={name} title={meaning}>
+            <dt>{name}</dt>
+            <dd className={value ? tone : undefined}>{value}</dd>
+          </div>
+        ))}
+      </dl>
+      <Button label="View Log" variant="link" onClick={openLog} />
+    </div>
   );
 }
 

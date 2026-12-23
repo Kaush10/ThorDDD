@@ -481,6 +481,51 @@ nav button[aria-pressed='true'] span {
 .error {
   color: var(--red);
 }
+/* Session readouts, divided like an instrument panel. As tall as the row it replaces, so the
+   drawing above stays put when a session starts. */
+.health {
+  height: 44px;
+  flex-shrink: 0;
+}
+.health dl {
+  align-self: stretch;
+  margin: 0;
+  min-width: 0;
+}
+.health dl > div {
+  flex: 1;
+  min-width: 0;
+  padding-inline: 16px 10px;
+}
+.health dl > div:first-child {
+  flex: 2;
+}
+.health dl > div:not(:first-child) {
+  box-shadow: inset 1px 0 var(--separator);
+}
+.health dt {
+  font: 500 11px/14px var(--font-ui);
+}
+.health dd {
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font: 500 13px/16px var(--font-mono);
+  color: var(--text-primary);
+}
+.health div:first-child dd {
+  font-family: var(--font-ui);
+}
+.health dd.warn {
+  color: var(--amber);
+}
+.health dd.error {
+  color: var(--red);
+}
+.health > button {
+  margin-inline: 12px 16px;
+}
 .menu {
   border: 1px solid var(--hairline);
   background: var(--surface);

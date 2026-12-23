@@ -11,6 +11,7 @@ import { NodeFileSystemPort, SleepAbortedError, SystemClock } from './ports';
 import {
   deleteProfile,
   renameProfile,
+  resolvePresetLabel,
   saveProfile,
 } from './presets';
 import { buildDualScrcpyArgs } from './scrcpy-args';
@@ -40,6 +41,7 @@ import type {
   PresetId,
   ProfileId,
   RecoveryNotice,
+  SessionHealth,
   SessionJournal,
   ThorSettings,
   ToolHealthReport,
@@ -129,6 +131,8 @@ export class ThorEngine {
   private currentPollIntervalMs: number | null = null;
   private isShutdown = false;
 
+  /** Unplanned session ends for one device since its last deliberate stop. */
+  private drops: { serial: string; count: number } | null = null;
   private settingsWrites: Promise<unknown> = Promise.resolve();
 
   private readonly stateListeners = new Set<SnapshotListener>();
@@ -387,6 +391,8 @@ export class ThorEngine {
       return this.snapshot;
     }
 
+    this.syncSessionHealth();
+
     let devices: DeviceInfo[];
     try {
       devices = await this.adb.listDevices();
@@ -460,6 +466,27 @@ export class ThorEngine {
       }
     }
     return this.snapshot;
+  }
+
+  /** Publishes new scrcpy stderr counts at the USB poll rate, so a noisy stream cannot flood IPC. */
+  private syncSessionHealth(): void {
+    const { topProc, bottomProc } = this.runtimeSession ?? {};
+    if (this.snapshot.state !== 'ActiveSession' || !topProc || !bottomProc) return;
+    const published = this.snapshot.session.health;
+    const health: SessionHealth = { ...published };
+    for (const { role, issues } of [topProc, bottomProc]) {
+      const { warnings, errors, lastWarning, lastError } = issues;
+      const newWarnings = warnings - published[role].warnings;
+      const newErrors = errors - published[role].errors;
+      if (newWarnings + newErrors === 0) continue;
+      health[role] = { warnings, errors };
+      const screen = role === 'top' ? 'Top screen' : 'Bottom screen';
+      if (newWarnings) this.logger.warn('scrcpy', `${screen}: ${lastWarning}`, { newWarnings });
+      if (newErrors) this.logger.error('scrcpy', `${screen}: ${lastError}`, { newErrors });
+    }
+    if (health.top !== published.top || health.bottom !== published.bottom) {
+      this.commit({ type: 'SESSION_HEALTH', health });
+    }
   }
 
   private commitSelection(device: DeviceInfo, devices: DeviceInfo[]): EngineSnapshot {
@@ -550,9 +577,11 @@ export class ThorEngine {
     const { device, toolHealth, adb, displayDiscovery, scrcpySupervisor, vdManager, signal } = ctx;
     const serial = device.serial;
     const sessionId = crypto.randomUUID();
+    // Both screens and the session record use the settings from this moment, whatever is saved later.
+    const { settings } = this;
     let bottomDisplayId =
-      this.settings.display.bottomDisplayIdMode === 'manual'
-        ? this.settings.display.bottomDisplayIdOverride
+      settings.display.bottomDisplayIdMode === 'manual'
+        ? settings.display.bottomDisplayIdOverride
         : 4;
 
     const runtime: ActiveRuntimeSession = {
@@ -584,12 +613,12 @@ export class ThorEngine {
         bottomDisplayId,
         originalStayOnValue,
         appliedOverrides: {
-          width: this.settings.display.bottomWidth,
-          height: this.settings.display.bottomHeight,
-          density: this.settings.display.bottomDensity,
+          width: settings.display.bottomWidth,
+          height: settings.display.bottomHeight,
+          density: settings.display.bottomDensity,
         },
         virtualDesktopEnabled:
-          this.settings.stream.useVirtualDesktop && toolHealth.virtualDesktopAvailable,
+          settings.stream.useVirtualDesktop && toolHealth.virtualDesktopAvailable,
       });
       ensureNotAborted();
 
@@ -615,7 +644,7 @@ export class ThorEngine {
 
       // Step 4: Discover secondary Android Display ID
       this.commit({ type: 'DOCK_STEP_PROGRESS', step: 'discovering-display', progressPct: 45 });
-      const discovered = await displayDiscovery.discoverBottomDisplay(serial, this.settings, signal);
+      const discovered = await displayDiscovery.discoverBottomDisplay(serial, settings, signal);
       ensureNotAborted();
       if (discovered.id !== bottomDisplayId) {
         bottomDisplayId = discovered.id;
@@ -634,9 +663,9 @@ export class ThorEngine {
         serial,
         bottomDisplayId,
         {
-          width: this.settings.display.bottomWidth,
-          height: this.settings.display.bottomHeight,
-          density: this.settings.display.bottomDensity,
+          width: settings.display.bottomWidth,
+          height: settings.display.bottomHeight,
+          density: settings.display.bottomDensity,
         },
         {
           maxAttempts: this.timings.displayMaxAttempts,
@@ -659,7 +688,7 @@ export class ThorEngine {
         step: 'creating-virtual-desktop',
         progressPct: 65,
       });
-      if (this.settings.stream.useVirtualDesktop && toolHealth.virtualDesktopAvailable) {
+      if (settings.stream.useVirtualDesktop && toolHealth.virtualDesktopAvailable) {
         const vdRes = await vdManager.createAndSwitch({
           desktopName: DEFAULT_VIRTUAL_DESKTOP_NAME,
           signal,
@@ -688,7 +717,7 @@ export class ThorEngine {
       // Resolve Windows monitor layout
       const monitors = await this.displayProvider.getMonitors();
       ensureNotAborted();
-      const monitorAssignment = resolveMonitorLayout(monitors, this.settings);
+      const monitorAssignment = resolveMonitorLayout(monitors, settings);
       if (monitorAssignment.warning) {
         this.logger.warn('monitor', monitorAssignment.warning);
       }
@@ -699,7 +728,7 @@ export class ThorEngine {
         topWindowOrigin: monitorAssignment.topWindowOrigin,
         bottomWindowOrigin: monitorAssignment.bottomWindowOrigin,
         fullscreen: monitorAssignment.fullscreen,
-        settings: this.settings,
+        settings,
       });
 
       // Step 7: Launch Top screen (Display 0) + 1000ms stagger
@@ -779,9 +808,12 @@ export class ThorEngine {
         bottomAlive: bottomProc.alive,
         virtualDesktopActive: Boolean(runtime.virtualDesktopName),
         monitorAssignment,
-        effectiveBitrates: {
-          topMbps: this.settings.stream.topBitrateMbps,
-          bottomMbps: this.settings.stream.bottomBitrateMbps,
+        presetLabel: resolvePresetLabel(settings.preset, settings.profiles),
+        stream: settings.stream,
+        health: {
+          top: { warnings: 0, errors: 0 },
+          bottom: { warnings: 0, errors: 0 },
+          reconnects: this.drops?.serial === serial ? this.drops.count : 0,
         },
       };
 
@@ -800,6 +832,8 @@ export class ThorEngine {
           bottomDisplayId,
         },
       );
+
+      this.syncSessionHealth();
 
       // Attach independent exit listeners for mid-session crash / window-close detection
       this.watchActiveStream(topProc, sessionId);
@@ -960,6 +994,8 @@ export class ThorEngine {
       return this.activeCleanupPromise;
     }
 
+    this.recordSessionEnd(options);
+
     // Transition synchronously into CleaningUp before any await (Invariant #5)
     if (this.snapshot.state !== 'CleaningUp') {
       this.commit({
@@ -977,6 +1013,19 @@ export class ThorEngine {
         this.activeCleanupPromise = null;
       }
     });
+  }
+
+  private recordSessionEnd({ reason, postCleanupError }: InternalCleanupOptions): void {
+    // Neither ends a running session: one unwinds a failed start, the other finishes an old restore.
+    if (reason === 'dock-rollback' || reason === 'crash-recovery') return;
+    const serial = this.runtimeSession?.device.serial;
+    const unplanned =
+      reason === 'usb-disconnected' || (reason === 'stream-exited' && postCleanupError);
+    if (!serial || !unplanned) {
+      this.drops = null;
+      return;
+    }
+    this.drops = { serial, count: (this.drops?.serial === serial ? this.drops.count : 0) + 1 };
   }
 
   private async executeCleanupPipeline(options: InternalCleanupOptions): Promise<EngineSnapshot> {

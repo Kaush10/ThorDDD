@@ -182,6 +182,19 @@ export interface CoreError {
   details?: string;
 }
 
+/** Problems one scrcpy process has reported on stderr since it launched. */
+export interface StreamIssues {
+  warnings: number;
+  errors: number;
+}
+
+export interface SessionHealth {
+  top: StreamIssues;
+  bottom: StreamIssues;
+  /** Unplanned drops this device came back from since the last deliberate stop. */
+  reconnects: number;
+}
+
 export interface ActiveSessionContext {
   sessionId: string;
   device: DeviceInfo;
@@ -193,7 +206,10 @@ export interface ActiveSessionContext {
   bottomAlive: boolean;
   virtualDesktopActive: boolean;
   monitorAssignment: MonitorAssignment;
-  effectiveBitrates: { topMbps: number; bottomMbps: number };
+  /** Preset name and stream values the running scrcpy processes were launched with. */
+  presetLabel: string;
+  stream: ThorSettings['stream'];
+  health: SessionHealth;
 }
 
 export interface ToolFileCheck {

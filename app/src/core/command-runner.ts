@@ -29,12 +29,14 @@ export interface CommandRunner {
 export class LineRingBuffer {
   private readonly maxLines: number;
   private readonly maxLineLength: number;
+  private readonly onLine?: (line: string) => void;
   private readonly lines: string[] = [];
   private remainder = '';
 
-  constructor(maxLines = 64, maxLineLength = 4_096) {
+  constructor(maxLines = 64, maxLineLength = 4_096, onLine?: (line: string) => void) {
     this.maxLines = Math.max(1, maxLines);
     this.maxLineLength = Math.max(64, maxLineLength);
+    this.onLine = onLine;
   }
 
   pushChunk(chunk: string): void {
@@ -45,6 +47,7 @@ export class LineRingBuffer {
       if (line.length === 0) {
         continue;
       }
+      this.onLine?.(line);
       this.lines.push(line.slice(-this.maxLineLength));
       if (this.lines.length > this.maxLines) {
         this.lines.shift();

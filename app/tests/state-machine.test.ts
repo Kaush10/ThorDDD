@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   createCoreError,
+  createDefaultSettings,
   FakeClock,
   FakeCommandRunner,
   FakeDisplayProvider,
@@ -78,7 +79,13 @@ function makeSession(overrides?: Partial<ActiveSessionContext>): ActiveSessionCo
       bottomWindowOrigin: { x: 64, y: 1504 },
       fullscreen: true,
     },
-    effectiveBitrates: { topMbps: 99, bottomMbps: 48 },
+    presetLabel: 'Maximum 99M',
+    stream: createDefaultSettings().stream,
+    health: {
+      top: { warnings: 0, errors: 0 },
+      bottom: { warnings: 0, errors: 0 },
+      reconnects: 0,
+    },
     ...overrides,
   };
 }

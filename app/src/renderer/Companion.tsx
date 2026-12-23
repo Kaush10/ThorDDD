@@ -2,8 +2,10 @@ import { useEffect, useRef, useState } from 'react';
 import { elapsed } from '../shared';
 import { Button, PrefRow, Status, Surface, Toggle, ValueControl } from './kit';
 import { ThorPlate } from './ThorPlate';
+import { HealthStrip } from './Screens';
 import { presetChoices } from '../core/presets';
 import {
+  codecLabel,
   dockChoice,
   recoveryBannerKey,
   resolution,
@@ -36,7 +38,7 @@ export function Companion({ ui }: { ui: UI }) {
   const {
     board,
     snapshot: s,
-    settings: { stream: v, display: d, general, preset, profiles },
+    settings: { stream, display: d, general, preset, profiles },
     go,
     isDemoMode: demo,
   } = ui;
@@ -58,15 +60,19 @@ export function Companion({ ui }: { ui: UI }) {
   const running = s.state === 'Docking' || s.state === 'CleaningUp';
   const busyTitle =
     s.state === 'Docking' ? 'Starting dual-screen mode' : 'Restoring display settings';
-  const codec = v.videoCodec === 'h264' ? 'H.264' : 'H.265';
+  // During a session this is what the streams launched with, not what the next one will use.
+  const v = session?.stream ?? stream;
   const sound = v.audioCodec === 'none' ? 'Audio off' : resolveAudioLabel(v.audioCodec) + ' audio';
   const desktop = session?.virtualDesktopActive ?? v.useVirtualDesktop;
   const quality = resolvePresetLabel(preset, profiles);
-  const rate = session?.effectiveBitrates;
-  const details = [
-    `${v.operatingRateFps} Hz · ${rate?.topMbps ?? v.topBitrateMbps} Mbps`,
-    `${d.bottomDensity} dpi · ${rate?.bottomMbps ?? v.bottomBitrateMbps} Mbps`,
-  ];
+  const details = session
+    ? [v.topBitrateMbps, v.bottomBitrateMbps].map(
+        (rate) => `${v.operatingRateFps} Hz · ${rate} Mbps · ${codecLabel(v)}`,
+      )
+    : [
+        `${v.operatingRateFps} Hz · ${v.topBitrateMbps} Mbps`,
+        `${d.bottomDensity} dpi · ${v.bottomBitrateMbps} Mbps`,
+      ];
   const choice = dockChoice(s, general.autoDockOnConnect, switchingTo);
   const retry = () => {
     if (demo) {
@@ -284,20 +290,13 @@ export function Companion({ ui }: { ui: UI }) {
       <Surface>
         {session ? (
           <>
+            <HealthStrip session={session} openLog={() => go('diagnostics')} />
             <PrefRow
-              label="Desktop"
-              trailing={
-                <span className="detail">
-                  {desktop ? 'Dedicated virtual desktop' : 'Current desktop'}
-                </span>
-              }
-            />
-            <PrefRow
-              label="Video, audio & input"
+              label="Desktop, audio & input"
               divider
               trailing={
                 <span className="detail">
-                  {codec} · {sound}
+                  {desktop ? 'Dedicated virtual desktop' : 'Current desktop'} · {sound}
                   {v.gamepadUhid ? ' · Controller passthrough' : ''}
                 </span>
               }

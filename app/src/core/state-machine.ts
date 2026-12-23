@@ -7,6 +7,7 @@ import type {
   EngineSnapshot,
   EngineStateName,
   ErrorCode,
+  SessionHealth,
   SessionJournal,
   ToolHealthReport,
 } from './types';
@@ -142,6 +143,7 @@ export type StateMachineEvent =
   | { type: 'START_DOCK'; step?: DockingStep; progressPct?: number }
   | { type: 'DOCK_STEP_PROGRESS'; step: DockingStep; progressPct: number }
   | { type: 'DOCK_READY'; session: ActiveSessionContext; journalDirty: boolean }
+  | { type: 'SESSION_HEALTH'; health: SessionHealth }
   | {
       type: 'STOP_SESSION';
       reason: CleanupReason;
@@ -326,6 +328,13 @@ export function transitionSnapshot(
         toolHealth,
         session: event.session,
       };
+    }
+
+    case 'SESSION_HEALTH': {
+      if (current.state !== 'ActiveSession') {
+        throw new InvalidTransitionError(current.state, 'ActiveSession', event.type);
+      }
+      return { ...current, session: { ...current.session, health: event.health } };
     }
 
     case 'STOP_SESSION': {

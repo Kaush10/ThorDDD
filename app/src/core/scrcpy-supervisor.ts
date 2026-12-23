@@ -4,7 +4,7 @@ import type { LogBuffer } from './log-buffer';
 import type { Clock } from './ports';
 import { SystemClock } from './ports';
 import { buildToolChildEnv } from './tool-resolver';
-import type { BundledToolPaths } from './types';
+import type { BundledToolPaths, StreamIssues } from './types';
 
 type ScreenRole = 'top' | 'bottom';
 
@@ -13,10 +13,14 @@ export interface SupervisedScrcpyProcess {
   readonly pid: number;
   readonly process: SpawnedProcess;
   readonly stderrBuffer: LineRingBuffer;
+  readonly issues: StreamIssues & { lastWarning: string; lastError: string };
   alive: boolean;
   exitCode: number | null;
   disposeListeners(): void;
 }
+
+// scrcpy and its on-device server print WARN and above to stderr, the server with a "[server] " tag.
+const STDERR_LEVEL = /^(?:\[server\] )?(WARN|ERROR|CRITICAL): /;
 
 type PidVerificationStatus = 'scrcpy' | 'other' | 'not-found';
 
@@ -105,7 +109,17 @@ export class ScrcpySupervisor {
       env: buildToolChildEnv(this.tools),
     });
 
-    const stderrBuffer = new LineRingBuffer(64);
+    const issues = { warnings: 0, errors: 0, lastWarning: '', lastError: '' };
+    const stderrBuffer = new LineRingBuffer(64, 4_096, (line) => {
+      const level = STDERR_LEVEL.exec(line)?.[1];
+      if (level === 'WARN') {
+        issues.warnings += 1;
+        issues.lastWarning = line;
+      } else if (level) {
+        issues.errors += 1;
+        issues.lastError = line;
+      }
+    });
 
     const offStderr = child.onStderr((chunk) => stderrBuffer.pushChunk(chunk));
 
@@ -114,6 +128,7 @@ export class ScrcpySupervisor {
       pid: child.pid,
       process: child,
       stderrBuffer,
+      issues,
       alive: child.pid > 0,
       exitCode: null,
       disposeListeners: offStderr,

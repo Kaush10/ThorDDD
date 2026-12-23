@@ -336,7 +336,7 @@ export function fixture(
     '09:14:05 Secondary display ID 4 found',
     `09:14:06 Display 4 override at ${settings.display.bottomDensity} dpi`,
     '09:14:07 Top and bottom streams active',
-    '09:21:40 Bottom stream dropped 3 frames',
+    '09:28:31 Top screen: WARN: Device disconnected',
     '09:28:34 Session ended · Display 4 restored',
   ].map((line, id) => ({
     id,
@@ -377,7 +377,13 @@ export function fixture(
         bottomAlive: true,
         virtualDesktopActive: true,
         monitorAssignment: resolveMonitorLayout(monitors, settings),
-        effectiveBitrates: { topMbps: 99, bottomMbps: 48 },
+        presetLabel: 'Maximum 99M',
+        stream: settings.stream,
+        health: {
+          top: { warnings: 0, errors: 0 },
+          bottom: { warnings: 0, errors: 0 },
+          reconnects: 0,
+        },
       },
     };
   if (demoState === 'error')
