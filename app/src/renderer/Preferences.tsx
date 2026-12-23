@@ -1,7 +1,8 @@
 import { useState } from 'react';
 import { findProfileByName, parseProfileName, PROFILE_NAME_MAX } from '../core/presets';
+import { currentAssignment, moveScreen } from '../core/monitor-layout';
 import { locksSettings } from '../core/state-machine';
-import type { ThemePreference, UserProfile } from '../core/types';
+import type { ScreenRole, ThemePreference, UserProfile, WindowsMonitorInfo } from '../core/types';
 import { Keys } from './Companion';
 import {
   Button,
@@ -19,14 +20,13 @@ import {
   describeArrangement,
   describeStream,
   presets,
-  resolution,
   resolveAudioCodec,
   resolveAudioLabel,
   resolvePresetLabel,
   resolveThemeLabel,
-  targets,
   type UI,
 } from './model';
+import { MonitorCanvas } from './MonitorCanvas';
 
 const icons = [
   <svg
@@ -135,16 +135,12 @@ function Displays({ ui }: { ui: UI }) {
     update,
     monitors,
   } = ui;
-  const pair = targets(ui);
-  const [{ monitor: top }, { monitor: bottom }] = pair;
-  const single = top.id === bottom.id;
-  const a = top.physicalBounds;
-  const b = bottom.physicalBounds;
-  const dx = b.x + b.width / 2 - (a.x + a.width / 2);
-  const dy = b.y + b.height / 2 - (a.y + a.height / 2);
-  const stacked = !single && Math.abs(dy) >= Math.abs(dx);
-  const direction = stacked ? (dy < 0 ? 'column-reverse' : 'column') : (dx < 0 ? 'row-reverse' : 'row');
+  const assignment = currentAssignment(ui);
+  const locked = locksSettings(ui.snapshot.state);
+  const move = (role: ScreenRole, target: WindowsMonitorInfo) =>
+    update({ display: moveScreen(assignment, role, target) });
   const auto = 'Auto-detect';
+  const described = describeArrangement(d, monitors);
   const choices = monitors.flatMap((a) =>
     monitors
       .filter((b) => a.id !== b.id)
@@ -154,16 +150,6 @@ function Displays({ ui }: { ui: UI }) {
         label: `Top ${monitors.indexOf(a) + 1} · Bottom ${monitors.indexOf(b) + 1}`,
       })),
   );
-  const assign = (topMonitorId: string, bottomMonitorId: string) =>
-    update({
-      display: {
-        mappingMode: 'manual',
-        topMonitorId,
-        bottomMonitorId,
-        useManualCoordinates: false,
-      },
-    });
-
   const field = (name: 'bottomWidth' | 'bottomHeight' | 'bottomDensity', label: string) => (
     <ValueControl
       name={label}
@@ -181,43 +167,49 @@ function Displays({ ui }: { ui: UI }) {
     <>
       <h2>Windows monitor layout</h2>
       <Surface>
-        <div className="center stack">
-          <div className={single ? 'shared' : 'center'} style={{ flexDirection: direction }}>
-            {pair.map(({ monitor, number, label }, i) => (
-              <div key={i} className={`column monitor ${i ? 'valley' : 'peaks'}`}>
-                <b>
-                  {number} · {label}
-                </b>
-                <code>{resolution(monitor)}</code>
-              </div>
-            ))}
-          </div>
-        </div>
+        {/* A new canvas when the lock changes, so a drag cannot outlive the start of a session. */}
+        <MonitorCanvas
+          key={String(locked)}
+          monitors={monitors}
+          assignment={assignment}
+          onMove={move}
+        />
         <PrefRow
           label="Arrangement"
+          subtitle={
+            locked
+              ? 'Locked until the session ends'
+              : monitors.length > 1
+                ? 'Drag a screen or use the arrow keys'
+                : 'One monitor. Both screens open side by side.'
+          }
           trailing={
             <>
               <ValueControl
                 name="Arrangement"
-                label={
-                  d.mappingMode === 'auto'
-                    ? auto
-                    : (choices.find((c) => c.top === top.id && c.bottom === bottom.id)?.label ??
-                      auto)
-                }
-                options={[auto, ...choices.map((c) => c.label)]}
+                label={described}
+                options={[...new Set([auto, ...choices.map((c) => c.label), described])]}
                 onChange={(label) => {
                   const choice = choices.find((c) => c.label === label);
-                  if (choice) assign(choice.top, choice.bottom);
-                  else update({ display: { mappingMode: 'auto', useManualCoordinates: false } });
+                  if (choice)
+                    update({
+                      display: {
+                        mappingMode: 'manual',
+                        topMonitorId: choice.top,
+                        bottomMonitorId: choice.bottom,
+                        useManualCoordinates: false,
+                      },
+                    });
+                  else if (label === auto)
+                    update({ display: { mappingMode: 'auto', useManualCoordinates: false } });
                 }}
               />
               <Button
                 label="Swap Screens"
                 size="regular"
                 variant="secondary"
-                disabled={single}
-                onClick={() => assign(bottom.id, top.id)}
+                disabled={locked || assignment.topMonitor.id === assignment.bottomMonitor.id}
+                onClick={() => move('top', assignment.bottomMonitor)}
               />
             </>
           }

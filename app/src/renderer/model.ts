@@ -15,7 +15,7 @@ import type {
   DeviceInfo,
   UserProfile,
 } from '../core/types';
-import { resolveMonitorLayout } from '../core/monitor-layout';
+import { currentAssignment, resolveMonitorLayout } from '../core/monitor-layout';
 import { arrangementOf, presetChoices, QUALITY_PRESETS } from '../core/presets';
 import type { Board, Bridge, Patch } from '../shared';
 
@@ -71,10 +71,6 @@ export function resolveMonitorNumber(
 ): number {
   const idx = monitors.findIndex((item) => item.id === monitor.id);
   return idx >= 0 ? idx + 1 : fallbackIndex + 1;
-}
-
-export function isScrcpyBrokenFile(filename: string): boolean {
-  return !/^adb/i.test(filename) && !/virtualdesktop/i.test(filename);
 }
 
 export function formatLogTimestamp(timestamp: string, isDemoMode: boolean): string {
@@ -257,11 +253,9 @@ export type UI = AppBootstrapPayload & {
     remove: (id: ProfileId) => void;
   };
 };
-export function targets({ monitors, settings, snapshot }: UI) {
-  const { topMonitor, bottomMonitor } =
-    snapshot.state === 'ActiveSession'
-      ? snapshot.session.monitorAssignment
-      : resolveMonitorLayout(monitors, settings);
+export function targets(ui: UI) {
+  const { monitors } = ui;
+  const { topMonitor, bottomMonitor } = currentAssignment(ui);
   const shared = topMonitor.id === bottomMonitor.id;
   return [
     { monitor: topMonitor, number: resolveMonitorNumber(monitors, topMonitor, 0), label: 'Top screen' },

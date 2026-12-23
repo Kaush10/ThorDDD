@@ -1,8 +1,9 @@
 import { useState } from 'react';
+import { checkReadiness, type ReadinessCheck } from '../core/readiness';
 import type { ActiveSessionContext } from '../core/types';
 import { AppIcon, Button, PrefRow, Segmented, Status, Surface } from './kit';
 import { ThorPlate } from './ThorPlate';
-import { formatLogTimestamp, isScrcpyBrokenFile, safeCall, type UI } from './model';
+import { formatLogTimestamp, safeCall, type UI } from './model';
 
 const steps = [
   ['Open Settings → About handheld', 'Tap Build number seven times to unlock Developer options.'],
@@ -118,34 +119,62 @@ export function Setup({ ui: { board, go, snapshot, isDemoMode } }: { ui: UI }) {
   );
 }
 
-export function Diagnostics({ ui: { snapshot, recentLogs, isDemoMode } }: { ui: UI }) {
+const marks: Record<ReadinessCheck['level'], React.ReactNode> = {
+  ready: <path d="M4.8 8.3L7.1 10.6L11.3 5.8" />,
+  note: <path d="M8 7.4V11.4M8 4.7V4.8" />,
+  blocked: <path d="M8 4.6V8.6M8 11.2V11.3" />,
+  unknown: <path d="M5.4 8H10.6" />,
+};
+/** `compact` explains only what would limit a session. */
+export function Checklist({
+  checks,
+  compact = false,
+}: {
+  checks: readonly ReadinessCheck[];
+  compact?: boolean;
+}) {
+  return (
+    <ul className="column checks">
+      {checks.map(({ label, level, status, detail }) => (
+        <li key={label} className={level}>
+          <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+            <circle cx="8" cy="8" r="8" />
+            {marks[level]}
+          </svg>
+          <strong>{label}</strong>
+          <span>{status}</span>
+          {(!compact || level === 'note') && <p>{detail}</p>}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+export function Diagnostics({ ui }: { ui: UI }) {
+  const { snapshot, recentLogs, isDemoMode } = ui;
   const [filter, setFilter] = useState('All');
-  const tools = 'toolHealth' in snapshot ? snapshot.toolHealth : null;
-  const broken = tools ? [...tools.missingRequired, ...tools.corruptFiles] : [];
-  const adb = (name: string) => /^adb/i.test(name);
-  const rows = [
-    ['ADB', 'Platform-Tools 37.0', tools && !broken.some(adb)],
-    ['scrcpy', '4.1 · server, FFmpeg, SDL3', tools && !broken.some(isScrcpyBrokenFile)],
-    ['Virtual desktop helper', 'VirtualDesktop11 · 24H2', tools?.virtualDesktopAvailable],
-  ] as const;
   const displayId = snapshot.state === 'ActiveSession' ? snapshot.session.bottomDisplayId : 4;
   const entries = recentLogs.filter(
     (e) => filter === 'All' || e.level === (filter === 'Warnings' ? 'warn' : 'error'),
   );
   return (
     <main>
-      <section className="column groups" style={{ width: 356 }}>
-        <h2>Bundled components</h2>
-        <Surface>
-          {rows.map(([label, subtitle, ok], i) => (
-            <PrefRow
-              key={label}
-              label={label}
-              subtitle={subtitle}
-              divider={i > 0}
-              trailing={<Status label={ok ? 'Ready' : 'Unavailable'} tone={ok ? 'green' : 'red'} />}
+      <section className="column groups" style={{ width: 356, flexShrink: 0 }}>
+        <div className="row between">
+          <h2>Pre-flight checks</h2>
+          {/* ThorDDD checks by itself until an error stops it. */}
+          {snapshot.state === 'Error' && (
+            <Button
+              label="Check Again"
+              variant="link"
+              onClick={() => {
+                if (!isDemoMode) safeCall(() => window.thorddd?.recheckTools());
+              }}
             />
-          ))}
+          )}
+        </div>
+        <Surface style={{ minHeight: 0, overflowY: 'auto' }}>
+          <Checklist checks={checkReadiness(ui)} />
         </Surface>
         <h2>Emergency recovery</h2>
         <Surface padding={16} gap={14}>

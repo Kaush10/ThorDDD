@@ -1,0 +1,256 @@
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { describe, expect, it, vi } from 'vitest';
+import {
+  createDefaultSettings,
+  FakeClock,
+  FakeCommandRunner,
+  InMemoryFileSystem,
+  monitorNearest,
+  monitorToward,
+  moveScreen,
+  resolveMonitorLayout,
+  ThorEngine,
+  type ThorSettings,
+  type WindowsMonitorInfo,
+} from '../src/core';
+import { commands } from '../src/main/commands';
+import { Preferences } from '../src/renderer/Preferences';
+import { fixture, type UI } from '../src/renderer/model';
+
+function monitor(id: string, x: number, y: number, width = 1920, height = 1080): WindowsMonitorInfo {
+  const bounds = { x, y, width, height };
+  return {
+    id,
+    label: `Monitor ${id}`,
+    isPrimary: x === 0 && y === 0,
+    scaleFactor: 1,
+    dipBounds: bounds,
+    physicalBounds: bounds,
+  };
+}
+
+const main = monitor('main', 0, 0, 2560, 1440);
+const below = monitor('below', 320, 1440);
+const right = monitor('right', 2560, 0);
+const farRight = monitor('far-right', 4480, 0);
+const left = monitor('left', -1080, -240, 1080, 1920);
+const desk = [main, below, right, farRight, left];
+
+const arranged = (display: Partial<ThorSettings['display']>): ThorSettings => {
+  const settings = createDefaultSettings();
+  return { ...settings, display: { ...settings.display, ...display } };
+};
+const saved = (topMonitorId: string, bottomMonitorId: string) =>
+  arranged({ mappingMode: 'manual', topMonitorId, bottomMonitorId });
+const pair = (monitors: WindowsMonitorInfo[], settings: ThorSettings) => {
+  const { topMonitor, bottomMonitor, fullscreen } = resolveMonitorLayout(monitors, settings);
+  return [topMonitor.id, bottomMonitor.id, fullscreen ? 'full screen' : 'windowed'];
+};
+
+describe('a saved arrangement with a monitor unplugged', () => {
+  it('keeps the screen whose monitor is still there and moves only the other one', () => {
+    expect(pair([main, below], saved('right', 'main'))).toEqual(['below', 'main', 'full screen']);
+    expect(pair([main, below], saved('below', 'right'))).toEqual(['below', 'main', 'full screen']);
+    expect(pair([main, below], saved('right', 'below'))).toEqual(['main', 'below', 'full screen']);
+  });
+
+  it('auto-detects when both are gone, and windows both screens on a lone monitor', () => {
+    expect(pair([main, below], saved('right', 'left'))).toEqual(['main', 'below', 'full screen']);
+    expect(pair([main], saved('below', 'main'))).toEqual(['main', 'main', 'windowed']);
+  });
+});
+
+describe('moving a screen', () => {
+  it('puts it on the chosen monitor from any arrangement, and never stacks the two', () => {
+    for (const top of desk)
+      for (const bottom of desk)
+        for (const target of desk)
+          for (const role of ['top', 'bottom'] as const) {
+            const before = saved(top.id, bottom.id);
+            const move = moveScreen(resolveMonitorLayout(desk, before), role, target);
+            const after = resolveMonitorLayout(desk, arranged(move));
+            const [moved, other, stayed] =
+              role === 'top'
+                ? [after.topMonitor, after.bottomMonitor, bottom]
+                : [after.bottomMonitor, after.topMonitor, top];
+            const traded = role === 'top' ? top : bottom;
+            expect(moved.id).toBe(target.id);
+            expect(other.id).toBe(stayed.id === target.id ? traded.id : stayed.id);
+          }
+  });
+
+  it('replaces a fixed window position', () => {
+    const fixed = arranged({ useManualCoordinates: true, manualBottomWindowY: 1080 });
+    const move = moveScreen(resolveMonitorLayout(desk, fixed), 'bottom', right);
+    expect(pair(desk, arranged({ ...fixed.display, ...move }))).toEqual([
+      'main',
+      'right',
+      'full screen',
+    ]);
+  });
+
+  it.each([
+    ['main', 'down', 'below'],
+    ['main', 'right', 'right'],
+    ['main', 'left', 'left'],
+    ['main', 'up', undefined],
+    ['below', 'up', 'main'],
+    ['right', 'right', 'far-right'],
+    ['far-right', 'left', 'right'],
+    ['far-right', 'right', undefined],
+    ['left', 'right', 'main'],
+  ] as const)('from %s, the %s arrow reaches %s', (from, direction, to) => {
+    const start = desk.find((m) => m.id === from)!;
+    expect(monitorToward(desk, start, direction)?.id).toBe(to);
+  });
+
+  it('reads a stack as vertical when widths differ or scaling makes the edges overlap', () => {
+    const wide = monitor('wide', 0, 0, 3841, 2161);
+    const under = monitor('under', 0, 2160, 1920, 1080);
+    expect(monitorToward([wide, under], wide, 'down')).toBe(under);
+    expect(monitorToward([wide, under], under, 'up')).toBe(wide);
+    for (const sideways of ['left', 'right'] as const) {
+      expect(monitorToward([wide, under], wide, sideways)).toBeUndefined();
+    }
+  });
+
+  it('snaps a drop to the monitor under it, or to the closest one', () => {
+    expect(monitorNearest(desk, { x: 100, y: 1500 }).id).toBe('main');
+    expect(monitorNearest(desk, { x: 400, y: 1500 }).id).toBe('below');
+    expect(monitorNearest(desk, { x: 3000, y: 5000 }).id).toBe('below');
+    expect(monitorNearest(desk, { x: 90000, y: -50 }).id).toBe('far-right');
+    expect(monitorNearest(desk, { x: -5000, y: 0 }).id).toBe('left');
+  });
+});
+
+describe('an arrangement from the canvas to the settings file and back', () => {
+  async function openApp(fs: InMemoryFileSystem, monitors: { current: WindowsMonitorInfo[] }) {
+    const engine = new ThorEngine({
+      dataDir: 'data',
+      fs,
+      runner: new FakeCommandRunner(),
+      clock: new FakeClock(),
+      displayProvider: { getMonitors: () => monitors.current },
+      toolResolveOptions: { binDirOverride: 'bin' },
+      autoStartPolling: false,
+    });
+    await engine.start();
+    const api = commands(engine, {
+      version: '9.9.9',
+      theme: () => 'light',
+      machine: () => ({ platform: '', release: '', arch: '', hostname: '', usernames: [] }),
+      copy: vi.fn(),
+      saveReport: async () => null,
+      help: async () => {},
+    });
+    const now = async () => {
+      const state = await api.getInitialState();
+      return { ...state, layout: pair(state.monitors, state.settings) };
+    };
+    const move = async (role: 'top' | 'bottom', target: WindowsMonitorInfo) => {
+      const state = await now();
+      const layout = resolveMonitorLayout(state.monitors, state.settings);
+      return api.updateSettings({ display: moveScreen(layout, role, target) });
+    };
+    return { api, now, move };
+  }
+
+  it('is stored by a profile, replaced by the next move and brought back by the profile', async () => {
+    const fs = new InMemoryFileSystem();
+    const monitors = { current: desk };
+    const first = await openApp(fs, monitors);
+    await first.move('bottom', right);
+    const { preset: profile } = await first.api.saveProfile('Racing');
+
+    expect((await first.move('top', right)).preset).not.toBe(profile);
+    expect((await first.now()).layout).toEqual(['right', 'main', 'full screen']);
+
+    const second = await openApp(fs, monitors);
+    expect((await second.now()).layout).toEqual(['right', 'main', 'full screen']);
+    await second.api.applyPreset(profile);
+    expect((await second.now()).layout).toEqual(['main', 'right', 'full screen']);
+    // Moving the screens back to what a profile stores names that profile again.
+    await second.move('top', right);
+    expect((await second.move('top', main)).preset).toBe(profile);
+  });
+
+  it('survives unplugging a monitor and returns when it is plugged back in', async () => {
+    const monitors = { current: desk };
+    const { api, now, move } = await openApp(new InMemoryFileSystem(), monitors);
+    await move('top', right);
+    await move('bottom', main);
+    const { preset: profile } = await api.saveProfile('Desk');
+    monitors.current = [main, below];
+    expect((await now()).layout).toEqual(['below', 'main', 'full screen']);
+    expect((await now()).settings).toMatchObject({
+      preset: profile,
+      display: { topMonitorId: 'right' },
+    });
+    monitors.current = desk;
+    expect((await now()).layout).toEqual(['right', 'main', 'full screen']);
+  });
+});
+
+describe('arrangement canvas', () => {
+  function render(overrides: Partial<UI> = {}) {
+    const ui: UI = {
+      ...fixture('settings', 'light', createDefaultSettings()),
+      board: 'settings',
+      go: vi.fn(),
+      update: vi.fn(),
+      preset: vi.fn(),
+      profile: { save: vi.fn(), rename: vi.fn(), remove: vi.fn() },
+      ...overrides,
+    };
+    return renderToStaticMarkup(createElement(Preferences, { ui }));
+  }
+  /** The two screens in the markup, with where each is drawn. */
+  const screens = (markup: string) =>
+    ['peaks', 'valley'].map((scene) => {
+      const tag = new RegExp(`<div[^>]*monitor ${scene}[^>]*>`).exec(markup)?.[0] ?? '';
+      const [x, y, width, height] = ['left', 'top', 'width', 'height'].map((side) =>
+        Number(new RegExp(`[";]${side}:([\\d.]+)px`).exec(tag)?.[1]),
+      );
+      const value = /aria-valuetext="([^"]*)"/.exec(tag)?.[1];
+      const focusable = /tabindex="0"/i.test(tag);
+      return { x: x!, y: y!, width: width!, height: height!, value, focusable };
+    });
+
+  it('draws each screen on its real monitor, to scale', () => {
+    const [top, bottom] = screens(render({ monitors: desk, settings: saved('left', 'below') }));
+    expect(top).toMatchObject({ value: 'Monitor 5, 1080 × 1920', focusable: true });
+    expect(bottom).toMatchObject({ value: 'Monitor 2, 1920 × 1080', focusable: true });
+    expect(top!.x).toBeLessThan(bottom!.x);
+    expect(top!.y).toBeLessThan(bottom!.y);
+    expect(top!.height).toBeGreaterThan(top!.width);
+    expect(bottom!.width).toBeGreaterThan(bottom!.height);
+  });
+
+  it('puts both screens side by side on a lone monitor, with nothing to move', () => {
+    const markup = render({ monitors: [main] });
+    const [top, bottom] = screens(markup);
+    expect(top!.y).toBe(bottom!.y);
+    expect(top!.x + top!.width).toBeLessThanOrEqual(bottom!.x);
+    expect([top!.focusable, bottom!.focusable]).toEqual([false, false]);
+    expect(markup).toContain('One monitor. Both screens open side by side.');
+  });
+
+  it('shows the running session, locked, whatever the next one would use', () => {
+    const { snapshot } = fixture('active', 'light', createDefaultSettings());
+    const markup = render({ snapshot, settings: saved('2', '1') });
+    expect(screens(markup).map((s) => s.value)).toEqual([
+      'Monitor 1, 2560 × 1440',
+      'Monitor 2, 1920 × 1080',
+    ]);
+    expect(markup).toMatch(/<section[^>]* inert=""/);
+    expect(markup).toContain('Locked until the session ends');
+    expect(render()).not.toMatch(/inert=""|Locked/);
+  });
+
+  it('keeps showing a session on a monitor that was just unplugged', () => {
+    const { snapshot, monitors } = fixture('active', 'light', createDefaultSettings());
+    const [top, bottom] = screens(render({ snapshot, monitors: monitors.slice(0, 1) }));
+    expect(bottom!.y).toBeGreaterThanOrEqual(top!.y + top!.height);
+  });
+});

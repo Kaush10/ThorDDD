@@ -26,7 +26,6 @@ import {
   dockChoice,
   fixture,
   formatLogTimestamp,
-  isScrcpyBrokenFile,
   presetId,
   recoveryBannerKey,
   resolveAudioCodec,
@@ -192,11 +191,17 @@ describe('screen pairing', () => {
       bottomMonitorId: first!.id,
     });
     const layout = () => renderToStaticMarkup(createElement(Preferences, { ui }));
-    expect(layout()).toContain('flex-direction:column-reverse');
+    const offset = (edge: 'left' | 'top') =>
+      ['peaks', 'valley'].map((scene) =>
+        Number(new RegExp(`monitor ${scene}[^>]*[";]${edge}:([\\d.]+)px`).exec(layout())?.[1]),
+      );
+    const [topScreen, bottomScreen] = offset('top');
+    expect(topScreen).toBeGreaterThan(bottomScreen!);
     expect(layout()).toContain('2 · Top screen');
     expect(layout()).toContain('1 · Bottom screen');
     second!.physicalBounds = { x: 2560, y: 0, width: 1920, height: 1080 };
-    expect(layout()).toContain('flex-direction:row-reverse');
+    const [rightScreen, leftScreen] = offset('left');
+    expect(rightScreen).toBeGreaterThan(leftScreen!);
     ui.board = 'ready';
     expect(renderToStaticMarkup(createElement(Companion, { ui }))).toMatch(
       /Monitor 2.*Top screen.*1920 × 1080.*Monitor 1.*Bottom screen.*2560 × 1440/,
@@ -207,7 +212,6 @@ describe('screen pairing', () => {
     const ui = makeUi('settings');
     ui.monitors = ui.monitors.slice(0, 1);
     const layout = renderToStaticMarkup(createElement(Preferences, { ui }));
-    expect(layout).toContain('class="shared" style="flex-direction:row"');
     expect(layout).toContain('1 · Top screen');
     expect(layout).toContain('1 · Bottom screen');
     expect(renderToStaticMarkup(createElement(Companion, { ui }))).not.toContain('Monitor 2');
@@ -336,9 +340,6 @@ describe('renderer model & component crash-safety', () => {
   });
 
   it('Diagnostics does not mark scrcpy Unavailable when only VirtualDesktop helper is corrupt and formats invalid timestamps safely', () => {
-    expect(isScrcpyBrokenFile('VirtualDesktop11-24H2.exe')).toBe(false);
-    expect(isScrcpyBrokenFile('adb.exe')).toBe(false);
-    expect(isScrcpyBrokenFile('scrcpy-server')).toBe(true);
     expect(formatLogTimestamp('not-a-timestamp', false)).toBe('not-a-timestamp');
     expect(formatLogTimestamp('09:14:02', true)).toBe('09:14:02');
 

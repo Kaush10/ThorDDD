@@ -339,20 +339,21 @@ export class SettingsStore {
   ): Promise<ThorSettings> {
     const stream = definedFields(patch.stream);
     const display = definedFields(patch.display);
-    // Let sanitizeSettings rename the preset only when the edit touches what the preset stores.
-    const presetEdited =
-      Object.keys(stream).some((key) => key !== 'useVirtualDesktop') ||
-      (isProfileId(current.preset) && ARRANGEMENT_KEYS.some((key) => key in display));
     const merged = {
       ...current,
       onboardingCompleted: patch.onboardingCompleted ?? current.onboardingCompleted,
-      preset: patch.preset ?? (presetEdited ? undefined : current.preset),
       display: { ...current.display, ...display },
       stream: { ...current.stream, ...stream },
       general: { ...current.general, ...definedFields(patch.general) },
       migration: { ...current.migration, ...definedFields(patch.migration) },
     };
-    return this.save(merged);
+    // sanitizeSettings names the preset again only when the edit touches what a preset stores. An
+    // arrangement belongs to profiles alone, so it can only leave one or complete one.
+    const renames =
+      Object.keys(stream).some((key) => key !== 'useVirtualDesktop') ||
+      (ARRANGEMENT_KEYS.some((key) => key in display) &&
+        [current.preset, matchPreset(merged)].some(isProfileId));
+    return this.save({ ...merged, preset: patch.preset ?? (renames ? undefined : current.preset) });
   }
 
   applyPreset(current: ThorSettings, presetId: PresetId): Promise<ThorSettings> {

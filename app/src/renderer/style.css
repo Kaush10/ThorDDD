@@ -210,7 +210,7 @@ i {
 }
 .session {
   justify-content: safe center;
-  padding: 20px 40px 20px 4px;
+  padding: 12px 40px 12px 4px;
   min-width: 0;
   overflow-wrap: anywhere;
   overflow-y: auto;
@@ -259,11 +259,64 @@ time {
   background: currentColor;
   bottom: -6px;
 }
-[data-board='waiting'] .target {
-  height: 42px;
+.checks {
+  margin: 0;
+  padding: 6px 0;
+  list-style: none;
 }
-[data-board='waiting'] .targets {
-  padding: 10px 0 14px;
+.checks li {
+  display: grid;
+  grid-template-columns: 16px 1fr auto;
+  align-items: center;
+  column-gap: 10px;
+  padding: 6px 16px;
+}
+.checks svg {
+  fill: var(--green);
+  stroke: var(--surface);
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.checks circle {
+  stroke: none;
+}
+.checks .note svg {
+  fill: var(--accent-text);
+}
+.checks .blocked svg {
+  fill: var(--amber);
+}
+.checks .unknown svg {
+  fill: var(--text-tertiary);
+}
+.checks strong {
+  font-weight: 500;
+}
+.checks span {
+  color: var(--text-secondary);
+}
+.checks .blocked span {
+  color: var(--amber);
+}
+.checks p {
+  grid-column: 2 / -1;
+  font-size: 12px;
+  line-height: 16px;
+}
+/* Roomy, but gives its space up first when the recovery banner shortens the card. */
+.session .checks {
+  flex: 0 1 152px;
+  min-height: max-content;
+  justify-content: center;
+  padding: 4px 0;
+}
+.session .checks li {
+  padding: 4px 0;
+}
+.between {
+  height: 19px;
+  justify-content: space-between;
 }
 /* The heading block shrinks to its text. The choice needs the full row to truncate a serial. */
 .start > :has(> .choice) {
@@ -424,37 +477,76 @@ nav button[aria-pressed='true'] span {
   background: radial-gradient(var(--hairline) 1px, transparent 1px) center / 14px 14px var(--canvas);
   height: 228px;
 }
-.stack > div {
-  display: flex;
-  gap: 9px;
+.stage {
+  position: relative;
 }
-.shared {
-  padding: 12px;
-  border: 2px solid var(--text-tertiary);
-  border-radius: 12px;
+.slot,
+.monitor {
+  position: absolute;
+  border-radius: 8px;
+}
+.slot {
+  gap: 1px;
+  border: 1.5px dashed color-mix(in srgb, var(--text-tertiary) 60%, transparent);
   background: var(--surface);
+  color: var(--text-secondary);
+}
+.slot.over {
+  border: 2px solid var(--accent);
+  background: var(--accent-soft);
 }
 .monitor {
-  width: 168px;
-  aspect-ratio: 16 / 9;
   background:
-    linear-gradient(transparent 8%, #031838b8 52%, #031838ed),
+    linear-gradient(to top, #031838e0 20px, #031838a8 42px, transparent 72px),
     var(--scene) center / cover;
   border: 3px solid #272a33;
   outline: 1px solid var(--hairline);
-  border-radius: 8px;
   box-shadow: 0 2px 5px #0002;
   gap: 2px;
   justify-content: end;
-  padding: 10px;
+  padding: 8px 10px;
   color: white;
 }
-.monitor b {
-  font: 600 14px/18px var(--font-ui);
+.monitor.small {
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  background:
+    linear-gradient(#031838c4 0 0),
+    var(--scene) center / cover;
 }
-.stack code {
+.monitor[tabindex] {
+  cursor: grab;
+  touch-action: none;
+}
+.monitor:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.monitor.held {
+  z-index: 1;
+  cursor: grabbing;
+  box-shadow: 0 10px 24px #0005;
+}
+.stage b {
+  font: 600 13px/18px var(--font-ui);
+}
+.stage code {
   font: 11px/14px var(--font-mono);
+  white-space: nowrap;
+}
+.monitor code {
   color: #e4edff;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .monitor:not(.held) {
+    transition:
+      left 200ms ease-out,
+      top 200ms ease-out,
+      width 200ms ease-out,
+      height 200ms ease-out,
+      translate 200ms ease-out;
+  }
 }
 .toolbar {
   height: 48px;

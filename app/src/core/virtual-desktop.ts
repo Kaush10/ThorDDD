@@ -101,6 +101,8 @@ export class VirtualDesktopManager {
   async createAndSwitch(options?: {
     desktopName?: string;
     signal?: AbortSignal;
+    /** Runs right before the desktop is created, with the index to return to. */
+    beforeCreate?: (originalIndex: number) => Promise<void>;
   }): Promise<VirtualDesktopCreateResult> {
     const desktopName = sanitizeDesktopName(options?.desktopName);
     const current = parseCurrentDesktopResult(
@@ -117,6 +119,7 @@ export class VirtualDesktopManager {
       return { created: false, warning };
     }
 
+    await options?.beforeCreate?.(current.index);
     const createRes = await this.runner.exec(
       this.tools.virtualDesktopPath,
       ['/New', `/Name:${desktopName}`, '/Switch:LAST'],

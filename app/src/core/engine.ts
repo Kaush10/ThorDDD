@@ -697,29 +697,37 @@ export class ThorEngine {
         progressPct: 65,
       });
       if (settings.stream.useVirtualDesktop && toolHealth.virtualDesktopAvailable) {
+        const { journal } = runtime;
         const vdRes = await vdManager.createAndSwitch({
           desktopName: DEFAULT_VIRTUAL_DESKTOP_NAME,
           signal,
+          // Journaled first, so a crash right after creation cannot strand the user on that desktop.
+          beforeCreate: async (originalIndex) => {
+            runtime.journal = await this.journalStore.writeAtomic({
+              ...journal,
+              pendingDesktopCleanup: true,
+              virtualDesktop: {
+                enabled: true,
+                createdName: DEFAULT_VIRTUAL_DESKTOP_NAME,
+                originalIndex,
+              },
+            });
+          },
         });
         if (vdRes.created && vdRes.createdName) {
           runtime.virtualDesktopName = vdRes.createdName;
           runtime.virtualDesktopOriginalIndex = vdRes.originalIndex ?? 0;
           ensureNotAborted();
-          runtime.journal = await this.journalStore.writeAtomic({
-            ...runtime.journal,
-            pendingDesktopCleanup: true,
-            virtualDesktop: {
-              enabled: true,
-              createdName: runtime.virtualDesktopName,
-              originalIndex: runtime.virtualDesktopOriginalIndex,
-            },
-          });
-          ensureNotAborted();
           if (this.timings.vdSettleMs > 0) {
             await this.clock.sleep(this.timings.vdSettleMs, signal);
           }
+          ensureNotAborted();
+        } else {
+          // A cancelled creation may still have made the desktop, so only a real failure clears it.
+          ensureNotAborted();
+          runtime.journal = await this.journalStore.writeAtomic(journal);
+          ensureNotAborted();
         }
-        ensureNotAborted();
       }
 
       // Resolve Windows monitor layout
@@ -1082,7 +1090,7 @@ export class ThorEngine {
           await this.scrcpySupervisor?.forceKillVerifiedScrcpyPid(pid);
         }
       }
-      journal = await this.journalStore.writeAtomic({ ...journal, scrcpyPids: {} });
+      journal = await this.journalStore.writeProgress({ ...journal, scrcpyPids: {} });
     }
 
     // Phase C.2: Restore Android Display & Power State
@@ -1131,7 +1139,7 @@ export class ThorEngine {
 
       // Invariant #6: Only clear pendingAndroidRestore when ALL 3 restore commands exit 0!
       if (journal && androidRestoreSucceeded) {
-        journal = await this.journalStore.writeAtomic({
+        journal = await this.journalStore.writeProgress({
           ...journal,
           pendingAndroidRestore: false,
         });
