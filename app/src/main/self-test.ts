@@ -1,4 +1,5 @@
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { nativeImage } from 'electron';
+import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -12,15 +13,22 @@ import {
   type ToolResolveOptions,
 } from '../core';
 
-export async function selfTest(options: ToolResolveOptions, renderer: string, preload: string) {
+export async function selfTest(
+  options: { toolResolveOptions: ToolResolveOptions; legacyConfigSearchPaths: string[] },
+  resources: string,
+  assets: string,
+  checkRenderer: (engine: ThorEngine) => Promise<boolean>,
+) {
   const tools = await new ToolResolver().verify({
-    ...options,
+    ...options.toolResolveOptions,
     requireLicense: true,
     verifySha256: true,
     strictSha256: true,
   });
   const dataDir = mkdtempSync(join(tmpdir(), 'thor-smoke-'));
-  const legacy = join(dataDir, 'settings.txt');
+  const icons = ['icon.ico', ...['light', 'dark'].flatMap((theme) =>
+    ['', '-active', '-attention'].map((state) => `tray-${theme}${state}.png`),
+  )];
   const clock = new FakeClock({ instantSleep: true });
   const runner = new FakeCommandRunner();
   runner.onExec(
@@ -47,12 +55,11 @@ export async function selfTest(options: ToolResolveOptions, renderer: string, pr
     runner,
     displayProvider: new FakeDisplayProvider(),
     autoStartPolling: false,
-    toolResolveOptions: options,
-    legacyConfigSearchPaths: [legacy],
+    ...options,
   });
   try {
-    writeFileSync(legacy, 'TOP_BITRATE=75M\n');
     const initial = await engine.start();
+    const rendered = await checkRenderer(engine);
     const settings = await new SettingsStore({ dataDir }).load();
     const ready = await engine.pollDevicesOnce();
     const active = ready.state === 'Connecting' ? await engine.startDock() : null;
@@ -65,10 +72,18 @@ export async function selfTest(options: ToolResolveOptions, renderer: string, pr
         ok: tools.ok && tools.virtualDesktopAvailable && tools.files.every((f) => f.sha256Match),
         fileCount: tools.files.length,
       },
-      rendererBundle: { ok: existsSync(renderer) && existsSync(preload) },
-      settingsAndMigration: {
-        ok: settings.migration.legacyConfigImported && settings.stream.topBitrateMbps === 75,
+      renderer: { ok: rendered },
+      icons: { ok: icons.every((file) => !nativeImage.createFromPath(join(assets, file)).isEmpty()) },
+      resources: {
+        ok: [
+          'ThorDock.bat',
+          'scripts/cleanup-watchdog.ps1',
+          'scripts/launch-scrcpy.ps1',
+          'scripts/parse-config.ps1',
+          'THIRD_PARTY_NOTICES.md',
+        ].every((file) => existsSync(join(resources, file))),
       },
+      settingsAndMigration: { ok: settings.migration.legacyConfigImported },
       journalAndRecovery: { ok: dirty?.dirty === true && !clean?.dirty },
       engineSmoke: {
         ok:

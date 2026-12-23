@@ -11,21 +11,26 @@ import { selfTest } from './self-test';
 import { capture } from './capture';
 
 const root = app.getAppPath();
+const resources = app.isPackaged ? process.resourcesPath : dirname(root);
 const assets = join(root, 'assets');
 const renderer = join(root, 'dist-renderer', 'index.html');
 const preload = join(root, 'dist-electron', 'preload', 'index.cjs');
 const options = {
-  appRoot: root,
-  isPackaged: app.isPackaged,
-  resourcesPath: process.resourcesPath,
-  env: {},
+  toolResolveOptions: {
+    appRoot: root,
+    isPackaged: app.isPackaged,
+    resourcesPath: process.resourcesPath,
+    env: {},
+  },
+  legacyConfigSearchPaths: [join(resources, 'config', 'settings.txt')],
 };
 // Grayscale text like WinUI. Subpixel text also flips to grayscale whenever a hover filter or
 // press transform composites a button, which reads as a weight flicker.
 app.commandLine.appendSwitch('disable-lcd-text');
 const capturing = app.commandLine.hasSwitch('capture-demo');
+const testing = app.commandLine.hasSwitch('self-test');
+if (capturing || testing) app.on('window-all-closed', () => {});
 if (capturing) {
-  app.on('window-all-closed', () => {});
   app.commandLine.appendSwitch('force-device-scale-factor', '2');
   // Captures are the static spec frame, so the live halo must not be mid-pulse.
   app.commandLine.appendSwitch('force-prefers-reduced-motion');
@@ -61,7 +66,7 @@ function createWindow(board?: Board) {
       contextIsolation: true,
       nodeIntegration: false,
       webSecurity: true,
-      backgroundThrottling: !capturing,
+      backgroundThrottling: !capturing && !testing,
     },
   });
   win.removeMenu();
@@ -87,10 +92,7 @@ async function live() {
   }
   const engine = new ThorEngine({
     dataDir: app.getPath('userData'),
-    toolResolveOptions: options,
-    legacyConfigSearchPaths: [
-      join(app.isPackaged ? dirname(process.execPath) : join(root, '..'), 'config', 'settings.txt'),
-    ],
+    ...options,
     displayProvider: {
       getMonitors: () =>
         screen.getAllDisplays().map(({ id, label, bounds, scaleFactor }, i) => ({
@@ -177,6 +179,13 @@ async function live() {
     offLogs();
     offSettings();
   };
+  connectRenderer(engine, win, () => closing);
+  dispose = companion(engine, assets, open, () => app.quit());
+  win.once('ready-to-show', open);
+  await win.loadFile(renderer);
+}
+
+function connectRenderer(engine: ThorEngine, win: BrowserWindow, closing: () => boolean) {
   const handlers = commands(engine, {
     version: app.getVersion(),
     theme,
@@ -201,17 +210,30 @@ async function live() {
     },
     help: () => shell.openExternal('https://developer.android.com/studio/debug/dev-options#enable'),
   });
-  registerIPC(win, renderer, handlers, () => closing);
-  dispose = companion(engine, assets, open, () => app.quit());
-  win.once('ready-to-show', open);
-  await win.loadFile(renderer);
+  return registerIPC(win, renderer, handlers, closing);
 }
 
 app
   .whenReady()
   .then(async () => {
-    if (app.commandLine.hasSwitch('self-test')) {
-      const checks = await selfTest(options, renderer, preload);
+    if (testing) {
+      const checks = await selfTest(options, resources, assets, async (engine) => {
+        const win = createWindow();
+        const disconnect = connectRenderer(engine, win, () => false);
+        try {
+          await win.loadFile(renderer);
+          return await win.webContents.executeJavaScript(`(async () => {
+            for (let i = 0; i < 100; i++) {
+              if (document.querySelector('[data-board="onboarding-1"] h1')) return true;
+              await new Promise(resolve => setTimeout(resolve, 50));
+            }
+            return false;
+          })()`);
+        } finally {
+          disconnect();
+          win.destroy();
+        }
+      });
       const ok = Object.values(checks).every((check) => check.ok);
       console.log(JSON.stringify({ ok, version: app.getVersion(), isPackaged: app.isPackaged, checks }));
       app.exit(ok ? 0 : 1);
@@ -229,6 +251,6 @@ app
   })
   .catch((error) => {
     console.error(error);
-    if (capturing || app.commandLine.hasSwitch('self-test')) app.exit(1);
+    if (capturing || testing) app.exit(1);
     else app.quit();
   });

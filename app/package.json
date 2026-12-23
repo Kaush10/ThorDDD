@@ -15,6 +15,7 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "build": "vite build && node scripts/build.mjs",
+    "package:win": "npm run icons && npm run build && electron-builder --win zip --x64 --publish never",
     "capture:demo": "npm run build && node scripts/verify.mjs --capture-demo",
     "self-test": "node scripts/verify.mjs --self-test",
     "icons": "node scripts/icons.mjs",
@@ -26,6 +27,7 @@
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
     "electron": "^42.11.18",
+    "electron-builder": "26.18.0",
     "esbuild": "^0.28.2",
     "prettier": "^3.10.3",
     "typescript": "^5.7.3",
@@ -36,5 +38,20 @@
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   },
-  "main": "dist-electron/main/index.cjs"
+  "main": "dist-electron/main/index.cjs",
+  "build": {
+    "appId": "com.kaushrajesh.thorddd",
+    "directories": { "output": "release" },
+    "files": ["dist-electron/**", "dist-renderer/**", "assets/icon.ico", "assets/tray-*.png"],
+    "extraResources": [
+      {
+        "from": "..",
+        "filter": ["bin/**", "scripts/*.ps1", "config/settings.txt", "ThorDock.bat", "LICENSE", "THIRD_PARTY_NOTICES.md"]
+      }
+    ],
+    "win": {
+      "icon": "assets/icon.ico",
+      "artifactName": "ThorDDD-${version}-win-${arch}.${ext}"
+    }
+  }
 }
