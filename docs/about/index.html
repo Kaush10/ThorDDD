@@ -1,0 +1,624 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#F4EFE4" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#161718" media="(prefers-color-scheme: dark)">
+  <title>About ThorDDD | How it works and setup</title>
+  <meta name="description" content="How ThorDDD docks both Ayn Thor screens on Windows over USB, quality presets, crash recovery, and setup instructions.">
+  <link rel="canonical" href="https://kaushrajesh.com/ThorDDD/about/">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://kaushrajesh.com/ThorDDD/about/">
+  <meta property="og:title" content="About ThorDDD | How it works and setup">
+  <meta property="og:description" content="How ThorDDD docks both Ayn Thor screens on Windows over USB, quality presets, crash recovery, and setup instructions.">
+  <meta property="og:image" content="https://kaushrajesh.com/ThorDDD/screenshots/ready-light.png">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 256 256'%3E%3Crect x='12' y='12' width='232' height='232' rx='54' fill='%231c1d21'/%3E%3Crect x='46' y='44' width='164' height='92' rx='14' fill='%23f5f5f7'/%3E%3Crect x='68' y='156' width='120' height='52' rx='12' fill='%23148aff'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="../style.css">
+  <script>
+    try { const t = localStorage.getItem('thorddd-theme'); if (t) document.documentElement.dataset.theme = t; } catch {}
+  </script>
+  <script src="../dock.js" defer></script>
+</head>
+<body>
+  <svg class="defs" width="0" height="0" aria-hidden="true">
+    <defs>
+      <linearGradient id="sky" x2=".1" y2="1">
+        <stop stop-color="#0059d5"/><stop offset=".48" stop-color="#53baff"/>
+        <stop offset=".73" stop-color="#ffdcc6"/><stop offset="1" stop-color="#ffad83"/>
+      </linearGradient>
+      <linearGradient id="ridge" x2=".2" y2="1">
+        <stop stop-color="#488bff"/><stop offset="1" stop-color="#0045ba"/>
+      </linearGradient>
+      <linearGradient id="water" x2=".1" y2="1">
+        <stop stop-color="#77dfff"/><stop offset="1" stop-color="#0879fb"/>
+      </linearGradient>
+      <linearGradient id="shell" x2=".25" y2="1">
+        <stop stop-color="#393b43"/><stop offset="1" stop-color="#14151a"/>
+      </linearGradient>
+      <g id="thor" fill="none">
+        <defs>
+          <linearGradient id="thor-shell" x2=".3" y2="1">
+            <stop stop-color="#3A3C42"/><stop offset=".5" stop-color="#222327"/><stop offset="1" stop-color="#16171A"/>
+          </linearGradient>
+          <linearGradient id="thor-barrel" x2="0" y2="1">
+            <stop stop-color="#0C0D0F"/><stop offset=".3" stop-color="#4A4D55"/><stop offset=".55" stop-color="#25272B"/><stop offset="1" stop-color="#08090A"/>
+          </linearGradient>
+          <linearGradient id="thor-face" x2=".7" y2="1">
+            <stop stop-color="#101114"/><stop offset=".45" stop-color="#26282D"/><stop offset="1" stop-color="#33353B"/>
+          </linearGradient>
+          <radialGradient id="thor-cap">
+            <stop stop-color="#17181B"/><stop offset=".62" stop-color="#2A2C31"/><stop offset=".7" stop-color="#3D4047"/><stop offset="1" stop-color="#1B1C20"/>
+          </radialGradient>
+          <g id="thor-stick">
+            <circle r="19" fill="#08090B" stroke="#4A4D55" stroke-width=".8"/>
+            <circle r="15.2" stroke="var(--led, #30343B)" stroke-width="2.6"/>
+            <circle r="11.5" fill="url(#thor-cap)" stroke="#08090B" stroke-width="1.4"/>
+          </g>
+          <circle id="thor-dot" r="3.6" fill="#1B1C20" stroke="#5A5D66" stroke-width=".8"/>
+        </defs>
+        <rect x="-3.5" y="187" width="307" height="20" rx="6" fill="#0E0F11" stroke="#3A3D44" stroke-width=".8"/>
+        <path d="M15 .5h270a14.5 14.5 0 0 1 14.5 14.5v159a4 4 0 0 1-4 4h-291a4 4 0 0 1-4-4V15A14.5 14.5 0 0 1 15 .5Z" fill="url(#thor-shell)" stroke="#5D6068"/>
+        <path d="M15 3.5h270a11.5 11.5 0 0 1 11.5 11.5v160h-293V15A11.5 11.5 0 0 1 15 3.5Z" fill="#050607"/>
+        <rect id="thor-top-screen" x="12" y="11" width="276" height="155.25" rx="6" fill="#0B0C0E"/>
+        <path d="M6 199h288a5.5 5.5 0 0 1 5.5 5.5V360a17.5 17.5 0 0 1-17.5 17.5H18A17.5 17.5 0 0 1 .5 360V204.5A5.5 5.5 0 0 1 6 199Z" fill="url(#thor-shell)" stroke="#5D6068"/>
+        <path d="M3.5 201h293v144a14 14 0 0 1-14 14h-59.5l-5-14.5H82L77 359H17.5a14 14 0 0 1-14-14Z" fill="url(#thor-face)" stroke="#0A0B0C" stroke-width=".8"/>
+        <rect x="1" y="176.5" width="298" height="24" rx="6" fill="url(#thor-barrel)" stroke="#08090A" stroke-width=".8"/>
+        <path d="M44 177v23M256 177v23" stroke="#050607" stroke-width="1.6"/>
+        <path d="M45.5 177.5v22M257.5 177.5v22" stroke="#6B6F78" stroke-opacity=".5" stroke-width=".6"/>
+        <rect id="thor-bottom-screen" x="74.5" y="208" width="151" height="131.5" rx="2.5" fill="#0B0C0E"/>
+        <use href="#thor-dot" x="65" y="210"/>
+        <use href="#thor-stick" x="35" y="235"/>
+        <circle cx="35" cy="290" r="19" fill="#0F1012"/>
+        <path d="M29.5 274.5h11v10h10v11h-10v10h-11v-10h-10v-11h10Z" fill="#24262A" stroke="#50535B" stroke-width=".8" stroke-linejoin="round"/>
+        <path d="M32 287l3 3 3-3M32 293l3-3 3 3" stroke="#0B0C0E" stroke-width="1.2"/>
+        <path d="M13 331h22M265 331h22" stroke="#050607" stroke-width="2.6" stroke-linecap="round"/>
+        <use href="#thor-dot" x="59" y="327"/>
+        <use href="#thor-dot" x="235" y="210"/>
+        <circle cx="265" cy="237" r="23" fill="#0F1012"/>
+        <g fill="#24262A" stroke="#50535B" stroke-width=".8">
+          <circle cx="265" cy="224.5" r="7.2"/><circle cx="252.5" cy="237" r="7.2"/><circle cx="277.5" cy="237" r="7.2"/><circle cx="265" cy="249.5" r="7.2"/>
+        </g>
+        <g font-family="'Segoe UI', Helvetica, Arial, sans-serif" font-size="8" font-weight="600" text-anchor="middle" fill="#D9DBE0">
+          <text x="265" y="227.4">X</text><text x="252.5" y="239.9">Y</text><text x="277.5" y="239.9">A</text><text x="265" y="252.4">B</text>
+        </g>
+        <use href="#thor-stick" x="265" y="290"/>
+        <use href="#thor-dot" x="241" y="327"/>
+        <rect x="135.5" y="347" width="29" height="10" rx="2" fill="#141518" stroke="#50535B" stroke-width=".8"/>
+        <text x="150.8" y="354.6" font-family="'Segoe UI', Helvetica, Arial, sans-serif" font-size="7" font-weight="700" letter-spacing="1.4" text-anchor="middle" fill="#9A9DA6">AYN</text>
+        <g fill="#0E0F11" stroke="#50535B" stroke-width=".8">
+          <circle cx="95" cy="352" r="3"/><circle cx="205" cy="352" r="3"/>
+          <rect x="38" y="364.5" width="38" height="7" rx="3.5"/><rect x="91" y="364.5" width="16" height="7" rx="3.5"/>
+          <circle cx="181" cy="368" r="3.5"/><rect x="202" y="364.5" width="40" height="7" rx="2"/>
+        </g>
+        <path d="M44 368h5M65 368h5m-2.5-2.5v5" stroke="#9A9DA6" stroke-width=".8"/>
+        <rect id="thor-usb-c" x="142" y="365" width="16" height="6" rx="3" fill="#000" stroke="#8B8E97"/>
+      </g>
+      <symbol id="peaks" viewBox="0 0 288 162">
+        <rect width="288" height="162" fill="url(#sky)"/>
+        <circle cx="188" cy="85" r="31" fill="#ffeed5" opacity=".2"/>
+        <circle cx="188" cy="85" r="22" fill="#fff6de"/>
+        <path fill="#708ce9" d="M0 73 55 94 85 76 157 111 210 93 252 65 288 90V162H0Z"/>
+        <path fill="url(#ridge)" d="M0 87 55 57 87 81 97 78 146 109 179 119 227 100 288 74V162H0Z"/>
+        <path fill="#1056ce" d="m55 57 18 34 28 9 18 21 60-2-33-10-49-31-10 3Z"/>
+        <path fill="#0b388d" d="M0 102 27 89 95 122 162 139 212 117 255 91 288 87V162H0Z"/>
+        <path fill="#05245f" d="M0 114 77 140 175 152 243 125 288 105V162H0Z"/>
+      </symbol>
+      <symbol id="valley" viewBox="0 0 288 162" preserveAspectRatio="xMidYMid slice">
+        <rect width="288" height="162" fill="url(#sky)"/>
+        <path fill="#708ce9" d="M0 30 32 44 74 35 153 68 222 35 254 52 288 44V162H0Z"/>
+        <path fill="url(#ridge)" d="M0 34 52 63 72 58 139 83 188 70 241 44 288 31V162H0Z"/>
+        <path fill="#1056ce" d="M0 54 98 85 159 90 227 76 288 49V162H0Z"/>
+        <path fill="#0b388d" d="M0 72 79 97 147 101 213 90 288 68V162H0Z"/>
+        <path fill="#05245f" d="M0 112 63 118 159 111 225 108 288 89V162H0Z"/>
+        <path fill="url(#water)" d="M152 87C83 99 190 94 180 105S69 119 219 162H73C-36 118 146 111 160 106S75 99 152 87Z"/>
+      </symbol>
+      <symbol id="desktop" viewBox="0 0 288 162">
+        <rect class="wall" width="288" height="162"/>
+        <rect class="taskbar" y="153" width="288" height="9"/>
+        <path class="tasks" d="M129 155.5h4v4h-4zM138 155.5h4v4h-4zM147 155.5h4v4h-4zM156 155.5h4v4h-4z"/>
+      </symbol>
+      <symbol id="mark" viewBox="0 0 256 256">
+        <rect x="12" y="12" width="232" height="232" rx="54" fill="url(#shell)"/>
+        <rect x="13" y="13" width="230" height="230" rx="53" fill="none" stroke="#fff" stroke-opacity=".16" stroke-width="2"/>
+        <rect x="46" y="44" width="164" height="92" rx="14" fill="#f5f5f7"/>
+        <rect x="98" y="144" width="60" height="4" rx="2" fill="#fff" fill-opacity=".3"/>
+        <rect x="68" y="156" width="120" height="52" rx="12" fill="#148aff"/>
+      </symbol>
+      <clipPath id="thor-glass"><use href="#thor-top-screen"/><use href="#thor-bottom-screen"/></clipPath>
+      <linearGradient id="pc-face" x2=".3" y2="1"><stop stop-color="#5a5c60"/><stop offset=".5" stop-color="#3a3c3f"/><stop offset="1" stop-color="#232527"/></linearGradient>
+      <linearGradient id="pole"><stop stop-color="#8b8e94"/><stop offset=".3" stop-color="#4c4e52"/><stop offset="1" stop-color="#1b1c1e"/></linearGradient>
+      <radialGradient id="desk-light" cx=".42" cy=".9" r=".32"><stop class="lit-stop"/><stop offset="1" class="lit-stop" stop-opacity="0"/></radialGradient>
+      <filter id="soft" filterUnits="userSpaceOnUse" x="300" y="60" width="1140" height="640"><feGaussianBlur stdDeviation="22"/></filter>
+      <filter id="near" x="-10%" y="-80%" width="120%" height="260%"><feGaussianBlur stdDeviation="5"/></filter>
+    </defs>
+  </svg>
+
+  <header class="site-header wrap">
+    <a class="brand" href="../"><svg width="28" height="28" aria-hidden="true"><use href="#mark"/></svg>ThorDDD</a>
+    <nav aria-label="Primary">
+      <a href="./" aria-current="page">About</a>
+    </nav>
+    <button type="button" class="theme" data-theme-toggle role="switch">Dark <i></i></button>
+  </header>
+
+  <main>
+    <section class="dock" data-state="docked" aria-labelledby="hero-title">
+      <div class="room">
+        <div class="pitch">
+          <h1 id="hero-title">Both Ayn Thor screens on Windows over one USB cable</h1>
+          <div class="intro">
+            <p>Connect your Ayn Thor over USB and click <strong>Start Dual-Screen</strong>. ThorDDD puts the top display and a horizontal bottom display on your Windows monitors, with audio and controller passthrough.</p>
+            <p class="actions">
+              <a class="button primary" href="https://github.com/Kaush10/ThorDDD/releases/latest/download/ThorDDD-1.0.0-win-x64.zip">Download for Windows</a>
+              <a class="button" href="https://github.com/Kaush10/ThorDDD">View on GitHub</a>
+            </p>
+          </div>
+        </div>
+
+        <div class="scene">
+          <svg viewBox="-20 0 1440 700" aria-hidden="true">
+            <!-- Desk: far edge at y 575, front edge at y 700, hardware stands at y 664 -->
+            <rect class="desk-top" x="-2400" y="575" width="6240" height="126"/>
+            <rect class="desk-light" x="-2400" y="575" width="6240" height="126"/>
+            <path class="desk-far" d="M-2400 575.5h6240"/>
+            <path class="desk-near" d="M-2400 699h6240"/>
+
+            <!-- Everything the key light throws: down and to the right -->
+            <g class="cast wall-cast" filter="url(#soft)">
+              <rect x="474" y="172" width="364" height="403" rx="22"/>
+              <g class="cast-pair"><rect x="872" y="180" width="404" height="240" rx="12"/><rect x="920" y="424" width="312" height="151" rx="12"/></g>
+              <rect class="cast-one" x="862" y="302" width="440" height="252" rx="12"/>
+            </g>
+            <g class="cast desk-cast" filter="url(#near)">
+              <ellipse cx="656" cy="664" rx="150" ry="11"/>
+              <ellipse cx="1062" cy="668" rx="156" ry="11"/>
+            </g>
+            <g class="spill" filter="url(#soft)">
+              <ellipse cx="1036" cy="606" rx="200" ry="20"/>
+              <ellipse cx="620" cy="612" rx="120" ry="14"/>
+            </g>
+
+            <!-- Monitors on one pole, over the PC -->
+            <path class="pole" d="M1026 300h20v340h-20z"/>
+            <g class="monitor lower-monitor">
+              <rect class="bezel" x="880.5" y="388.5" width="311" height="181" rx="7"/>
+              <use href="#desktop" x="886" y="394" width="300" height="168.75"/>
+              <use class="stream lower" href="#valley" x="886" y="394" width="300" height="168.75"/>
+              <path class="glare" d="M886 394h170l-96 168.75h-74z"/>
+            </g>
+            <g class="monitor upper-monitor">
+              <rect class="bezel" x="832.5" y="142.5" width="407" height="235" rx="8"/>
+              <svg x="838" y="148" width="396" height="222.75" viewBox="0 0 396 222.75">
+                <use href="#desktop" width="396" height="222.75"/>
+                <g class="windows">
+                  <g class="titlebar"><rect class="bar-top" x="6" y="6" width="203" height="13"/><text x="11" y="15.2">Thor Top Screen</text></g>
+                  <use class="stream upper" href="#peaks" width="396" height="222.75"/>
+                  <g class="stream second">
+                    <rect class="bar-top" x="218" y="6" width="172" height="13"/><text x="223" y="15.2">Thor Bottom Screen</text>
+                    <use href="#valley" x="218" y="19" width="172" height="96.75"/>
+                  </g>
+                </g>
+                <path class="glare" d="M0 0h230l-127 222.75H0z"/>
+              </svg>
+            </g>
+            <g>
+              <rect x="921" y="630" width="230" height="34" rx="5" fill="url(#pc-face)"/>
+              <path class="pc-edge" d="M926 630.5h220"/>
+              <path class="pc-vent" d="M1052 640v14M1058 640v14M1064 640v14M1070 640v14M1076 640v14M1082 640v14M1088 640v14M1094 640v14"/>
+              <circle class="pc-lamp" cx="1130" cy="647" r="3"/>
+              <path class="pc-feet" d="M936 664h26v3h-26zM1110 664h26v3h-26z"/>
+            </g>
+
+            <!-- Cradle and handheld -->
+            <g class="cradle">
+              <path d="M530 594h12v66h-12zM698 594h12v66h-12z"/>
+              <rect x="512" y="589" width="216" height="6" rx="1.5"/>
+              <rect x="506" y="658" width="228" height="7" rx="2"/>
+              <path class="cradle-edge" d="M512 589.5h216M507 658.5h226M530.5 595v63M698.5 595v63"/>
+            </g>
+            <svg class="thor" x="434.2" y="134" width="371.6" height="456" viewBox="-4 0 308 378">
+              <use href="#thor"/>
+              <g class="lit" clip-path="url(#thor-glass)">
+                <use href="#peaks" x="12" y="11" width="276" height="155.25"/>
+                <use href="#valley" x="74.5" y="208" width="151" height="131.5"/>
+              </g>
+            </svg>
+
+            <!-- One USB cable, bottom centre of the Thor to the PC -->
+            <g>
+              <path d="M620 632C620 662 634 677 672 677C736 678 760 665 812 663C850 661 866 648 898 648" class="cord cord-shadow" filter="url(#near)"/>
+              <path d="M620 632C620 662 634 677 672 677C736 678 760 665 812 663C850 661 866 648 898 648" class="cord cord-edge"/>
+              <path d="M620 632C620 662 634 677 672 677C736 678 760 665 812 663C850 661 866 648 898 648" class="cord cord-body"/>
+              <path d="M620 632C620 662 634 677 672 677C736 678 760 665 812 663C850 661 866 648 898 648" class="cord cord-shine"/>
+              <path d="M620 632C620 662 634 677 672 677C736 678 760 665 812 663C850 661 866 648 898 648" class="cord live"/>
+              <g class="plug">
+                <rect class="contact" x="-6" y="-51" width="12" height="14" rx="3"/>
+                <rect class="plug-body" x="-9" y="-41" width="18" height="31" rx="4"/>
+                <path class="plug-shine" d="M-6.5-37v23"/>
+                <rect class="plug-boot" x="-5.5" y="-11" width="11" height="12" rx="2"/>
+              </g>
+              <rect class="plug-boot" x="893" y="642.5" width="10" height="11" rx="2"/>
+              <rect class="plug-body" x="901" y="639" width="21" height="18" rx="3.5"/>
+            </g>
+          </svg>
+
+          <!-- Its own layer, so the pulse never repaints the shadows underneath -->
+          <svg class="pulse-layer" viewBox="-20 0 1440 700" aria-hidden="true"><path d="M620 632C620 662 634 677 672 677C736 678 760 665 812 663C850 661 866 648 898 648" class="cord pulse" pathLength="100"/></svg>
+
+          <p class="tag name">Ayn Thor</p>
+          <p class="tag desk"><span class="virtual">Dedicated virtual desktop</span><span class="current">Current desktop</span></p>
+        </div>
+        <dl class="readouts">
+          <div><dt>Top screen</dt><dd>2560 × 1440</dd><dd class="rate">120 Hz · 99 Mbps</dd></div>
+          <div><dt>Bottom screen</dt><dd class="second-size">1920 × 1080</dd><dd class="rate">200 dpi · 48 Mbps</dd></div>
+        </dl>
+      </div>
+
+      <div class="fascia">
+        <div class="faceplate">
+          <div class="glass readout" aria-live="polite">
+            <strong class="status">Dual-screen active</strong>
+            <span class="note"></span>
+          </div>
+          <div class="control actions-only">
+            <span class="engraved" id="mode-label">Dual-screen mode</span>
+            <div class="switch" role="group" aria-labelledby="mode-label">
+              <button type="button" data-action="handheld" aria-pressed="false">Handheld</button>
+              <button type="button" data-action="docked" aria-pressed="true">Docked</button>
+            </div>
+          </div>
+          <div class="control actions-only">
+            <span class="engraved">USB cable</span>
+            <button type="button" class="key" data-action="cable">Unplug</button>
+          </div>
+          <fieldset class="control">
+            <legend class="engraved">Arrangement</legend>
+            <div class="pair">
+              <label class="key latch"><input type="radio" name="layout" value="stacked" checked>
+                <svg viewBox="0 0 30 26" aria-hidden="true"><path d="M3.5 1.5h23v12h-23zM7.5 16.5h15v8h-15z"/></svg>Stacked</label>
+              <label class="key latch"><input type="radio" name="layout" value="single">
+                <svg viewBox="0 0 30 26" aria-hidden="true"><path d="M1.5 4.5h27v16h-27zM11 24.5h8"/><path class="fill" d="M4 7h11v7H4zM16.5 7H26v6h-9.5z"/></svg>Side by side</label>
+            </div>
+          </fieldset>
+          <div class="control stop-control actions-only">
+            <button type="button" class="stop" data-action="stop"><span class="engraved">Stop with</span> <kbd>Q</kbd></button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <dl class="specs">
+      <div><dt>Refresh target</dt><dd>Up to 120 Hz</dd></div>
+      <div><dt>Max bitrates</dt><dd>99 / 48 Mbps</dd></div>
+      <div><dt>Audio</dt><dd>Raw PCM or Opus</dd></div>
+      <div><dt>License</dt><dd>MIT</dd></div>
+      <div><dt>Platform</dt><dd>Windows x64</dd></div>
+    </dl>
+
+    <section class="highlights wrap" aria-labelledby="highlights-title">
+      <h2 id="highlights-title">What ThorDDD handles</h2>
+      <article class="arrange">
+        <svg viewBox="0 0 760 330" aria-hidden="true">
+          <g class="ink">
+            <path d="M132 164h16v14h-16zM132 298h16v22h-16zM100 320h80"/>
+            <rect x="8" y="6" width="264" height="158" rx="7"/><rect x="42" y="178" width="196" height="120" rx="7"/>
+            <path d="M547 244h16v76h-16zM515 320h80"/>
+            <rect x="358" y="22" width="394" height="222" rx="8"/>
+          </g>
+          <g class="pane"><path d="M15 13h250v144H15zM49 185h182v106H49zM371 35h200v112H371zM579 35h162v91H579z"/></g>
+          <g class="num"><text x="30" y="58">1</text><text x="64" y="230">2</text><text x="386" y="80">1</text><text x="594" y="80">2</text></g>
+        </svg>
+        <h3>Automatic monitor layout</h3>
+        <p>ThorDDD reads your Windows monitor arrangement before starting. Stacked monitors show the top screen above the horizontal bottom screen. A single monitor shows both windows side by side.</p>
+      </article>
+      <article class="recovery">
+        <ul class="tape" aria-hidden="true">
+          <li><b>Session journal</b></li>
+          <li>Saved restore state</li>
+          <li>Size override <span>720 × 1920 px</span></li>
+          <li>Display density <span>200 dpi</span></li>
+          <li>Dedicated virtual desktop</li>
+        </ul>
+        <h3>Crash-safe recovery</h3>
+        <p>ThorDDD writes a session journal before it changes any display setting. If the app crashes or the cable disconnects, reopening ThorDDD restores your Windows desktop and Ayn Thor display defaults.</p>
+      </article>
+      <article class="virtual-desk">
+        <svg viewBox="0 0 420 172" aria-hidden="true">
+          <g class="ink"><path class="dash" d="M92 34V7h270v132h-68"/><rect x="8" y="34" width="286" height="132" rx="3"/></g>
+          <g class="pane"><path d="M18 44h140v79H18zM168 44h116v65H168z"/></g>
+        </svg>
+        <h3>Dedicated virtual desktop</h3>
+        <p>ThorDDD opens both scrcpy windows on a separate Windows virtual desktop and returns to your original desktop when the session ends.</p>
+      </article>
+      <article class="legacy">
+        <h3>Legacy ThorDock.bat</h3>
+        <p>You can run <code>ThorDock.bat</code> from the repository without the desktop app. Edit display and audio values in <code>config/settings.txt</code> before launching it.</p>
+      </article>
+    </section>
+
+    <section class="tour flip" data-group="tour" aria-labelledby="tour-title">
+      <div class="wrap">
+        <h2 id="tour-title">Inside the desktop app</h2>
+        <div class="screen">
+          <div class="shots">
+            <picture data-panel="ready">
+              <source media="(prefers-color-scheme: dark)" srcset="../screenshots/ready-dark.png">
+              <img src="../screenshots/ready-light.png" width="1640" height="1160" loading="lazy" alt="Diagnostics showing five passing pre-flight checks, a connected Ayn Thor, top screen on monitor 1, and bottom screen on monitor 2.">
+            </picture>
+            <picture data-panel="docked">
+              <source media="(prefers-color-scheme: dark)" srcset="../screenshots/docked-dark.png">
+              <img src="../screenshots/docked-light.png" width="1640" height="1160" loading="lazy" alt="Companion showing both active streams, the Night racing profile, zero reconnects, and zero errors.">
+            </picture>
+            <picture data-panel="preferences">
+              <source media="(prefers-color-scheme: dark)" srcset="../screenshots/preferences-dark.png">
+              <img src="../screenshots/preferences-light.png" width="1640" height="1160" loading="lazy" alt="Display preferences with two stacked monitors and controls to reassign screens or change lower screen overrides.">
+            </picture>
+            <svg class="caption-buttons" viewBox="0 0 138 32" aria-hidden="true"><path d="M18 16.5h10M64.5 11.5h9v9h-9zM110 11.5l9 9m0-9-9 9"/></svg>
+          </div>
+          <fieldset class="tabs" aria-labelledby="tour-title">
+            <label><input type="radio" name="tour" value="ready" checked>Ready</label>
+            <label><input type="radio" name="tour" value="docked">Active session</label>
+            <label><input type="radio" name="tour" value="preferences">Display preferences</label>
+          </fieldset>
+        </div>
+        <div class="captions">
+          <p data-panel="ready">Open <strong>Diagnostics</strong> to check the bundled tools, USB connection, and monitor layout before docking.</p>
+          <p data-panel="docked"><strong>Companion</strong> shows both active streams, your saved profile, reconnect counts, warnings, and errors.</p>
+          <p data-panel="preferences">Open <strong>Preferences</strong>, then <strong>Displays</strong>, to drag a screen to another monitor or move it with arrow keys. You can also adjust the lower screen resolution and density.</p>
+          <p class="demo">All screenshots come from the app's demo mode.</p>
+        </div>
+      </div>
+    </section>
+
+    <section class="bench" data-group="preset" aria-labelledby="presets-title">
+      <div class="wrap">
+        <div class="bench-text">
+          <h2 id="presets-title">Quality presets</h2>
+          <p>Pick a preset before starting a session. If you see frame drops, switch to <strong>Balanced</strong> first.</p>
+          <fieldset class="memory">
+            <legend class="sr">Quality preset</legend>
+            <label class="key latch"><input type="radio" name="preset" value="balanced"><b>Balanced</b> <small>Lower USB and CPU load for laptops.</small></label>
+            <label class="key latch"><input type="radio" name="preset" value="competitive"><b>Competitive 120 Hz</b> <small>120 Hz refresh with lower bitrates.</small></label>
+            <label class="key latch"><input type="radio" name="preset" value="maximum" checked><b>Maximum 99M (default)</b> <small>Full bitrates and uncompressed audio.</small></label>
+          </fieldset>
+        </div>
+        <div class="console">
+          <div class="glass meters">
+            <dl data-panel="balanced">
+              <div class="rates"><dt>Top / bottom bitrate</dt><dd><b>48</b> <i>/</i> <b>24</b> <small>Mbps</small></dd></div>
+              <div><dt>Refresh target</dt><dd>60 Hz</dd></div>
+              <div><dt>Audio</dt><dd>Opus</dd></div>
+            </dl>
+            <dl data-panel="competitive">
+              <div class="rates"><dt>Top / bottom bitrate</dt><dd><b>64</b> <i>/</i> <b>32</b> <small>Mbps</small></dd></div>
+              <div><dt>Refresh target</dt><dd>120 Hz</dd></div>
+              <div><dt>Audio</dt><dd>Raw PCM</dd></div>
+            </dl>
+            <dl data-panel="maximum">
+              <div class="rates"><dt>Top / bottom bitrate</dt><dd><b>99</b> <i>/</i> <b>48</b> <small>Mbps</small></dd></div>
+              <div><dt>Refresh target</dt><dd>120 Hz</dd></div>
+              <div><dt>Audio</dt><dd>Raw PCM</dd></div>
+            </dl>
+          </div>
+          <div class="strips" aria-hidden="true">
+            <div class="strip top">
+              <ul class="marks"><li class="b" style="--at:48">48</li><li class="c" style="--at:64">64</li><li class="m" style="--at:99">99</li></ul>
+              <div class="fader"><i></i></div>
+              <span class="engraved">Top screen</span>
+            </div>
+            <div class="strip mbps">
+              <ul class="scale"><li style="--at:0">0</li><li style="--at:20">20</li><li style="--at:40">40</li><li style="--at:60">60</li><li style="--at:80">80</li><li style="--at:100">100</li></ul>
+              <span class="engraved">Mbps</span>
+            </div>
+            <div class="strip bottom">
+              <ul class="marks"><li class="b" style="--at:24">24</li><li class="c" style="--at:32">32</li><li class="m" style="--at:48">48</li></ul>
+              <div class="fader"><i></i></div>
+              <span class="engraved">Bottom screen</span>
+            </div>
+            <div class="strip hz">
+              <ul class="scale"><li style="--at:0">0</li><li style="--at:50">60</li><li style="--at:100">120</li></ul>
+              <div class="fader"><i></i></div>
+              <span class="engraved">Hz</span>
+            </div>
+            <div class="strip codec">
+              <ul><li class="raw">Raw PCM</li><li class="opus">Opus</li></ul>
+              <span class="engraved">Audio</span>
+            </div>
+          </div>
+        </div>
+        <p class="bench-note">Open <strong>Preferences</strong>, then <strong>Video &amp; Audio</strong>, to adjust bitrates, switch between H.264 and H.265, or disable controller passthrough.</p>
+      </div>
+    </section>
+
+    <section class="flow" id="how-it-works" data-group="flow" aria-labelledby="how-title">
+      <div class="wrap">
+        <h2 id="how-title">How it works</h2>
+        <svg class="schematic wide" viewBox="0 0 1240 482" aria-hidden="true">
+          <!-- Desktops -->
+          <path class="line dash" d="M884 48v-22h344v402h-22"/>
+          <rect class="line frame" x="862.5" y="48.5" width="343" height="402" rx="2"/>
+          <text class="label" x="884" y="16">Current desktop</text>
+          <text class="label" x="862" y="472">Dedicated virtual desktop</text>
+          <!-- App -->
+          <rect class="line" x="430.5" y="48.5" width="270" height="402" rx="8"/>
+          <text class="title" x="452" y="84">ThorDDD</text>
+          <rect class="block" x="452" y="106" width="227" height="150" rx="3"/>
+          <text class="on-block" x="470" y="136">Electron main process</text>
+          <text class="on-block small" x="470" y="156">Starts both streams</text>
+          <rect class="line paper" x="452.5" y="306.5" width="226" height="120" rx="3"/>
+          <text class="title small" x="470" y="336">Session journal</text>
+          <text class="label" x="470" y="356">Saved restore state</text>
+          <path class="line rule" d="M470 374h190M470 388h150M470 402h172"/>
+          <!-- Wires -->
+          <path class="wire w-usb" d="M150 397v20q0 16 16 16h226q16 0 16-16V197q0-16 16-16h28"/>
+          <path class="wire w-journal" d="M566 256v50"/>
+          <path class="wire w-top" d="M679 146h200"/>
+          <path class="wire w-bottom" d="M679 216h50q14 0 14 14v92q0 14 14 14h152"/>
+          <text class="label" x="190" y="424">USB</text><text class="label" x="372" y="424">ADB</text>
+          <text class="label" x="716" y="134">scrcpy</text><text class="label" x="716" y="168">audio &amp; input</text>
+          <text class="label" x="766" y="326">scrcpy</text><text class="label" x="766" y="358">video only</text>
+          <!-- Hardware -->
+          <svg class="thor" x="14" y="62" width="272" height="333.8" viewBox="-4 0 308 378"><use href="#thor"/>
+            <g class="lit" clip-path="url(#thor-glass)"><use href="#peaks" x="12" y="11" width="276" height="155.25"/><use href="#valley" x="74.5" y="208" width="151" height="131.5"/></g></svg>
+          <text class="title" x="16" y="40">Ayn Thor</text>
+          <g><rect class="bezel" x="880" y="66" width="288" height="166" rx="6"/><use href="#desktop" x="885" y="71" width="278" height="156.4"/><use class="stream" href="#peaks" x="885" y="71" width="278" height="156.4"/></g>
+          <g><rect class="bezel" x="910" y="262" width="236" height="137" rx="6"/><use href="#desktop" x="915" y="267" width="226" height="127.1"/><use class="stream" href="#valley" x="915" y="267" width="226" height="127.1"/></g>
+          <text class="label" x="880" y="250">Top screen</text><text class="label" x="910" y="418">Bottom screen</text>
+          <!-- Order -->
+          <g class="hops" data-panel="start">
+            <g transform="translate(150 433)"><circle r="13"/><text>1</text></g>
+            <g transform="translate(566 281)"><circle r="13"/><text>2</text></g>
+            <g transform="translate(408 300)"><circle r="13"/><text>3</text></g>
+            <g transform="translate(150 316)"><circle r="13"/><text>4</text></g>
+            <g transform="translate(1205 48)"><circle r="13"/><text>5</text></g>
+            <g transform="translate(840 146)"><circle r="13"/><text>6</text></g>
+            <g transform="translate(840 336)"><circle r="13"/><text>7</text></g>
+          </g>
+          <g class="hops" data-panel="end">
+            <g transform="translate(840 146)"><circle r="13"/><text>1</text></g>
+            <g transform="translate(840 336)"><circle r="13"/><text>1</text></g>
+            <g transform="translate(150 316)"><circle r="13"/><text>2</text></g>
+            <g transform="translate(1228 26)"><circle r="13"/><text>3</text></g>
+          </g>
+          <g class="hops" data-panel="recover">
+            <g transform="translate(679 78)"><circle r="13"/><text>1</text></g>
+            <g transform="translate(566 281)"><circle r="13"/><text>2</text></g>
+            <g transform="translate(1228 26)"><circle r="13"/><text>3</text></g>
+            <g transform="translate(150 433)"><circle r="13"/><text>4</text></g>
+          </g>
+        </svg>
+
+        <svg class="schematic tall" viewBox="0 0 358 756" aria-hidden="true">
+          <path class="line dash" d="M340 568v-14h17v188h-17"/>
+          <rect class="line frame" x=".5" y="568.5" width="339" height="187" rx="2"/>
+          <text class="label" x="256" y="546">Current desktop</text>
+          <text class="label" x="12" y="744">Dedicated virtual desktop</text>
+          <rect class="line" x=".5" y="350.5" width="357" height="146" rx="8"/>
+          <text class="title" x="16" y="380">ThorDDD</text>
+          <rect class="block" x="16" y="394" width="170" height="86" rx="3"/>
+          <text class="on-block small" x="28" y="420">Electron main process</text>
+          <rect class="line paper" x="222.5" y="394.5" width="119" height="85" rx="3"/>
+          <text class="title small" x="232" y="420">Session journal</text>
+          <path class="line rule" d="M232 438h98M232 452h76M232 466h88"/>
+          <path class="wire w-usb" d="M179 280v26q0 14-14 14h-21q-14 0-14 14v60"/>
+          <path class="wire w-journal" d="M186 437h36"/>
+          <path class="wire w-top" d="M60 480v104"/>
+          <path class="wire w-bottom" d="M172 480v26q0 14 14 14h30q14 0 14 14v50"/>
+          <text class="label" x="196" y="314">USB</text><text class="label" x="142" y="342">ADB</text>
+          <text class="label" x="72" y="520">scrcpy</text><text class="label" x="72" y="540">audio &amp; input</text>
+          <text class="label" x="240" y="520">video only</text>
+          <text class="title" x="0" y="22">Ayn Thor</text>
+          <svg class="thor" x="74" y="28" width="210" height="257.7" viewBox="-4 0 308 378"><use href="#thor"/>
+            <g class="lit" clip-path="url(#thor-glass)"><use href="#peaks" x="12" y="11" width="276" height="155.25"/><use href="#valley" x="74.5" y="208" width="151" height="131.5"/></g></svg>
+          <g><rect class="bezel" x="12" y="584" width="166" height="96" rx="4"/><use href="#desktop" x="15" y="587" width="160" height="90"/><use class="stream" href="#peaks" x="15" y="587" width="160" height="90"/></g>
+          <g><rect class="bezel" x="196" y="584" width="134" height="78" rx="4"/><use href="#desktop" x="199" y="587" width="128" height="72"/><use class="stream" href="#valley" x="199" y="587" width="128" height="72"/></g>
+          <text class="label" x="12" y="700">Top screen</text><text class="label" x="196" y="682">Bottom screen</text>
+          <g class="hops" data-panel="start">
+            <g transform="translate(179 302)"><circle r="13"/><text>1</text></g>
+            <g transform="translate(204 437)"><circle r="13"/><text>2</text></g>
+            <g transform="translate(130 372)"><circle r="13"/><text>3</text></g>
+            <g transform="translate(179 222)"><circle r="13"/><text>4</text></g>
+            <g transform="translate(326 568)"><circle r="13"/><text>5</text></g>
+            <g transform="translate(60 556)"><circle r="13"/><text>6</text></g>
+            <g transform="translate(230 556)"><circle r="13"/><text>7</text></g>
+          </g>
+          <g class="hops" data-panel="end">
+            <g transform="translate(60 556)"><circle r="13"/><text>1</text></g>
+            <g transform="translate(230 556)"><circle r="13"/><text>1</text></g>
+            <g transform="translate(179 222)"><circle r="13"/><text>2</text></g>
+            <g transform="translate(344 570)"><circle r="13"/><text>3</text></g>
+          </g>
+          <g class="hops" data-panel="recover">
+            <g transform="translate(334 350)"><circle r="13"/><text>1</text></g>
+            <g transform="translate(204 437)"><circle r="13"/><text>2</text></g>
+            <g transform="translate(344 570)"><circle r="13"/><text>3</text></g>
+            <g transform="translate(179 302)"><circle r="13"/><text>4</text></g>
+          </g>
+        </svg>
+
+        <div class="flow-foot">
+          <fieldset class="rotary">
+            <legend class="sr">How it works</legend>
+            <label><input type="radio" name="flow" value="start" checked>Start</label>
+            <label><input type="radio" name="flow" value="end">End</label>
+            <label><input type="radio" name="flow" value="recover">Recover</label>
+            <i class="knob" aria-hidden="true"></i>
+          </fieldset>
+          <ol data-panel="start">
+            <li><b>Connect over USB</b> Plug in your Ayn Thor and click <strong>Start Dual-Screen</strong>.</li>
+            <li><b>Write session journal</b> ThorDDD records your current desktop and display state before changing anything.</li>
+            <li><b>Wake over ADB</b> The app wakes the handheld over ADB.</li>
+            <li><b>Override lower screen</b> <span>720 × 1920 px</span> <span>200 dpi</span> ThorDDD overrides the lower display size and density so it renders horizontally on Windows.</li>
+            <li><b>Create virtual desktop</b> ThorDDD opens a dedicated Windows virtual desktop, or falls back to your current desktop if the helper is unavailable.</li>
+            <li><b>Start top stream</b> The top scrcpy stream carries video, audio, and UHID controller input.</li>
+            <li><b>Start bottom stream</b> The bottom scrcpy stream carries video only.</li>
+          </ol>
+          <ol data-panel="end">
+            <li><b>Close streams</b> ThorDDD terminates both scrcpy processes.</li>
+            <li><b>Reset handheld display</b> The app removes the lower display overrides and puts the Ayn Thor to sleep.</li>
+            <li><b>Return to desktop</b> Windows switches back to your original desktop.</li>
+          </ol>
+          <ol data-panel="recover">
+            <li><b>Reopen ThorDDD</b> Launch the app again after a crash or unexpected disconnect.</li>
+            <li><b>Read session journal</b> ThorDDD loads the saved restore state from the interrupted session.</li>
+            <li><b>Clean up Windows</b> The app closes leftover streams and switches back to your original desktop.</li>
+            <li><b>Reset handheld over USB</b> Reconnect the same Ayn Thor, or open <strong>Diagnostics</strong> and click <strong>Restore Thor Display Defaults</strong>.</li>
+          </ol>
+        </div>
+      </div>
+    </section>
+
+    <section class="workbench" id="quick-start" aria-labelledby="quick-start-title">
+      <div class="wrap">
+        <div class="bench-head">
+          <h2 id="quick-start-title">Setup and usage</h2>
+          <p>Requires a Windows x64 PC, a USB data cable, and an Ayn Thor. The release ZIP bundles <code>adb.exe</code>, <code>scrcpy.exe</code>, and <code>VirtualDesktop11-24H2.exe</code> in <code>bin/</code>.</p>
+        </div>
+        <div class="commands">
+          <div class="command">
+            <p>Download the portable Windows x64 release, extract the ZIP archive, and run <code>ThorDDD.exe</code>.</p>
+            <p class="actions release-actions">
+              <a class="button primary" href="https://github.com/Kaush10/ThorDDD/releases/latest/download/ThorDDD-1.0.0-win-x64.zip">Download ThorDDD v1.0.0 (ZIP)</a>
+              <a class="button" href="https://github.com/Kaush10/ThorDDD/releases/latest">Release notes</a>
+            </p>
+            <p>If you previously used <code>ThorDock.bat</code>, copy your old <code>config/settings.txt</code> into the folder before the first launch. ThorDDD imports supported display, bitrate, and audio settings once.</p>
+          </div>
+          <div class="command">
+            <p>To build from source, install Git and Node.js 22.12 or newer, then run these commands in PowerShell. The fifth line clears an environment variable that some editors set for Electron:</p>
+            <div class="unit">
+              <div class="unit-bar"><span class="engraved">PowerShell</span><button type="button" class="key" data-copy aria-live="polite">Copy</button></div>
+              <pre class="glass" tabindex="0"><code>git clone https://github.com/Kaush10/ThorDDD.git
+cd ThorDDD
+npm --prefix app ci
+npm --prefix app run build
+$env:ELECTRON_RUN_AS_NODE = $null
+.\app\node_modules\.bin\electron.cmd .\app</code></pre>
+            </div>
+          </div>
+        </div>
+        <h3 id="setup-title">First-time setup</h3>
+        <ol class="run" aria-labelledby="setup-title">
+          <li><label><input type="checkbox" name="step"><span class="joint" aria-hidden="true"><i></i><b></b></span>On the Ayn Thor, open <strong>Settings</strong>, then <strong>About handheld</strong>, and tap <strong>Build number</strong> seven times. Turn on <strong>USB debugging</strong> under <strong>System</strong> and <strong>Developer options</strong>.</label></li>
+          <li><label><input type="checkbox" name="step"><span class="joint" aria-hidden="true"><i></i><b></b></span>Connect the Ayn Thor to a direct USB 3 port for 120 Hz, unlock it, and approve the USB debugging prompt.</label></li>
+          <li><label><input type="checkbox" name="step"><span class="joint" aria-hidden="true"><i></i><b></b></span>Check the monitor assignments in <strong>Companion</strong>. If they are reversed, open <strong>Preferences</strong>, select <strong>Displays</strong>, and click <strong>Swap Screens</strong>. Use <strong>Arrangement</strong> in the same panel to pick a monitor pair manually.</label></li>
+          <li><label><input type="checkbox" name="step"><span class="joint" aria-hidden="true"><i></i><b></b></span>Click <strong>Start Dual-Screen</strong>. Turn on <strong>Auto-dock when plugged in</strong> and leave ThorDDD in the system tray to dock automatically next time.</label></li>
+          <li><label><input type="checkbox" name="step"><span class="joint" aria-hidden="true"><i></i><b></b></span>Click <strong>End Session</strong> or press <span class="keep"><strong>Ctrl + Shift + Q</strong></span> before unplugging. Closing the window keeps ThorDDD in the system tray by default.</label></li>
+        </ol>
+      </div>
+    </section>
+  </main>
+
+  <footer class="wrap">
+    <p>ThorDDD is MIT licensed and not affiliated with Ayn Technologies.</p>
+    <nav aria-label="Footer">
+      <a href="https://kaushrajesh.com">kaushrajesh.com</a>
+      <a href="./">About</a>
+      <a href="https://github.com/Kaush10/ThorDDD">GitHub</a>
+      <a href="https://github.com/Kaush10/ThorDDD/releases/latest">Releases</a>
+      <a href="https://github.com/Kaush10/ThorDDD/blob/main/LICENSE">License</a>
+    </nav>
+  </footer>
+</body>
+</html>
