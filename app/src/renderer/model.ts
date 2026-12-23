@@ -16,14 +16,14 @@ import type {
   UserProfile,
 } from '../core/types';
 import { currentAssignment, resolveMonitorLayout } from '../core/monitor-layout';
-import { arrangementOf, presetChoices, QUALITY_PRESETS } from '../core/presets';
+import { applyPresetToSettings, arrangementOf, presetChoices, QUALITY_PRESETS, resolvePresetLabel } from '../core/presets';
 import type { Board, Bridge, Patch } from '../shared';
 
 export const audio = { raw: 'Raw PCM', opus: 'Opus', aac: 'AAC', flac: 'FLAC', none: 'Off' };
 export const presets = QUALITY_PRESETS.map((p) => p.label);
 export const presetId = (name: string, profiles: readonly UserProfile[] = []): PresetId =>
   presetChoices(profiles).find((p) => p.label === name)?.id ?? 'balanced';
-export { resolvePresetLabel } from '../core/presets';
+export { resolvePresetLabel };
 
 export const codecLabel = ({ videoCodec }: Pick<PresetStream, 'videoCodec'>) =>
   videoCodec === 'h264' ? 'H.264' : 'H.265';
@@ -275,7 +275,7 @@ export function fixture(
   resolvedTheme: 'light' | 'dark',
   defaults: ThorSettings,
 ): AppBootstrapPayload {
-  const settings: ThorSettings = {
+  const base: ThorSettings = {
     ...defaults,
     profiles: [
       {
@@ -313,6 +313,10 @@ export function fixture(
     onboardingCompleted: !demoState.startsWith('onboarding'),
     general: { ...defaults.general, autoDockOnConnect: true },
   };
+  const active = demoState === 'active' || demoState === 'tray-active';
+  const settings = active && !defaults.profiles.length
+    ? applyPresetToSettings(base, 'profile:night-racing')
+    : base;
   const monitors = [
     { x: 0, y: 0, width: 2560, height: 1440 },
     { x: 0, y: 1440, width: 1920, height: 1080 },
@@ -356,7 +360,7 @@ export function fixture(
     device.status = 'unauthorized';
     snapshot = { state: 'Unauthorized', device, devices: [device], toolHealth };
   }
-  if (demoState === 'active' || demoState === 'tray-active')
+  if (active)
     snapshot = {
       state: 'ActiveSession',
       toolHealth,
@@ -371,7 +375,7 @@ export function fixture(
         bottomAlive: true,
         virtualDesktopActive: true,
         monitorAssignment: resolveMonitorLayout(monitors, settings),
-        presetLabel: 'Maximum 99M',
+        presetLabel: resolvePresetLabel(settings.preset, settings.profiles),
         stream: settings.stream,
         health: {
           top: { warnings: 0, errors: 0 },
