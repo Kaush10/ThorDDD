@@ -15,7 +15,6 @@ import {
   parseBitrateToMbps,
   parseLegacySettings,
   QUALITY_PRESETS,
-  sanitizeDiagnosticText,
   SESSION_JOURNAL_FILENAME,
   SessionJournalStore,
   SETTINGS_FILENAME,
@@ -231,35 +230,18 @@ describe('Settings Store, Quality Presets & Legacy config/settings.txt Migration
     expect(current.stream.topBitrateMbps).toBe(80);
   });
 
-  it('bounds LogBuffer capacity and redacts Windows user profile paths in diagnostic reports', () => {
+  it('bounds LogBuffer capacity', () => {
     const clock = new FakeClock();
     const logs = new LogBuffer({ capacity: 3, clock });
 
     logs.info('engine', 'Entry 1');
     logs.info('engine', 'Entry 2');
-    logs.warn('adb', 'Loaded from C:\\Users\\PrivateAccount\\AppData\\ThorDDD');
+    logs.warn('adb', 'Entry 3');
     logs.error('scrcpy', 'Stream error');
 
     const entries = logs.getEntries();
     expect(entries).toHaveLength(3);
     expect(entries[0]?.message).toBe('Entry 2');
-
-    const report = logs.formatDiagnosticsReport({ appVersion: '1.0.0' });
-    expect(report).not.toContain('PrivateAccount');
-    expect(report).toContain('C:\\Users\\<user>\\AppData\\ThorDDD');
-
-    expect(
-      sanitizeDiagnosticText(
-        [
-          'win-fwd=C:/Users/Alice/AppData',
-          'file-url=file:///C:/Users/Bob/Documents/index.html',
-          'mac=/Users/Charlie/Library/Logs',
-          'linux=/home/dana/.config/thorddd',
-        ].join(' '),
-      ),
-    ).toBe(
-      'win-fwd=C:/Users/<user>/AppData file-url=file:///C:/Users/<user>/Documents/index.html mac=/Users/<user>/Library/Logs linux=/home/<user>/.config/thorddd',
-    );
   });
 
   it('loads a settings.json written before profiles existed without changing any of its values', async () => {

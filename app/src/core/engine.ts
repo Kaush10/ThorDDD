@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import { AdbClient, AdbServerError, selectPreferredDevice } from './adb-client';
 import type { CommandRunner } from './command-runner';
 import { NodeCommandRunner } from './command-runner';
+import { type DiagnosticsHost, formatDiagnostics } from './diagnostics';
 import { DisplayDiscoveryService } from './display-discovery';
 import { importLegacySettingsOnce } from './legacy-importer';
 import { LogBuffer } from './log-buffer';
@@ -133,6 +134,7 @@ export class ThorEngine {
 
   /** Unplanned session ends for one device since its last deliberate stop. */
   private drops: { serial: string; count: number } | null = null;
+  private readonly seenSerials = new Set<string>();
   private settingsWrites: Promise<unknown> = Promise.resolve();
 
   private readonly stateListeners = new Set<SnapshotListener>();
@@ -361,6 +363,12 @@ export class ThorEngine {
     }
   }
 
+  private async listDevices(adb: AdbClient): Promise<DeviceInfo[]> {
+    const devices = await adb.listDevices();
+    for (const { serial } of devices) this.seenSerials.add(serial);
+    return devices;
+  }
+
   async pollDevicesOnce(): Promise<EngineSnapshot> {
     if (this.pollInFlight) {
       return this.pollInFlight;
@@ -395,7 +403,7 @@ export class ThorEngine {
 
     let devices: DeviceInfo[];
     try {
-      devices = await this.adb.listDevices();
+      devices = await this.listDevices(this.adb);
     } catch (err) {
       if (this.isShutdown) {
         return this.snapshot;
@@ -1086,7 +1094,7 @@ export class ThorEngine {
     let effectiveSerial = targetSerial;
     if (!effectiveSerial && emergency && this.adb) {
       try {
-        const live = await this.adb.listDevices();
+        const live = await this.listDevices(this.adb);
         const ready = live.find((d) => d.status === 'device');
         if (ready) {
           effectiveSerial = ready.serial;
@@ -1191,7 +1199,7 @@ export class ThorEngine {
     let liveDevices: DeviceInfo[] = [];
     if (this.adb && !this.isShutdown) {
       try {
-        liveDevices = await this.adb.listDevices();
+        liveDevices = await this.listDevices(this.adb);
       } catch {
         liveDevices = [];
       }
@@ -1269,7 +1277,7 @@ export class ThorEngine {
     let devices: DeviceInfo[] = [];
     if (this.adb) {
       try {
-        devices = await this.adb.listDevices();
+        devices = await this.listDevices(this.adb);
       } catch {
         devices = [];
       }
@@ -1357,12 +1365,17 @@ export class ThorEngine {
     }
   }
 
-  async formatDiagnosticsReport(appVersion?: string): Promise<string> {
-    const monitors = await this.getMonitors().catch(() => []);
-    return this.logger.formatDiagnosticsReport({
-      appVersion,
-      toolHealth: this.toolHealth ?? undefined,
-      monitors,
+  async formatDiagnostics(host: DiagnosticsHost): Promise<string> {
+    return formatDiagnostics({
+      generatedAt: this.clock.isoNow(),
+      host,
+      snapshot: this.snapshot,
+      toolHealth: this.toolHealth,
+      settings: this.settings,
+      monitors: await this.getMonitors().catch(() => []),
+      journal: await this.journalStore.load(),
+      logs: this.logger.getEntries(),
+      serials: [...this.seenSerials],
     });
   }
 }

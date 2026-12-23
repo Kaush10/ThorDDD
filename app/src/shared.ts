@@ -50,6 +50,8 @@ export type Commands = {
   completeOnboarding: () => Promise<void>;
   reopenOnboarding: () => Promise<void>;
   copyDiagnostics: () => Promise<string>;
+  /** Resolves to the saved file's name, or null when the user cancels. */
+  exportDiagnostics: () => Promise<string | null>;
   openExternalHelp: (topic: 'usb-debugging') => Promise<void>;
 };
 export interface Events {

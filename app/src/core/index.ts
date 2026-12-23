@@ -12,6 +12,7 @@ export * from './scrcpy-supervisor';
 export * from './virtual-desktop';
 export * from './session-journal';
 export * from './presets';
+export * from './diagnostics';
 export * from './legacy-importer';
 export * from './settings-store';
 export * from './engine';

@@ -65,7 +65,15 @@ describe('IPC', () => {
     const api = commands(engine, {
       version: 'test',
       theme: () => 'dark',
+      machine: () => ({
+        platform: 'win32',
+        release: '10.0.26100',
+        arch: 'x64',
+        hostname: 'TEST-PC',
+        usernames: ['tester'],
+      }),
       copy: vi.fn(),
+      saveReport: vi.fn(),
       help: vi.fn(),
     });
     await Promise.all([

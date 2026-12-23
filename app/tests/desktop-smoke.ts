@@ -67,9 +67,17 @@ async function smoke() {
   const base = commands(engine, {
     theme: () => 'light',
     version: 'test',
+    machine: () => ({
+      platform: 'win32',
+      release: '10.0.26100',
+      arch: 'x64',
+      hostname: 'TEST-PC',
+      usernames: ['tester'],
+    }),
     copy: (text) => {
       copied = text;
     },
+    saveReport: async () => null,
     help: async () => {},
   });
   // Holds a device switch in flight, as a slow main process would.

@@ -537,7 +537,18 @@ function General({ ui }: { ui: UI }) {
   const {
     settings: { general: g },
     update,
+    isDemoMode,
   } = ui;
+  const [exported, setExported] = useState('');
+  const exportReport = async () => {
+    if (isDemoMode) return;
+    try {
+      const file = await window.thorddd?.exportDiagnostics();
+      if (file) setExported(`Saved ${file}`);
+    } catch {
+      setExported('Couldn’t save the report. Try another folder.');
+    }
+  };
   const rows = [
     ['Auto-dock when Ayn Thor connects', 'autoDockOnConnect'],
     ['Keep running in the system tray when closed', 'minimizeToTrayOnClose'],
@@ -576,7 +587,7 @@ function General({ ui }: { ui: UI }) {
           }
         />
       </Surface>
-      <h2>Shortcuts &amp; setup</h2>
+      <h2>Shortcuts, setup &amp; support</h2>
       <Surface>
         <PrefRow
           label="Emergency stop shortcut"
@@ -592,6 +603,19 @@ function General({ ui }: { ui: UI }) {
               variant="secondary"
               label="Run Setup Guide Again"
               onClick={() => ui.go('onboarding-1')}
+            />
+          }
+        />
+        <PrefRow
+          label="Diagnostics report"
+          subtitle={exported || 'Serial numbers, user and PC names, and IP addresses are removed'}
+          divider
+          trailing={
+            <Button
+              size="regular"
+              variant="secondary"
+              label="Export Diagnostics"
+              onClick={() => void exportReport()}
             />
           }
         />

@@ -34,6 +34,7 @@ export function createBridge(ipc: Pick<IpcRenderer, 'invoke' | 'on' | 'removeLis
     completeOnboarding: command('completeOnboarding'),
     reopenOnboarding: command('reopenOnboarding'),
     copyDiagnostics: command('copyDiagnostics'),
+    exportDiagnostics: command('exportDiagnostics'),
     openExternalHelp: command('openExternalHelp'),
     onStateChange: subscribe('onStateChange'),
     onLogsAppend: subscribe('onLogsAppend'),

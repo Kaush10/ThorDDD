@@ -1,7 +1,7 @@
 import type { Commands, Patch } from '../shared';
 import { isKnownPreset, isProfileId, parseProfileName } from '../core/presets';
 import { sanitizeSettings } from '../core/settings-store';
-import type { ProfileId, ThorEngine } from '../core';
+import type { DiagnosticsHost, ProfileId, ThorEngine } from '../core';
 
 type PatchGroup = keyof Patch;
 
@@ -66,10 +66,13 @@ export function commands(
   host: {
     version: string;
     theme: () => 'light' | 'dark';
+    machine: () => Omit<DiagnosticsHost, 'appVersion'>;
     copy: (text: string) => void;
+    saveReport: (text: string) => Promise<string | null>;
     help: () => Promise<void>;
   },
 ): Commands {
+  const report = () => engine.formatDiagnostics({ appVersion: host.version, ...host.machine() });
   return {
     async getInitialState() {
       const monitors = await engine.getMonitors();
@@ -134,9 +137,12 @@ export function commands(
       await engine.updateSettings({ onboardingCompleted: false });
     },
     async copyDiagnostics() {
-      const report = await engine.formatDiagnosticsReport(host.version);
-      host.copy(report);
-      return report;
+      const text = await report();
+      host.copy(text);
+      return text;
+    },
+    async exportDiagnostics() {
+      return host.saveReport(await report());
     },
     async openExternalHelp(topic) {
       if (topic !== 'usb-debugging') throw Error('Unknown topic');

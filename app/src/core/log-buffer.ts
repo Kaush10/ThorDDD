@@ -1,20 +1,10 @@
 import type { Clock } from './ports';
 import { SystemClock } from './ports';
-import type { LogEntry, LogLevel, LogScope, ToolHealthReport, WindowsMonitorInfo } from './types';
+import type { LogEntry, LogLevel, LogScope } from './types';
 
 type LogAppendListener = (entries: LogEntry[]) => void;
 
 const DEFAULT_LOG_CAPACITY = 1000;
-const WINDOWS_USER_PATH_PATTERN =
-  /([A-Za-z]:(?:\\\\|\\|\/)Users(?:\\\\|\\|\/))([^\\/\r\n\s"'`}\]),;]+)/gi;
-const POSIX_USER_PATH_PATTERN =
-  /(?<![A-Za-z0-9_:])(\/(?:[Uu]sers|home)\/)([^\\/\r\n\s"'`}\]),;]+)/g;
-
-export function sanitizeDiagnosticText(input: string): string {
-  return input
-    .replace(WINDOWS_USER_PATH_PATTERN, '$1<user>')
-    .replace(POSIX_USER_PATH_PATTERN, '$1<user>');
-}
 
 export class LogBuffer {
   private readonly capacity: number;
@@ -84,44 +74,5 @@ export class LogBuffer {
     return () => {
       this.listeners.delete(listener);
     };
-  }
-
-  formatDiagnosticsReport(context?: {
-    appVersion?: string;
-    toolHealth?: ToolHealthReport;
-    monitors?: WindowsMonitorInfo[];
-  }): string {
-    const lines: string[] = [];
-    lines.push(`ThorDDD Diagnostics Report (${this.clock.isoNow()})`);
-    if (context?.appVersion) {
-      lines.push(`App Version: ${context.appVersion}`);
-    }
-    if (context?.toolHealth) {
-      lines.push(
-        `Tools: ${context.toolHealth.ok ? 'OK' : 'DEGRADED/ERROR'} (VD available: ${context.toolHealth.virtualDesktopAvailable})`,
-      );
-      if (context.toolHealth.missingRequired.length > 0) {
-        lines.push(`Missing Required: ${context.toolHealth.missingRequired.join(', ')}`);
-      }
-      if (context.toolHealth.corruptFiles.length > 0) {
-        lines.push(`Corrupt Files: ${context.toolHealth.corruptFiles.join(', ')}`);
-      }
-    }
-    if (context?.monitors && context.monitors.length > 0) {
-      lines.push('Monitors:');
-      for (const m of context.monitors) {
-        lines.push(
-          `  - ${m.label} [${m.id}] ${m.physicalBounds.width}x${m.physicalBounds.height} @ (${m.physicalBounds.x},${m.physicalBounds.y}) scale=${m.scaleFactor} primary=${m.isPrimary}`,
-        );
-      }
-    }
-    lines.push('Recent Logs:');
-    for (const entry of this.entries) {
-      const metaText = entry.meta ? ` ${JSON.stringify(entry.meta)}` : '';
-      lines.push(
-        `[${entry.timestamp}] ${entry.level.toUpperCase().padEnd(5)} [${entry.scope}] ${entry.message}${metaText}`,
-      );
-    }
-    return sanitizeDiagnosticText(lines.join('\n'));
   }
 }

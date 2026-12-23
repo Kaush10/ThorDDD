@@ -1,6 +1,7 @@
-import { app, BrowserWindow, clipboard, nativeTheme, screen, shell } from 'electron';
-import { release } from 'node:os';
-import { dirname, join } from 'node:path';
+import { app, BrowserWindow, clipboard, dialog, nativeTheme, screen, shell } from 'electron';
+import { writeFile } from 'node:fs/promises';
+import { homedir, hostname, release, userInfo } from 'node:os';
+import { basename, dirname, join } from 'node:path';
 import { registerIPC } from './ipc';
 import { ThorEngine, type ThorSettings } from '../core';
 import { parseBoard, type Events, type Board } from '../shared';
@@ -179,7 +180,25 @@ async function live() {
   const handlers = commands(engine, {
     version: app.getVersion(),
     theme,
+    machine: () => ({
+      platform: process.platform,
+      release: release(),
+      arch: process.arch,
+      hostname: hostname(),
+      usernames: [userInfo().username, basename(homedir())],
+    }),
     copy: (text) => clipboard.writeText(text),
+    saveReport: async (text) => {
+      const day = new Date().toISOString().slice(0, 10);
+      const { canceled, filePath } = await dialog.showSaveDialog(win, {
+        title: 'Export Diagnostics',
+        defaultPath: join(app.getPath('documents'), `thorddd-diagnostics-${day}.json`),
+        filters: [{ name: 'JSON', extensions: ['json'] }],
+      });
+      if (canceled) return null;
+      await writeFile(filePath, text, 'utf8');
+      return basename(filePath);
+    },
     help: () => shell.openExternal('https://developer.android.com/studio/debug/dev-options#enable'),
   });
   registerIPC(win, renderer, handlers, () => closing);

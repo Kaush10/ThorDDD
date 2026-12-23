@@ -20,13 +20,23 @@ async function openApp(fs: InMemoryFileSystem) {
     autoStartPolling: false,
   });
   await engine.start();
+  const saveReport = vi.fn(async (_text: string): Promise<string | null> => 'report.json');
+  const copy = vi.fn();
   const api = commands(engine, {
     version: '9.9.9',
     theme: () => 'light',
-    copy: vi.fn(),
+    machine: () => ({
+      platform: 'win32',
+      release: '10.0.26100',
+      arch: 'x64',
+      hostname: 'ATTIC-PC',
+      usernames: ['sam'],
+    }),
+    copy,
+    saveReport,
     help: async () => {},
   });
-  return { engine, api };
+  return { engine, api, saveReport, copy };
 }
 
 describe('named profiles through the renderer commands', () => {
@@ -157,5 +167,27 @@ describe('named profiles through the renderer commands', () => {
     await expect(api.saveProfile('Desk')).rejects.toThrow('disk full');
     expect(engine.getSettings()).toBe(before);
     expect((await api.saveProfile('Desk')).profiles).toHaveLength(1);
+  });
+});
+
+describe('diagnostics commands', () => {
+  it('exports and copies the same redacted report, and reports a cancelled save as null', async () => {
+    const { api, engine, saveReport, copy } = await openApp(new InMemoryFileSystem());
+    await api.updateSettings({ display: { mappingMode: 'auto' } });
+    expect(await api.exportDiagnostics()).toBe('report.json');
+    const text = saveReport.mock.calls[0]![0];
+    expect(JSON.parse(text)).toMatchObject({
+      app: { version: '9.9.9', os: 'win32 10.0.26100' },
+      state: { name: engine.getSnapshot().state },
+      settings: { preset: 'maximum-99m' },
+    });
+    expect(text).not.toMatch(/ATTIC-PC|\bsam\b/i);
+
+    await api.copyDiagnostics();
+    expect(copy).toHaveBeenCalledWith(text);
+    saveReport.mockResolvedValueOnce(null);
+    expect(await api.exportDiagnostics()).toBeNull();
+    saveReport.mockRejectedValueOnce(new Error('EACCES'));
+    await expect(api.exportDiagnostics()).rejects.toThrow('EACCES');
   });
 });
