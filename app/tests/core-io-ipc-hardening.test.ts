@@ -381,6 +381,9 @@ describe('Core I/O, Parsers, Journal, LogBuffer, IPC & Self-Test Hardening', () 
   it('selfTest removes dataDir recursively even when stray .corrupt or .tmp files remain', async () => {
     vi.resetModules();
     let capturedDataDir = '';
+    vi.doMock('electron', () => ({
+      nativeImage: { createFromPath: () => ({ isEmpty: () => true }) },
+    }));
 
     vi.doMock('../src/core', async () => {
       const actual = await vi.importActual<typeof import('../src/core')>('../src/core');
@@ -431,16 +434,21 @@ describe('Core I/O, Parsers, Journal, LogBuffer, IPC & Self-Test Hardening', () 
     try {
       const { selfTest } = await import('../src/main/self-test');
       const result = await selfTest(
-        { appRoot: 'C:\\mock', isPackaged: false },
-        'C:\\mock\\renderer.html',
-        'C:\\mock\\preload.cjs',
+        { toolResolveOptions: {}, legacyConfigSearchPaths: [] },
+        'C:\\mock',
+        'C:\\mock\\assets',
+        async () => false,
       );
+      expect(result.icons.ok).toBe(false);
+      expect(result.resources.ok).toBe(false);
+      expect(result.renderer.ok).toBe(false);
       expect(result.tools.ok).toBe(true);
       expect(result.engineSmoke.ok).toBe(true);
       expect(capturedDataDir.length).toBeGreaterThan(0);
       await expect(fsPromises.stat(capturedDataDir)).rejects.toThrow();
     } finally {
       vi.doUnmock('../src/core');
+      vi.doUnmock('electron');
       vi.resetModules();
     }
   });
