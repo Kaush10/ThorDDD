@@ -154,6 +154,20 @@ export class SessionJournalStore {
     return updated;
   }
 
+  /**
+   * Saves cleanup progress. Cleanup goes on when the write fails: the file on disk is still dirty,
+   * so the next launch only repeats the restore.
+   */
+  async writeProgress(journal: SessionJournal): Promise<SessionJournal> {
+    try {
+      return await this.writeAtomic(journal);
+    } catch (err) {
+      const reason = err instanceof Error ? err.message : String(err);
+      this.logger?.error('journal', `Could not save cleanup progress (${reason}).`);
+      return journal;
+    }
+  }
+
   async markDirty(params: {
     sessionId: string;
     deviceSerial: string;
@@ -184,7 +198,7 @@ export class SessionJournalStore {
   }
 
   finishHostCleanup(current: SessionJournal): Promise<SessionJournal> {
-    return this.writeAtomic({
+    return this.writeProgress({
       ...current,
       dirty: current.pendingAndroidRestore,
       pendingDesktopCleanup: false,
