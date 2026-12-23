@@ -1,7 +1,14 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { Menu, Tray, globalShortcut, nativeImage, nativeTheme } from 'electron';
 import { companion } from '../src/main/tray';
-import { createDefaultSettings, type ThorEngine } from '../src/core';
+import {
+  createDefaultSettings,
+  FakeClock,
+  FakeCommandRunner,
+  FakeDisplayProvider,
+  InMemoryFileSystem,
+  ThorEngine,
+} from '../src/core';
 import { fixture } from '../src/renderer/model';
 
 const traySpies = {
@@ -53,6 +60,8 @@ it('owns Ctrl+Shift+Q only between ActiveSession and cleanup', () => {
   const stopSession = vi.fn();
   const engine = {
     getSnapshot: () => snapshot,
+    getSettings: createDefaultSettings,
+    onSettingsChange: () => () => {},
     onStateChange: (cb: () => void) => {
       refresh = cb;
       return () => {};
@@ -102,6 +111,8 @@ it('updates tooltip at 1 Hz during ActiveSession without reloading tray icons or
 
   const engine = {
     getSnapshot: () => snapshot,
+    getSettings: createDefaultSettings,
+    onSettingsChange: () => () => {},
     onStateChange: () => () => {},
     stopSession: vi.fn(),
   };
@@ -151,6 +162,8 @@ it('tracks shortcutRegistered before unregistering and escapes ampersands in Win
 
   const engine = {
     getSnapshot: () => snapshot,
+    getSettings: createDefaultSettings,
+    onSettingsChange: () => () => {},
     onStateChange: (cb: () => void) => {
       refresh = cb;
       return () => {};
@@ -179,4 +192,110 @@ it('tracks shortcutRegistered before unregistering and escapes ampersands in Win
     warnSpy.mockRestore();
   }
   expect(globalShortcut.unregister).not.toHaveBeenCalled();
+});
+
+interface MenuItem {
+  label?: string;
+  enabled?: boolean;
+  type?: string;
+  checked?: boolean;
+  click?: () => void;
+  submenu?: MenuItem[];
+}
+
+async function trayOnReadyEngine() {
+  const fs = new InMemoryFileSystem();
+  fs.seedValidToolBinDir('bin');
+  const runner = new FakeCommandRunner();
+  runner.onExec(
+    (c) => c.args[0] === 'devices',
+    () => ({ stdout: 'List of devices attached\nTHOR-TEST-1 device model:Ayn_Thor\n' }),
+  );
+  const engine = new ThorEngine({
+    dataDir: 'data',
+    fs,
+    runner,
+    clock: new FakeClock(),
+    displayProvider: new FakeDisplayProvider(),
+    toolResolveOptions: { binDirOverride: 'bin' },
+    autoStartPolling: false,
+  });
+  await engine.start();
+  await engine.pollDevicesOnce();
+  const dispose = companion(engine, 'assets', vi.fn(), vi.fn());
+  const presetMenu = () => {
+    const template = vi.mocked(Menu.buildFromTemplate).mock.lastCall![0] as MenuItem[];
+    return template.find((item) => item.label?.startsWith('Preset'))!;
+  };
+  const checked = () => presetMenu().submenu!.map((i) => `${i.checked ? '●' : '○'} ${i.label}`);
+  const pick = (label: string) => presetMenu().submenu!.find((i) => i.label === label)!.click!();
+  return { engine, fs, dispose, presetMenu, checked, pick };
+}
+
+it('lists built-in presets and saved profiles as one radio group and applies a pick', async () => {
+  const { engine, dispose, presetMenu, checked, pick } = await trayOnReadyEngine();
+  try {
+    expect(presetMenu()).toMatchObject({ label: 'Preset · Maximum 99M', enabled: true });
+    expect(checked()).toEqual(['○ Balanced', '○ Competitive 120Hz', '● Maximum 99M']);
+    expect(presetMenu().submenu!.every((i) => i.type === 'radio')).toBe(true);
+
+    pick('Balanced');
+    await vi.waitFor(() => expect(engine.getSettings().stream.topBitrateMbps).toBe(48));
+    expect(checked()).toEqual(['● Balanced', '○ Competitive 120Hz', '○ Maximum 99M']);
+
+    // Electron would check Balanced if nothing were checked, so unsaved edits get their own entry.
+    await engine.updateSettings({ stream: { topBitrateMbps: 80 } });
+    expect(presetMenu().label).toBe('Preset · Custom');
+    expect(checked()).toEqual(['○ Balanced', '○ Competitive 120Hz', '○ Maximum 99M', '● Custom']);
+
+    await engine.saveProfile('Beat & Blade');
+    await engine.applyPreset('maximum-99m');
+    pick('Beat && Blade');
+    await vi.waitFor(() => expect(engine.getSettings().stream.topBitrateMbps).toBe(80));
+    expect(presetMenu().label).toBe('Preset · Beat && Blade');
+    expect(checked().at(-1)).toBe('● Beat && Blade');
+  } finally {
+    dispose();
+  }
+});
+
+it('locks the preset menu from docking until cleanup ends and names the running preset', async () => {
+  const { engine, dispose, presetMenu, pick } = await trayOnReadyEngine();
+  const locked: Record<string, boolean> = {};
+  engine.onStateChange((s) => {
+    locked[s.state] = presetMenu().enabled === false;
+  });
+  try {
+    await engine.startDock();
+    expect(presetMenu()).toMatchObject({ label: 'Preset · Maximum 99M', enabled: false });
+    // A click from a menu that was already open must not change anything.
+    pick('Balanced');
+    await engine.updateSettings({});
+    expect(engine.getSettings().preset).toBe('maximum-99m');
+    await engine.stopSession();
+    expect(locked).toEqual({
+      Docking: true,
+      ActiveSession: true,
+      CleaningUp: true,
+      Connecting: false,
+    });
+  } finally {
+    dispose();
+  }
+});
+
+it('puts the check mark back when a tray pick cannot be saved', async () => {
+  const { engine, fs, dispose, checked, pick } = await trayOnReadyEngine();
+  try {
+    const rebuilt = vi.mocked(Menu.buildFromTemplate).mock.calls.length;
+    vi.spyOn(fs, 'writeFileAtomic').mockRejectedValueOnce(new Error('disk full'));
+    pick('Balanced');
+    await vi.waitFor(() =>
+      expect(vi.mocked(Menu.buildFromTemplate).mock.calls.length).toBe(rebuilt + 1),
+    );
+    expect(checked()).toContain('● Maximum 99M');
+    expect(engine.getSettings().preset).toBe('maximum-99m');
+  } finally {
+    dispose();
+  }
 });

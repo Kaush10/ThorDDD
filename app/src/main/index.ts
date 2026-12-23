@@ -43,7 +43,7 @@ function createWindow(board?: Board) {
   const tray = board?.startsWith('tray-');
   const win = new BrowserWindow({
     width: (tray ? 260 : 820) + (capturing ? 4 : 0),
-    height: (tray ? 208 : 580) + (capturing ? 4 : 0),
+    height: (tray ? 240 : 580) + (capturing ? 4 : 0),
     useContentSize: true,
     show: false,
     resizable: false,

@@ -262,6 +262,9 @@ export function TrayPreview({ active }: { active: boolean }) {
         {active ? 'End Session' : 'Start Dual-Screen'}
         {active && <span>Ctrl+Shift+Q</span>}
       </div>
+      <div style={active ? { opacity: 0.4 } : undefined}>
+        Preset · Maximum 99M<span>›</span>
+      </div>
       <div>Restore Thor Display Defaults</div>
       <div>Open ThorDDD</div>
       <hr />
