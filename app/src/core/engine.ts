@@ -22,6 +22,7 @@ import { ScrcpySupervisor, type SupervisedScrcpyProcess } from './scrcpy-supervi
 import { SessionHistoryStore } from './session-history';
 import { SessionJournalStore } from './session-journal';
 import { createDefaultSettings, SettingsStore } from './settings-store';
+import { shortcutTaken } from './shortcut';
 import {
   createCoreError,
   InvalidTransitionError,
@@ -247,8 +248,9 @@ export class ThorEngine {
     const next = transitionSnapshot(this.snapshot, event);
     this.snapshot = next;
     this.followReadyDevice();
+    // A listener can commit too, so the ones after it get that newer snapshot.
     for (const listener of this.stateListeners) {
-      listener(next);
+      listener(this.snapshot);
     }
     this.syncPollingCadence();
     return next;
@@ -634,6 +636,14 @@ export class ThorEngine {
     if (health.top !== published.top || health.bottom !== published.bottom) {
       this.commit({ type: 'SESSION_HEALTH', health });
     }
+  }
+
+  /** The tray owns the global shortcut and reports here when Windows refuses or grants it. */
+  reportStopShortcut(unavailable: boolean): void {
+    if (unavailable) {
+      this.logger.warn('engine', `${shortcutTaken(this.settings.general.globalStopShortcut)}.`);
+    }
+    this.commit({ type: 'STOP_SHORTCUT', unavailable });
   }
 
   private commitSelection(device: DeviceInfo, devices: DeviceInfo[]): EngineSnapshot {

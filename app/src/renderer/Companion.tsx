@@ -5,6 +5,7 @@ import { ThorPlate } from './ThorPlate';
 import { Checklist, HealthStrip } from './Screens';
 import { codecLabel, currentPreset, presetChoices, savedDevice } from '../core/presets';
 import { currentDeviceName, dockChoice } from '../core/devices';
+import { shortcutLabel, shortcutTaken } from '../core/shortcut';
 import { checkDevice, checkReadiness } from '../core/readiness';
 import {
   recoveryBannerKey,
@@ -16,10 +17,10 @@ import {
   type UI,
 } from './model';
 
-export function Keys() {
+export function Keys({ shortcut }: { shortcut: string }) {
   return (
     <>
-      {['Ctrl', 'Shift', 'Q'].map((label) => (
+      {shortcutLabel(shortcut).split('+').map((label) => (
         <ValueControl key={label} label={label} variant="kbd" />
       ))}
     </>
@@ -268,10 +269,14 @@ export function Companion({ ui }: { ui: UI }) {
                     demo ? go('ready') : safeCall(() => window.thorddd?.stopSession())
                   }
                 />
-                <div className="row" style={{ gap: 4 }}>
-                  <span>Stop with</span>
-                  <Keys />
-                </div>
+                {session.stopShortcutUnavailable ? (
+                  <span className="warn">{shortcutTaken(general.globalStopShortcut)}</span>
+                ) : (
+                  <div className="row" style={{ gap: 4 }}>
+                    <span>Stop with</span>
+                    <Keys shortcut={general.globalStopShortcut} />
+                  </div>
+                )}
               </>
             ) : (
               <>

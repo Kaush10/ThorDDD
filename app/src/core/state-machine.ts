@@ -153,6 +153,7 @@ export type StateMachineEvent =
   | { type: 'DOCK_STEP_PROGRESS'; step: DockingStep; progressPct: number }
   | { type: 'DOCK_READY'; session: ActiveSessionContext; journalDirty: boolean }
   | { type: 'SESSION_HEALTH'; health: SessionHealth }
+  | { type: 'STOP_SHORTCUT'; unavailable: boolean }
   | {
       type: 'STOP_SESSION';
       reason: CleanupReason;
@@ -347,6 +348,16 @@ export function transitionSnapshot(
         throw new InvalidTransitionError(current.state, 'ActiveSession', event.type);
       }
       return { ...current, session: { ...current.session, health: event.health } };
+    }
+
+    case 'STOP_SHORTCUT': {
+      if (current.state !== 'ActiveSession') {
+        throw new InvalidTransitionError(current.state, 'ActiveSession', event.type);
+      }
+      return {
+        ...current,
+        session: { ...current.session, stopShortcutUnavailable: event.unavailable },
+      };
     }
 
     case 'STOP_SESSION': {

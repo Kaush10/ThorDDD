@@ -1,4 +1,4 @@
-import { app, BrowserWindow } from 'electron';
+import { app, BrowserWindow, globalShortcut } from 'electron';
 import { resolve } from 'node:path';
 import assert from 'node:assert/strict';
 import {
@@ -7,6 +7,9 @@ import {
   FakeClock,
   InMemoryFileSystem,
   LogBuffer,
+  SHORTCUT_HINT,
+  SHORTCUT_KEYS,
+  shortcutLabel,
   ThorEngine,
 } from '../src/core';
 import { commands } from '../src/main/commands';
@@ -378,6 +381,71 @@ async function smoke() {
   attached = [second];
   await engine.pollDevicesOnce();
 
+  // Record a new stop shortcut with real key presses, which stay on the one button.
+  await click('General');
+  await board('settings-general');
+  const stopKeys = () => engine.getSettings().general.globalStopShortcut;
+  const recorder = "document.querySelector('.shortcut')";
+  const line = `${recorder}.closest('div:has(> div [role=status])').querySelector('[role=status]')`;
+  const idle = () => waitFor(`${recorder}.textContent.includes('Change')`);
+  const press = (keyCode: string, ...modifiers: ('control' | 'alt' | 'shift')[]) => {
+    page.sendInputEvent({ type: 'keyDown', keyCode, modifiers });
+    page.sendInputEvent({ type: 'keyUp', keyCode, modifiers });
+  };
+  const startRecording = async () => {
+    await run(`${recorder}.querySelector('button:last-of-type').focus()`);
+    press('Space');
+    await waitFor(`${recorder}.textContent==='Press keys…Cancel'`);
+    assert.equal(await run(`${line}.textContent`), SHORTCUT_HINT);
+  };
+  page.focus();
+  await startRecording();
+  press('Q');
+  await waitFor(`${line}.textContent.startsWith('Add Ctrl or Alt')`);
+  press('F4', 'alt');
+  await waitFor(`${line}.textContent.startsWith('Windows already uses Alt+F4')`);
+  assert.equal(await run(`${line}.className`), 'warn');
+  press('Escape');
+  await idle();
+  assert.equal(await focused(), 'Change emergency stop shortcut');
+  assert.equal(stopKeys(), 'CommandOrControl+Shift+Q');
+  // Moving the focus away cancels, by keyboard or by clicking something else.
+  await startRecording();
+  press('Tab');
+  await idle();
+  await startRecording();
+  await click('Cancel');
+  await idle();
+  // Releasing Space after a capture must not press the button again.
+  await startRecording();
+  press('Space', 'control');
+  await waitFor(`${recorder}.textContent==='CtrlSpaceResetChange'`);
+  await afterPaint();
+  assert.equal(await run(`${recorder}.textContent`), 'CtrlSpaceResetChange');
+  await startRecording();
+  press('F9', 'control', 'alt');
+  await waitFor(`${recorder}.textContent==='CtrlAltF9ResetChange'`);
+  assert.equal(stopKeys(), 'CommandOrControl+Alt+F9');
+  assert.equal(await focused(), 'Change emergency stop shortcut');
+  // A tray start ends the recording, and the lock ignores keys until the session is over.
+  await startRecording();
+  await engine.startDock();
+  await waitFor(`${line}.textContent==='Locked until the session ends'`);
+  assert.equal(await run(`${recorder}.querySelectorAll('button:disabled').length`), 2);
+  press('F8', 'control');
+  await engine.stopSession();
+  await waitFor(`${recorder}.querySelectorAll('button:disabled').length===0`);
+  assert.equal(await run(`${recorder}.textContent`), 'CtrlAltF9ResetChange');
+  assert.equal(stopKeys(), 'CommandOrControl+Alt+F9');
+  await click('Reset');
+  await waitFor(`${recorder}.textContent==='CtrlShiftQChange'`);
+  assert.equal(stopKeys(), 'CommandOrControl+Shift+Q');
+  assert.equal(await focused(), 'Change emergency stop shortcut');
+  // Electron can parse every key the recorder accepts. This only asks, and registers nothing.
+  assert.throws(() => globalShortcut.isRegistered('Ctrl+Nonsense'));
+  for (const key of SHORTCUT_KEYS)
+    assert.equal(globalShortcut.isRegistered(shortcutLabel(`CommandOrControl+Alt+Shift+${key}`)), false);
+
   // A number out of range becomes the closest allowed one.
   await click('Video & Audio');
   await board('settings-video');
@@ -585,7 +653,7 @@ async function smoke() {
   }
   await engine.shutdown();
   console.log(
-    'Sandboxed Electron smoke & stress gauntlet passed: onboarding, preset, dock, device choice, device nicknames and presets, session history, log flood, poll storm, hot-plug churn, hidden demo cycle, teardown, diagnostics. No renderer errors.',
+    'Sandboxed Electron smoke & stress gauntlet passed: onboarding, preset, dock, device choice, device nicknames and presets, stop shortcut, session history, log flood, poll storm, hot-plug churn, hidden demo cycle, teardown, diagnostics. No renderer errors.',
   );
 }
 app.on('window-all-closed', () => {});
