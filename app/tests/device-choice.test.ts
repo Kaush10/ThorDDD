@@ -11,7 +11,7 @@ import {
   type EngineSnapshot,
 } from '../src/core';
 import { Companion } from '../src/renderer/Companion';
-import { companionBoard, fixture } from '../src/renderer/model';
+import { companionBoard, editableDevices, fixture } from '../src/renderer/model';
 
 const A = 'THOR-A';
 const B = 'THOR-B';
@@ -47,9 +47,10 @@ async function launch(...attached: string[]) {
   return { engine, usb, target, runner };
 }
 
-function companion(snapshot: EngineSnapshot) {
+function companion(snapshot: EngineSnapshot, settings = createDefaultSettings()) {
   const ui = {
-    ...fixture('ready', 'light', createDefaultSettings()),
+    ...fixture('ready', 'light', settings),
+    settings,
     snapshot,
     isDemoMode: false,
     board: companionBoard(snapshot),
@@ -90,15 +91,41 @@ describe('choosing between connected devices', () => {
     expect(target()).toBe(A);
   });
 
-  it('locks a pending restore to its own device when the other two are ready', async () => {
+  it('keeps the unplugged target separate from the two devices still connected', async () => {
     const { engine, usb, runner } = await launch(A, B, 'THOR-C');
+    await engine.updateDevice(A, { nickname: 'Living Room Thor' });
     await engine.startDock();
     usb.attached = [B, 'THOR-C'];
     runner.onExecOnce(
       (c) => c.args.includes('size'),
       () => ({ exitCode: 1, stderr: 'device offline' }),
     );
+    let report!: Promise<string>;
+    let unplugged = engine.getSnapshot();
+    const off = engine.onStateChange((s) => {
+      if (s.state !== 'CleaningUp') return;
+      off();
+      unplugged = s;
+      report = engine.formatDiagnostics({
+        appVersion: 'test',
+        platform: 'win32',
+        release: '10',
+        arch: 'x64',
+        hostname: '',
+        usernames: [],
+      });
+    });
     await engine.pollDevicesOnce();
+    expect(editableDevices(unplugged, engine.getSettings().devices)).toMatchObject([
+      { serial: B, connected: true },
+      { serial: 'THOR-C', connected: true },
+      { serial: A, connected: false },
+    ]);
+    expect(companion(unplugged, engine.getSettings())).toContain('Living Room Thor disconnected');
+    const text = await report;
+    expect(JSON.parse(text).devices).toHaveLength(2);
+    expect(text).not.toContain(A);
+
     const cleanup = engine.emergencyRestore();
     const locked = engine.getSnapshot();
     expect(locked).toMatchObject({ state: 'CleaningUp', deviceSerial: A });

@@ -4,7 +4,7 @@ import { Button, PrefRow, Status, Surface, Toggle, ValueControl } from './kit';
 import { ThorPlate } from './ThorPlate';
 import { Checklist, HealthStrip } from './Screens';
 import { codecLabel, currentPreset, presetChoices, savedDevice } from '../core/presets';
-import { dockChoice } from '../core/devices';
+import { currentDeviceName, dockChoice } from '../core/devices';
 import { checkDevice, checkReadiness } from '../core/readiness';
 import {
   recoveryBannerKey,
@@ -183,6 +183,8 @@ export function Companion({ ui }: { ui: UI }) {
                         </label>
                       ))}
                     </div>
+                  ) : s.state === 'CleaningUp' && s.reason === 'usb-disconnected' ? (
+                    <p>{currentDeviceName(s, devices)} disconnected.</p>
                   ) : running ? (
                     <p>Keep your Ayn Thor connected.</p>
                   ) : ready ? (

@@ -365,7 +365,8 @@ export type EngineSnapshot =
       toolHealth: ToolHealthReport;
       reason: CleanupReason;
       deviceSerial?: string;
-      /** After a session, only the device it ran on. A session does not track the others. */
+      /** Retain the session name separately when the USB poll loses the device. */
+      disconnectedDevice?: DeviceInfo;
       devices: DeviceInfo[];
       step: string;
     }

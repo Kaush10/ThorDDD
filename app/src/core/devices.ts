@@ -27,7 +27,9 @@ export function currentDeviceName(snapshot: EngineSnapshot, saved: SavedDevices)
     case 'CleaningUp': {
       const { deviceSerial, devices } = snapshot;
       if (!deviceSerial) return null;
-      const device = devices.find((d) => d.serial === deviceSerial && d.status === 'device');
+      const device =
+        snapshot.disconnectedDevice ??
+        devices.find((d) => d.serial === deviceSerial && d.status === 'device');
       return device ? deviceName(device, saved) : nicknameOf(deviceSerial, saved);
     }
     default:
