@@ -29,12 +29,16 @@ const options = {
 app.commandLine.appendSwitch('disable-lcd-text');
 const capturing = app.commandLine.hasSwitch('capture-demo');
 const testing = app.commandLine.hasSwitch('self-test');
-if (capturing || testing) app.on('window-all-closed', () => {});
+if (capturing || testing) {
+  app.on('window-all-closed', () => {});
+  app.commandLine.appendSwitch('mute-audio');
+  // These windows close as soon as they are checked, which can cut off a GPU context mid-start.
+  app.disableHardwareAcceleration();
+}
 if (capturing) {
   app.commandLine.appendSwitch('force-device-scale-factor', '2');
   // Captures are the static spec frame, so the live halo must not be mid-pulse.
   app.commandLine.appendSwitch('force-prefers-reduced-motion');
-  app.disableHardwareAcceleration();
 }
 const theme = () => (nativeTheme.shouldUseDarkColors ? 'dark' : 'light');
 const canvas = () => (nativeTheme.shouldUseDarkColors ? '#141416' : '#F5F5F7');
@@ -178,14 +182,16 @@ async function live() {
     offState();
     offLogs();
     offSettings();
+    // Restoring the Thor can take seconds, and this window can no longer show or accept anything.
+    win.destroy();
   };
-  connectRenderer(engine, win, () => closing);
+  connectRenderer(engine, win);
   dispose = companion(engine, assets, open, () => app.quit());
   win.once('ready-to-show', open);
   await win.loadFile(renderer);
 }
 
-function connectRenderer(engine: ThorEngine, win: BrowserWindow, closing: () => boolean) {
+function connectRenderer(engine: ThorEngine, win: BrowserWindow) {
   const handlers = commands(engine, {
     version: app.getVersion(),
     theme,
@@ -210,7 +216,7 @@ function connectRenderer(engine: ThorEngine, win: BrowserWindow, closing: () => 
     },
     help: () => shell.openExternal('https://developer.android.com/studio/debug/dev-options#enable'),
   });
-  return registerIPC(win, renderer, handlers, closing);
+  registerIPC(win, renderer, handlers);
 }
 
 app
@@ -219,18 +225,22 @@ app
     if (testing) {
       const checks = await selfTest(options, resources, assets, async (engine) => {
         const win = createWindow();
-        const disconnect = connectRenderer(engine, win, () => false);
+        connectRenderer(engine, win);
         try {
           await win.loadFile(renderer);
           return await win.webContents.executeJavaScript(`(async () => {
             for (let i = 0; i < 100; i++) {
-              if (document.querySelector('[data-board="onboarding-1"] h1')) return true;
+              if (document.querySelector('[data-board="onboarding-1"] h1')) {
+                // Keep requests in flight, so every run closes the window in the middle of some.
+                const ask = () => window.thorddd.getInitialState().then(ask);
+                for (let n = 0; n < 50; n++) ask();
+                return true;
+              }
               await new Promise(resolve => setTimeout(resolve, 50));
             }
             return false;
           })()`);
         } finally {
-          disconnect();
           win.destroy();
         }
       });

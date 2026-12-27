@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { checkReadiness, type ReadinessCheck } from '../core/readiness';
 import type { ActiveSessionContext } from '../core/types';
 import { AppIcon, Button, PrefRow, Segmented, Status, Surface } from './kit';
@@ -153,10 +153,34 @@ export function Checklist({
 export function Diagnostics({ ui }: { ui: UI }) {
   const { snapshot, recentLogs, isDemoMode } = ui;
   const [filter, setFilter] = useState('All');
+  const [copied, setCopied] = useState(false);
+  const [restored, setRestored] = useState<boolean | null>(null);
+  const log = useRef<HTMLDivElement>(null);
+  const following = useRef(true);
   const displayId = snapshot.state === 'ActiveSession' ? snapshot.session.bottomDisplayId : 4;
   const entries = recentLogs.filter(
     (e) => filter === 'All' || e.level === (filter === 'Warnings' ? 'warn' : 'error'),
   );
+  // The newest line is the one worth seeing, unless the user has scrolled up to read.
+  useLayoutEffect(() => {
+    if (following.current && log.current) log.current.scrollTop = log.current.scrollHeight;
+  });
+  useEffect(() => {
+    if (!copied) return;
+    const id = setTimeout(() => setCopied(false), 2000);
+    return () => clearTimeout(id);
+  }, [copied]);
+  const copy = async () => {
+    if (isDemoMode)
+      await navigator.clipboard?.writeText(recentLogs.map((e) => e.message).join('\n'));
+    else await window.thorddd.copyDiagnostics();
+    setCopied(true);
+  };
+  const restoring = snapshot.state === 'CleaningUp';
+  const restore = async () => {
+    setRestored(null);
+    setRestored(isDemoMode || (await window.thorddd.emergencyRestore().catch(() => false)));
+  };
   return (
     <main>
       <section className="column groups" style={{ width: 356, flexShrink: 0 }}>
@@ -179,18 +203,27 @@ export function Diagnostics({ ui }: { ui: UI }) {
         <h2>Emergency recovery</h2>
         <Surface padding={16} gap={14}>
           <div className="column secondary" style={{ gap: 3, lineHeight: '17px' }}>
-            <strong>Stuck resolution or screen won’t sleep?</strong>Resets Display {displayId} size
-            and density, turns off stay-awake, and closes both streams.
+            <strong>Stuck resolution or screen won’t sleep?</strong>
+            {restored === false
+              ? 'ThorDDD couldn’t reset the display. Connect and unlock your Ayn Thor, then try again.'
+              : `Resets Display ${displayId} size and density, turns off stay-awake, and closes both streams.`}
           </div>
-          <div className="row">
+          <div className="row" style={{ justifyContent: 'space-between' }}>
             <Button
               label="Restore Thor Display Defaults"
               variant="secondary"
               size="regular"
-              onClick={() => {
-                if (!isDemoMode) safeCall(() => window.thorddd?.emergencyRestore());
-              }}
+              disabled={restoring}
+              onClick={() => safeCall(restore)}
             />
+            {restoring ? (
+              <Status label="Restoring…" tone="accent" live />
+            ) : restored !== null ? (
+              <Status
+                label={restored ? 'Restored' : 'Not restored'}
+                tone={restored ? 'green' : 'amber'}
+              />
+            ) : null}
           </div>
         </Surface>
       </section>
@@ -199,29 +232,32 @@ export function Diagnostics({ ui }: { ui: UI }) {
         <Surface style={{ flexGrow: 1, minHeight: 0 }}>
           <div className="row toolbar">
             <Segmented
+              name="Show"
               options={['All', 'Warnings', 'Errors']}
               value={filter}
-              onChange={setFilter}
-            />
-            <Button
-              label="Copy Diagnostics"
-              variant="secondary"
-              size="regular"
-              onClick={() => {
-                if (isDemoMode) {
-                  const clipboard = globalThis.navigator?.clipboard;
-                  if (clipboard && typeof clipboard.writeText === 'function') {
-                    safeCall(() =>
-                      clipboard.writeText(recentLogs.map((e) => e.message).join('\n')),
-                    );
-                  }
-                } else {
-                  safeCall(() => window.thorddd?.copyDiagnostics());
-                }
+              onChange={(value) => {
+                following.current = true;
+                setFilter(value);
               }}
             />
+            <Button
+              label={copied ? 'Copied' : 'Copy Diagnostics'}
+              variant="secondary"
+              size="regular"
+              minWidth={128}
+              onClick={() => safeCall(copy)}
+            />
           </div>
-          <div className="column logs">
+          <div
+            ref={log}
+            className="column logs"
+            onScroll={({ currentTarget: el }) => {
+              following.current = el.scrollHeight - el.scrollTop - el.clientHeight < 18;
+            }}
+          >
+            {entries.length === 0 && (
+              <p>{filter === 'All' ? 'Nothing logged yet.' : `No ${filter.toLowerCase()}.`}</p>
+            )}
             {entries.map((e) => (
               <div className={e.level} key={e.id}>
                 <span>

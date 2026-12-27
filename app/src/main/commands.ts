@@ -96,6 +96,7 @@ export function commands(
     },
     async emergencyRestore() {
       await engine.emergencyRestore();
+      return engine.getLastRecoveryNotice()?.kind === 'emergency-restored';
     },
     async pollDevicesOnce() {
       await engine.pollDevicesOnce();

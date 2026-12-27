@@ -123,6 +123,8 @@ export function Button({
   disabled = false,
   minWidth = 0,
   leading,
+  name,
+  autoFocus,
   onClick,
   style,
 }: {
@@ -132,6 +134,9 @@ export function Button({
   disabled?: boolean;
   minWidth?: number;
   leading?: React.ReactNode;
+  /** The accessible name, when the label alone does not say what the button acts on. */
+  name?: string;
+  autoFocus?: boolean;
 } & { onClick: () => void; style?: React.CSSProperties }) {
   const dark = useContext(Theme) === 'dark';
   const c = {
@@ -162,6 +167,8 @@ export function Button({
   };
   return (
     <button
+      aria-label={name}
+      autoFocus={autoFocus}
       disabled={disabled}
       onClick={onClick}
       style={{
@@ -173,10 +180,11 @@ export function Button({
         boxSizing: 'border-box',
         height: textOnly ? 'auto' : large ? 38 : 30,
         minWidth: minWidth || undefined,
-        paddingLeft: textOnly ? 0 : large ? 20 : 12,
-        paddingRight: textOnly ? 0 : large ? 20 : 12,
+        paddingInline: textOnly ? 0 : large ? 20 : 12,
+        // A taller target to click that takes no more room in the layout.
+        ...(textOnly && { paddingBlock: 4, marginBlock: -4, outlineOffset: 3 }),
         borderRadius: 'var(--radius-button)',
-        opacity: disabled ? 0.4 : 1,
+        opacity: disabled ? 0.4 : undefined,
         ...fills[variant],
         ...style,
       }}
@@ -245,7 +253,7 @@ export function Toggle({
         boxSizing: 'border-box',
         borderRadius: 'var(--radius-pill)',
         background: track,
-        opacity: disabled ? 0.4 : 1,
+        opacity: disabled ? 0.4 : undefined,
         ...style,
       }}
     >
@@ -267,6 +275,7 @@ export function Segmented({
   value = 'Companion',
   stretch = false,
   segmentWidth = 0,
+  name,
   onChange,
   disabled,
   style,
@@ -275,6 +284,7 @@ export function Segmented({
   value?: string;
   stretch?: boolean;
   segmentWidth?: number;
+  name: string;
 } & { onChange: (value: string) => void; disabled?: boolean; style?: React.CSSProperties }) {
   const dark = useContext(Theme) === 'dark';
   const c = {
@@ -285,6 +295,8 @@ export function Segmented({
   };
   return (
     <div
+      role="group"
+      aria-label={name}
       style={{
         display: 'flex',
         alignItems: 'center',
@@ -392,7 +404,13 @@ export function TitleBar({
       </div>
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', flexGrow: 1 }}>
         {section !== 'onboarding' && (
-          <Segmented disabled={disabled} onChange={onChange} value={section} segmentWidth={104} />
+          <Segmented
+            name="View"
+            disabled={disabled}
+            onChange={onChange}
+            value={section}
+            segmentWidth={104}
+          />
         )}
       </div>
       <div style={{ display: 'flex', alignItems: 'center', width: 138, height: 44, flexShrink: 0 }} />

@@ -1,3 +1,4 @@
+import { EventEmitter } from 'node:events';
 import fsPromises from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -296,7 +297,7 @@ describe('Core I/O, Parsers, Journal, LogBuffer, IPC & Self-Test Hardening', () 
     expect(infLogs.getEntries()).toHaveLength(1);
   });
 
-  it('registerIPC guards destroyed window/webContents and returns an idempotent unregister disposer', async () => {
+  it('registerIPC keeps its handlers until the page is destroyed, not only until the window closes', async () => {
     vi.resetModules();
     const registered = new Map<string, (event: unknown, ...args: unknown[]) => unknown>();
     const handle = vi.fn((channel: string, fn: (event: unknown, ...args: unknown[]) => unknown) => {
@@ -328,20 +329,20 @@ describe('Core I/O, Parsers, Journal, LogBuffer, IPC & Self-Test Hardening', () 
         return mainFrame;
       });
 
-      const mockWin = {
+      const page = new EventEmitter();
+      const mockWin = Object.assign(new EventEmitter(), {
         isDestroyed: () => winDestroyed,
-        webContents: {
-          isDestroyed: () => wcDestroyed,
-          get mainFrame() {
-            return mainFrameGetter();
-          },
-        },
-      } as unknown as BrowserWindow;
+        webContents: Object.defineProperty(
+          Object.assign(page, { isDestroyed: () => wcDestroyed }),
+          'mainFrame',
+          { get: mainFrameGetter },
+        ),
+      }) as unknown as BrowserWindow;
 
       const ping = vi.fn((value: string) => `pong:${value}`);
       const handlers = { ping } as unknown as Commands;
 
-      const dispose = registerIPC(mockWin, rendererPath, handlers, () => false);
+      registerIPC(mockWin, rendererPath, handlers);
       const handler = registered.get('thor:ping');
       expect(handler).toBeDefined();
 
@@ -353,10 +354,15 @@ describe('Core I/O, Parsers, Journal, LogBuffer, IPC & Self-Test Hardening', () 
       expect(() => handler!({ senderFrame: mainFrame }, 'ok')).toThrow('Invalid request');
       mainFrame.url = rendererUrl;
 
-      // Destroyed BrowserWindow throws 'Invalid request' without touching mainFrame
+      // win.destroy() emits 'closed' while the page can still send. That request is dropped quietly:
+      // a missing handler or a throw would each print an error in the main process.
       mainFrameGetter.mockClear();
+      ping.mockClear();
       winDestroyed = true;
-      expect(() => handler!({ senderFrame: mainFrame }, 'ok')).toThrow('Invalid request');
+      (mockWin as unknown as EventEmitter).emit('closed');
+      expect(registered.has('thor:ping')).toBe(true);
+      expect(handler!({ senderFrame: mainFrame }, 'ok')).toBeUndefined();
+      expect(ping).not.toHaveBeenCalled();
       expect(mainFrameGetter).not.toHaveBeenCalled();
 
       // Destroyed webContents throws 'Invalid request' without touching mainFrame
@@ -365,17 +371,9 @@ describe('Core I/O, Parsers, Journal, LogBuffer, IPC & Self-Test Hardening', () 
       expect(() => handler!({ senderFrame: mainFrame }, 'ok')).toThrow('Invalid request');
       expect(mainFrameGetter).not.toHaveBeenCalled();
 
-      // Disposer unregisters handlers idempotently and allows re-registration
-      dispose();
-      dispose();
+      page.emit('destroyed');
       expect(removeHandler).toHaveBeenCalledTimes(1);
-      expect(removeHandler).toHaveBeenCalledWith('thor:ping');
       expect(registered.size).toBe(0);
-
-      wcDestroyed = false;
-      const disposeAgain = registerIPC(mockWin, rendererPath, handlers, () => false);
-      expect(registered.has('thor:ping')).toBe(true);
-      disposeAgain();
     } finally {
       vi.doUnmock('electron');
       vi.resetModules();

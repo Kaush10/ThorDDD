@@ -95,9 +95,10 @@ async function smoke() {
       return base.selectDevice(serial);
     },
   };
-  registerIPC(win, renderer, handlers, () => false);
+  registerIPC(win, renderer, handlers);
   engine.onStateChange((s) => page.send('thor:onStateChange', s));
   engine.onSettingsChange((s) => page.send('thor:onSettingsChange', s));
+  engine.onLogsAppend((logs) => page.send('thor:onLogsAppend', logs));
   await win.loadFile(renderer);
   const run = (script: string) => page.executeJavaScript(script);
   const waitFor = (expr: string) =>
@@ -107,7 +108,10 @@ async function smoke() {
   const board = (name: string) => waitFor(`document.querySelector('[data-board="${name}"]')`);
   const click = (name: string) =>
     run(`[...document.querySelectorAll('button')].find(b=>b.textContent==='${name}').click()`);
-  assert.equal(await run("typeof require + ':' + typeof window.thorddd.invoke"), 'undefined:undefined');
+  assert.equal(
+    await run("typeof require + ':' + typeof window.thorddd.invoke"),
+    'undefined:undefined',
+  );
   await board('onboarding-1');
   await click('Get Started');
   await board('onboarding-2');
@@ -207,16 +211,67 @@ async function smoke() {
   await click('End Session');
   await board('ready');
 
+  // A profile row swaps its buttons in place, so focus follows into the confirmation and back out.
+  const focused = () =>
+    run("document.activeElement.getAttribute('aria-label')||document.activeElement.textContent");
+  await click('Preferences');
+  await click('Profiles');
+  await board('settings-profiles');
+  await engine.saveProfile('Couch');
+  await waitFor("[...document.querySelectorAll('button')].some(b=>b.textContent==='Delete')");
+  await click('Delete');
+  assert.equal(await focused(), 'Cancel');
+  await click('Cancel');
+  assert.equal(await focused(), 'Delete Couch');
+  await click('Rename');
+  assert.equal(await focused(), 'New name for Couch');
+  await click('Cancel');
+  assert.equal(await focused(), 'Rename Couch');
+
+  // A number out of range becomes the closest allowed one.
+  await click('Video & Audio');
+  await board('settings-video');
+  const bitrate = `document.querySelector('input[aria-label="Top screen bitrate, Mbps"]')`;
+  await run(`${bitrate}.focus();${bitrate}.value='999';${bitrate}.blur()`);
+  await waitFor(`${bitrate}.value==='150'`);
+  assert.equal(engine.getSettings().stream.topBitrateMbps, 150);
+
+  // One more session, so the log is longer than its panel.
+  await click('Companion');
+  await click('Start Dual-Screen');
+  await board('active');
+  await click('End Session');
+  await board('ready');
   await click('Diagnostics');
   await board('diagnostics');
+  const log = "document.querySelector('.logs')";
+  assert.ok(await run(`${log}.scrollHeight>${log}.clientHeight`), 'The log should overflow');
+  assert.ok(
+    await run(`${log}.scrollHeight-${log}.scrollTop-${log}.clientHeight<2`),
+    'The log should open at its newest line',
+  );
+  await click('Errors');
+  await waitFor(`${log}.textContent==='No errors.'`);
   await click('Copy Diagnostics');
-  await waitFor("document.querySelector('.logs')");
+  await waitFor("[...document.querySelectorAll('button')].some(b=>b.textContent==='Copied')");
+
+  // Emergency Restore reports what the Thor answered, not that the button was pressed.
+  const outcome = "document.querySelector('[role=status]')?.textContent";
+  await click('Restore Thor Display Defaults');
+  await waitFor(`${outcome}==='Restored'`);
+  attached = [];
+  runner.onExecOnce(
+    (c) => c.args.includes('wm'),
+    () => ({ exitCode: 1, stderr: "error: device 'THOR-02B7C4' not found" }),
+  );
+  await click('Restore Thor Display Defaults');
+  await waitFor(`${outcome}==='Not restored'`);
   await run('window.thorddd.getInitialState()');
   assert.ok(copied);
   assert.deepEqual(errors, []);
   await engine.shutdown();
   console.log(
-    'Sandboxed Electron smoke passed: onboarding, preset, dock, device choice, teardown, diagnostics. No renderer errors.',
+    'Sandboxed Electron smoke passed: onboarding, preset, dock, device choice, teardown, profiles, restore, diagnostics. No renderer errors.',
   );
 }
 app.disableHardwareAcceleration();
