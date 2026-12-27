@@ -3,10 +3,9 @@ import { elapsed } from '../shared';
 import { Button, PrefRow, Status, Surface, Toggle, ValueControl } from './kit';
 import { ThorPlate } from './ThorPlate';
 import { Checklist, HealthStrip } from './Screens';
-import { presetChoices } from '../core/presets';
+import { codecLabel, presetChoices } from '../core/presets';
 import { checkDevice, checkReadiness } from '../core/readiness';
 import {
-  codecLabel,
   dockChoice,
   recoveryBannerKey,
   resolution,

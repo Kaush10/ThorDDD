@@ -203,7 +203,7 @@ function connectRenderer(engine: ThorEngine, win: BrowserWindow) {
     saveReport: async (text) => {
       const day = new Date().toISOString().slice(0, 10);
       const { canceled, filePath } = await dialog.showSaveDialog(win, {
-        title: 'Export Diagnostics',
+        title: 'Save Diagnostics',
         defaultPath: join(app.getPath('documents'), `thorddd-diagnostics-${day}.json`),
         filters: [{ name: 'JSON', extensions: ['json'] }],
       });

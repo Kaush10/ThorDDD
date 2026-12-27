@@ -214,6 +214,49 @@ describe('diagnostics report', () => {
     ]);
   });
 
+  it('says which bundled files passed SHA-256, which preset is active, and what it left out', () => {
+    const input = reportInput();
+    const file = { path: `C:\\Users\\Jordan Vale\\bin`, category: 'dll', required: true, sizeBytes: 9 } as const;
+    input.toolHealth = {
+      ok: false,
+      paths: { binDir: '', adbPath: '', scrcpyPath: '', scrcpyServerPath: '', virtualDesktopPath: '' },
+      virtualDesktopAvailable: false,
+      missingRequired: ['SDL3.dll'],
+      corruptFiles: ['adb.exe'],
+      warnings: [],
+      files: [
+        { ...file, filename: 'adb.exe', exists: true, sha256Match: false },
+        { ...file, filename: 'scrcpy.exe', exists: true, sha256Match: true },
+        { ...file, filename: 'SDL3.dll', exists: false },
+        { ...file, filename: 'LICENSE.txt', exists: true },
+      ],
+    };
+    const [line] = input.logs;
+    input.logs = Array.from({ length: 1000 }, (_, i) => ({ ...line!, message: `line ${i}` }));
+
+    const text = formatDiagnostics(input);
+    expect(text).not.toMatch(/jordan/i);
+    const report = JSON.parse(text);
+    expect(report.tools).toMatchObject({
+      sha256Verified: '1 of 4',
+      files: {
+        'adb.exe': 'mismatch',
+        'scrcpy.exe': 'match',
+        'SDL3.dll': 'missing',
+        'LICENSE.txt': 'not checked',
+      },
+    });
+    expect(report.preset).toBe('Saved profile: Top 99 Mbps, bottom 48 Mbps, H.264 at 120 Hz');
+    expect(report.earlierLogLines).toBe(800);
+    expect(report.logs).toHaveLength(200);
+    expect(report.logs.at(-1)).toContain('line 999');
+    // GitHub refuses a comment longer than this, and that is where a copied report goes.
+    expect(text.length).toBeLessThan(65_536);
+
+    input.settings = createDefaultSettings();
+    expect(JSON.parse(formatDiagnostics(input)).preset).toMatch(/^Maximum 99M: /);
+  });
+
   it('collects engine state, the journal on disk and logs, and hides a phone that was unplugged', async () => {
     const fs = new InMemoryFileSystem();
     fs.seedValidToolBinDir('bin');

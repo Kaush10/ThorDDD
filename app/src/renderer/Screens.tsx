@@ -187,7 +187,7 @@ export function Diagnostics({ ui }: { ui: UI }) {
     () => ui.recentLogs,
   );
   const [filter, setFilter] = useState('All');
-  const [copied, setCopied] = useState(false);
+  const [reported, setReported] = useState('');
   const [restored, setRestored] = useState<boolean | null>(null);
   const [windowStart, setWindowStart] = useState<number | null>(null);
   const log = useRef<HTMLDivElement>(null);
@@ -212,15 +212,26 @@ export function Diagnostics({ ui }: { ui: UI }) {
     if (following.current && log.current) log.current.scrollTop = log.current.scrollHeight;
   }, [entries]);
   useEffect(() => {
-    if (!copied) return;
-    const id = setTimeout(() => setCopied(false), 2000);
+    if (!reported) return;
+    const id = setTimeout(() => setReported(''), 6000);
     return () => clearTimeout(id);
-  }, [copied]);
+  }, [reported]);
   const copy = async () => {
-    if (isDemoMode)
-      await navigator.clipboard?.writeText(recentLogs.map((e) => e.message).join('\n'));
-    else await window.thorddd.copyDiagnostics();
-    setCopied(true);
+    try {
+      if (!isDemoMode) await window.thorddd.copyDiagnostics();
+      setReported('Copied to the clipboard');
+    } catch {
+      setReported('Couldn’t copy. Try again.');
+    }
+  };
+  const save = async () => {
+    if (isDemoMode) return;
+    try {
+      const file = await window.thorddd.exportDiagnostics();
+      if (file) setReported(`Saved ${file}`);
+    } catch {
+      setReported('Couldn’t save. Try another folder.');
+    }
   };
   const restoring = snapshot.state === 'CleaningUp';
   const restore = async () => {
@@ -287,13 +298,6 @@ export function Diagnostics({ ui }: { ui: UI }) {
                 setFilter(value);
               }}
             />
-            <Button
-              label={copied ? 'Copied' : 'Copy Diagnostics'}
-              variant="secondary"
-              size="regular"
-              minWidth={128}
-              onClick={() => safeCall(copy)}
-            />
           </div>
           <div
             ref={log}
@@ -322,6 +326,30 @@ export function Diagnostics({ ui }: { ui: UI }) {
             ))}
             {bottomPad > 0 && <div aria-hidden="true" style={{ height: bottomPad, flexShrink: 0 }} />}
           </div>
+        </Surface>
+        <Surface>
+          <PrefRow
+            label="Diagnostics report"
+            subtitle={<span role="status">{reported || 'Serials, names and addresses removed'}</span>}
+            trailing={
+              <>
+                <Button
+                  label="Copy"
+                  name="Copy Diagnostics"
+                  variant="secondary"
+                  size="regular"
+                  onClick={() => void copy()}
+                />
+                <Button
+                  label="Save…"
+                  name="Save Diagnostics…"
+                  variant="secondary"
+                  size="regular"
+                  onClick={() => void save()}
+                />
+              </>
+            }
+          />
         </Surface>
       </section>
     </main>

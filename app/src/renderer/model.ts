@@ -4,9 +4,9 @@ import type {
   AudioCodec,
   DeviceInfo,
   EngineSnapshot,
+  EngineStateName,
   LogEntry,
   PresetId,
-  PresetStream,
   ProfileId,
   SessionJournal,
   ThemePreference,
@@ -23,6 +23,7 @@ import {
   QUALITY_PRESETS,
   resolvePresetLabel,
 } from '../core/presets';
+import { locksSettings } from '../core/state-machine';
 import type { Board, Bridge, Patch } from '../shared';
 
 export const audio = { raw: 'Raw PCM', opus: 'Opus', aac: 'AAC', flac: 'FLAC', none: 'Off' };
@@ -31,12 +32,12 @@ export const presetId = (name: string, profiles: readonly UserProfile[] = []): P
   presetChoices(profiles).find((p) => p.label === name)?.id ?? 'balanced';
 export { resolvePresetLabel };
 
-export const codecLabel = ({ videoCodec }: Pick<PresetStream, 'videoCodec'>) =>
-  videoCodec === 'h264' ? 'H.264' : 'H.265';
-
-export function describeStream(stream: PresetStream): string {
-  const { topBitrateMbps, bottomBitrateMbps, operatingRateFps } = stream;
-  return `Top ${topBitrateMbps} Mbps, bottom ${bottomBitrateMbps} Mbps, ${codecLabel(stream)} at ${operatingRateFps} Hz`;
+/** When an edit on this Preferences pane takes effect. */
+export function settingsTiming(pane: Board, state: EngineStateName): string {
+  if (pane === 'settings-general') return 'Changes apply right away.';
+  return locksSettings(state)
+    ? 'Locked until the session ends.'
+    : 'Changes apply the next time you dock.';
 }
 
 export function describeArrangement(

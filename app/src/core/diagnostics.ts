@@ -1,9 +1,11 @@
+import { describeStream, QUALITY_PRESETS } from './presets';
 import type {
   DeviceInfo,
   EngineSnapshot,
   LogEntry,
   SessionJournal,
   ThorSettings,
+  ToolFileCheck,
   ToolHealthReport,
   WindowsMonitorInfo,
 } from './types';
@@ -165,10 +167,20 @@ function describeState(snapshot: EngineSnapshot) {
   }
 }
 
-/** One report for both Copy and Export. The same input always gives the same text. */
+/** Keeps a pasted report well under GitHub's 65,536-character limit for one comment. */
+const LOG_TAIL = 200;
+
+function checksum({ exists, sha256Match }: ToolFileCheck): string {
+  if (!exists) return 'missing';
+  if (sha256Match === undefined) return 'not checked';
+  return sha256Match ? 'match' : 'mismatch';
+}
+
+/** One report for both Copy and Save. The same input always gives the same text. */
 export function formatDiagnostics(input: DiagnosticsInput): string {
   const { host, settings, monitors, journal, toolHealth } = input;
   const devices = devicesIn(input.snapshot);
+  const builtIn = QUALITY_PRESETS.find(({ id }) => id === settings.preset);
   // Windows monitor IDs identify this PC, so the report numbers them.
   const monitorRef = (id: string | null) => {
     const index = monitors.findIndex((m) => m.id === id);
@@ -187,8 +199,12 @@ export function formatDiagnostics(input: DiagnosticsInput): string {
     generatedAt: input.generatedAt,
     app: { version: host.appVersion, os: `${host.platform} ${host.release}`, arch: host.arch },
     state: describeState(input.snapshot),
+    // A profile's name is the user's own words, so the report leaves it out.
+    preset: `${builtIn?.label ?? 'Saved profile'}: ${describeStream(settings.stream)}`,
     tools: toolHealth && {
       ok: toolHealth.ok,
+      sha256Verified: `${toolHealth.files.filter((f) => f.sha256Match).length} of ${toolHealth.files.length}`,
+      files: Object.fromEntries(toolHealth.files.map((f) => [f.filename, checksum(f)])),
       virtualDesktopAvailable: toolHealth.virtualDesktopAvailable,
       missingRequired: toolHealth.missingRequired,
       corruptFiles: toolHealth.corruptFiles,
@@ -218,7 +234,8 @@ export function formatDiagnostics(input: DiagnosticsInput): string {
       })),
     },
     journal,
-    logs: input.logs.map(
+    earlierLogLines: Math.max(0, input.logs.length - LOG_TAIL),
+    logs: input.logs.slice(-LOG_TAIL).map(
       ({ timestamp, level, scope, message, meta }) =>
         `${timestamp} ${level.toUpperCase()} [${scope}] ${message}${meta ? ` ${JSON.stringify(meta)}` : ''}`,
     ),

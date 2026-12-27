@@ -1,5 +1,12 @@
 import { Fragment, useState } from 'react';
-import { findProfileByName, parseProfileName, PROFILE_NAME_MAX } from '../core/presets';
+import {
+  codecLabel,
+  describeStream,
+  findProfileByName,
+  parseProfileName,
+  PROFILE_NAME_MAX,
+  QUALITY_PRESETS,
+} from '../core/presets';
 import { currentAssignment, moveScreen } from '../core/monitor-layout';
 import { locksSettings } from '../core/state-machine';
 import type { ScreenRole, ThemePreference, UserProfile, WindowsMonitorInfo } from '../core/types';
@@ -8,7 +15,6 @@ import {
   Button,
   PrefRow,
   Segmented,
-  Status,
   Surface,
   TextField,
   Toggle,
@@ -16,14 +22,13 @@ import {
 } from './kit';
 import {
   audio,
-  codecLabel,
   describeArrangement,
-  describeStream,
   presets,
   resolveAudioCodec,
   resolveAudioLabel,
   resolvePresetLabel,
   resolveThemeLabel,
+  settingsTiming,
   type UI,
 } from './model';
 import { MonitorCanvas } from './MonitorCanvas';
@@ -99,7 +104,6 @@ function clamp(name: keyof typeof bounds, value: string) {
   const [min, max] = bounds[name];
   return Math.min(max, Math.max(min, Number(value)));
 }
-const LOCKED = 'Locked until the session ends';
 const panes = ['settings', 'settings-video', 'settings-profiles', 'settings-general'] as const;
 export function Preferences({ ui }: { ui: UI }) {
   return (
@@ -116,6 +120,7 @@ export function Preferences({ ui }: { ui: UI }) {
             {['Displays', 'Video & Audio', 'Profiles', 'General'][i]}
           </button>
         ))}
+        <p role="status">{settingsTiming(ui.board, ui.snapshot.state)}</p>
       </nav>
       <section
         className="column grow groups"
@@ -183,7 +188,7 @@ function Displays({ ui }: { ui: UI }) {
           label="Arrangement"
           subtitle={
             locked
-              ? LOCKED
+              ? 'In use by this session'
               : monitors.length > 1
                 ? 'Drag a screen or use the arrow keys'
                 : 'One monitor. Both screens open side by side.'
@@ -301,14 +306,10 @@ function Video({ ui }: { ui: UI }) {
         onChange={ui.preset}
       />
       <span className="summary">
-        {locksSettings(ui.snapshot.state)
-          ? LOCKED
-          : (profile
-              ? `Profile “${profile.name}”. `
-              : preset === 'maximum-99m'
-                ? 'Highest fidelity over USB 3. '
-                : '') + describeStream(v)}
-        .
+        {profile
+          ? `Profile “${profile.name}”`
+          : QUALITY_PRESETS.find(({ id }) => id === preset)?.subtitle}
+        . {describeStream(v)}.
       </span>
       <h2>Video</h2>
       <Surface>
@@ -429,13 +430,11 @@ function Profiles({ ui }: { ui: UI }) {
         </div>
       </Surface>
       <span className="summary">
-        {locksSettings(ui.snapshot.state)
-          ? `${LOCKED}.`
-          : draft.trim() && !name
-            ? 'That name belongs to a built-in preset. Choose another one.'
-            : replaced
-              ? `Replaces what “${replaced.name}” stores with the current setup.`
-              : `${describeStream(stream)}. Arrangement: ${describeArrangement(display, monitors)}.`}
+        {draft.trim() && !name
+          ? 'That name belongs to a built-in preset. Choose another one.'
+          : replaced
+            ? `Replaces what “${replaced.name}” stores with the current setup.`
+            : `${describeStream(stream)}. Arrangement: ${describeArrangement(display, monitors)}.`}
       </span>
       <h2>Saved profiles</h2>
       <Surface style={{ minHeight: 0, flexShrink: 1 }}>
@@ -476,6 +475,7 @@ function ProfileRow({ ui, item, divider }: { ui: UI; item: UserProfile; divider:
     view();
   };
   const { topBitrateMbps, bottomBitrateMbps, operatingRateFps } = item.stream;
+  const inUse = settings.preset === item.id;
   return (
     <PrefRow
       divider={divider}
@@ -504,17 +504,17 @@ function ProfileRow({ ui, item, divider }: { ui: UI; item: UserProfile; divider:
       trailing={
         mode === 'view' ? (
           <Fragment key="view">
-            {settings.preset === item.id ? (
-              <Status label="In use" />
-            ) : (
-              <Button
-                label="Use"
-                name={`Use ${item.name}`}
-                size="regular"
-                variant="secondary"
-                onClick={() => ui.preset(item.name)}
-              />
-            )}
+            {/* One button for both, so keyboard focus stays put when the profile takes over. */}
+            <Button
+              label={inUse ? 'In use' : 'Use'}
+              name={`Use ${item.name}`}
+              pressed={inUse}
+              size="regular"
+              variant={inUse ? 'link' : 'secondary'}
+              leading={inUse && <i />}
+              style={inUse ? { color: 'var(--green)' } : undefined}
+              onClick={() => ui.preset(item.name)}
+            />
             <Button
               label="Rename"
               name={`Rename ${item.name}`}
@@ -566,18 +566,7 @@ function General({ ui }: { ui: UI }) {
   const {
     settings: { general: g },
     update,
-    isDemoMode,
   } = ui;
-  const [exported, setExported] = useState('');
-  const exportReport = async () => {
-    if (isDemoMode) return;
-    try {
-      const file = await window.thorddd?.exportDiagnostics();
-      if (file) setExported(`Saved ${file}`);
-    } catch {
-      setExported('Couldn’t save the report. Try another folder.');
-    }
-  };
   const rows = [
     ['Auto-dock when Ayn Thor connects', 'autoDockOnConnect'],
     ['Keep running in the system tray when closed', 'minimizeToTrayOnClose'],
@@ -617,7 +606,7 @@ function General({ ui }: { ui: UI }) {
           }
         />
       </Surface>
-      <h2>Shortcuts, setup &amp; support</h2>
+      <h2>Shortcuts &amp; setup</h2>
       <Surface>
         <PrefRow
           label="Emergency stop shortcut"
@@ -633,19 +622,6 @@ function General({ ui }: { ui: UI }) {
               variant="secondary"
               label="Run Setup Guide Again"
               onClick={() => ui.go('onboarding-1')}
-            />
-          }
-        />
-        <PrefRow
-          label="Diagnostics report"
-          subtitle={exported || 'Serial numbers, user and PC names, and IP addresses are removed'}
-          divider
-          trailing={
-            <Button
-              size="regular"
-              variant="secondary"
-              label="Export Diagnostics"
-              onClick={() => void exportReport()}
             />
           }
         />

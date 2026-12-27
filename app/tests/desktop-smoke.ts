@@ -71,6 +71,7 @@ async function smoke() {
   page.on('preload-error', (_e, _path, err) => errors.push(err.message));
   const renderer = resolve('dist-renderer/index.html');
   let copied = '';
+  let saved = '';
   const base = commands(engine, {
     theme: () => 'light',
     version: 'test',
@@ -84,7 +85,10 @@ async function smoke() {
     copy: (text) => {
       copied = text;
     },
-    saveReport: async () => null,
+    saveReport: async (text) => {
+      saved = text;
+      return 'report.json';
+    },
     help: async () => {},
   });
   // Holds a device switch in flight, as a slow main process would.
@@ -241,6 +245,18 @@ async function smoke() {
   await click('Cancel');
   assert.equal(await focused(), 'Rename Couch');
 
+  // Choosing a profile from the keyboard leaves focus on the button that chose it.
+  await engine.applyPreset('balanced');
+  const use = `document.querySelector('[aria-label="Use Couch"]')`;
+  await waitFor(`${use}.getAttribute('aria-pressed')==='false'`);
+  page.focus();
+  await run(`${use}.focus()`);
+  page.sendInputEvent({ type: 'keyDown', keyCode: 'Return' });
+  page.sendInputEvent({ type: 'char', keyCode: '\r' });
+  page.sendInputEvent({ type: 'keyUp', keyCode: 'Return' });
+  await waitFor(`${use}.textContent==='In use'`);
+  assert.equal(await focused(), 'Use Couch');
+
   // A number out of range becomes the closest allowed one.
   await click('Video & Audio');
   await board('settings-video');
@@ -265,11 +281,15 @@ async function smoke() {
   );
   await click('Errors');
   await waitFor(`${log}.textContent==='No errors.'`);
-  await click('Copy Diagnostics');
-  await waitFor("[...document.querySelectorAll('button')].some(b=>b.textContent==='Copied')");
+  const reported = (text: string) =>
+    waitFor(`[...document.querySelectorAll('[role=status]')].some(s=>s.textContent==='${text}')`);
+  await click('Copy');
+  await reported('Copied to the clipboard');
+  await click('Save…');
+  await reported('Saved report.json');
 
   // Emergency Restore reports what the Thor answered, not that the button was pressed.
-  const outcome = "document.querySelector('[role=status]')?.textContent";
+  const outcome = "document.querySelector('.status')?.textContent";
   await click('Restore Thor Display Defaults');
   await waitFor(`${outcome}==='Restored'`);
   attached = [];
@@ -281,6 +301,7 @@ async function smoke() {
   await waitFor(`${outcome}==='Not restored'`);
   await run('window.thorddd.getInitialState()');
   assert.ok(copied);
+  assert.ok(saved);
 
   // Silent stress gauntlet: rapid 1,500-line log flood stays coalesced and DOM-bounded.
   await click('All');
