@@ -1,16 +1,15 @@
-import { Fragment, useState } from 'react';
+import { Fragment, useEffect, useState } from 'react';
 import {
   codecLabel,
   currentPreset,
   describeStream,
-  devicePreset,
   devicePresetChoices,
   findProfileByName,
   parseNickname,
   parseProfileName,
   PROFILE_NAME_MAX,
   QUALITY_PRESETS,
-  resolvePresetLabel,
+  savedDevice,
 } from '../core/presets';
 import { currentAssignment, moveScreen } from '../core/monitor-layout';
 import { locksSettings } from '../core/state-machine';
@@ -156,7 +155,7 @@ export function Preferences({ ui }: { ui: UI }) {
         ) : ui.board === 'settings-profiles' ? (
           <Profiles ui={ui} locked={locked} />
         ) : ui.board === 'settings-devices' ? (
-          <Devices ui={ui} />
+          <Devices key={String(locked)} ui={ui} />
         ) : (
           <General ui={ui} />
         )}
@@ -633,13 +632,17 @@ function Devices({ ui }: { ui: UI }) {
 function DeviceRow({ ui, item, divider }: { ui: UI; item: EditableDevice; divider: boolean }) {
   const { settings, device } = ui;
   const { serial, model, connected } = item;
-  const saved = settings.devices[serial];
+  const saved = savedDevice(settings.devices, serial);
   const nickname = saved?.nickname ?? null;
   const name = nickname ?? model;
-  const preset = devicePreset(settings, serial);
-  const choices = devicePresetChoices(settings.profiles);
+  const preset = saved?.preset;
   const keep = 'Keep current preset';
+  const choices = devicePresetChoices(settings.profiles).map(({ id, label }) => ({
+    id,
+    label: label === keep ? `${label} (saved profile)` : label,
+  }));
   const [draft, setDraft] = useState<string | null>(null);
+  useEffect(() => setDraft(null), [connected, nickname]);
   // Hands keyboard focus back to Rename, but not when the pane first opens.
   const [renamed, setRenamed] = useState(false);
   const close = () => {
@@ -681,7 +684,7 @@ function DeviceRow({ ui, item, divider }: { ui: UI; item: EditableDevice; divide
             <ValueControl
               name={`Preset for ${name}`}
               width={176}
-              label={preset ? resolvePresetLabel(preset, settings.profiles) : keep}
+              label={choices.find((c) => c.id === preset)?.label ?? keep}
               options={[keep, ...choices.map((c) => c.label)]}
               onChange={(label) =>
                 device(serial, { preset: choices.find((c) => c.label === label)?.id ?? null })

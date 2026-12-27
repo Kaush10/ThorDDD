@@ -194,14 +194,15 @@ function sanitizeProfiles(raw: unknown): UserProfile[] {
   return profiles;
 }
 
-function sanitizeDevices(raw: unknown): Record<string, DevicePreference> {
+function sanitizeDevices(raw: unknown, profiles: UserProfile[]): Record<string, DevicePreference> {
   const devices: [string, DevicePreference][] = [];
+  const choices = devicePresetChoices(profiles);
   for (const [serial, entry] of Object.entries(isRecord(raw) ? raw : {})) {
     if (!isAdbSerial(serial) || !isRecord(entry)) continue;
     const nickname = parseNickname(entry.nickname);
-    const preset = isProfileId(entry.preset)
-      ? entry.preset
-      : (devicePresetChoices([]).find(({ id }) => id === entry.preset)?.id ?? null);
+    const preset =
+      choices.find(({ id }) => id === entry.preset)?.id ??
+      (isProfileId(entry.preset) ? DEFAULT_PRESET : null);
     if (nickname || preset) devices.push([serial, { nickname, preset }]);
   }
   return Object.fromEntries(devices);
@@ -245,7 +246,7 @@ export function sanitizeSettings(raw: unknown): ThorSettings {
     onboardingCompleted: asBool(raw.onboardingCompleted, defaults.onboardingCompleted),
     preset,
     profiles,
-    devices: sanitizeDevices(raw.devices),
+    devices: sanitizeDevices(raw.devices, profiles),
     display,
     stream,
     general: {

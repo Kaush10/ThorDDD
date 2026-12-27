@@ -25,6 +25,7 @@ import {
   presetChoices,
   QUALITY_PRESETS,
   resolvePresetLabel,
+  savedDevice,
 } from '../core/presets';
 import { locksSettings } from '../core/state-machine';
 import { elapsed, type Board, type Bridge, type Patch } from '../shared';
@@ -356,7 +357,7 @@ export function dockChoice(
   if (state !== 'Connecting' && state !== 'Docking' && state !== 'CleaningUp') return null;
   const options = snapshot.devices
     .filter((d) => d.status === 'device')
-    .map((d) => ({ serial: d.serial, name: saved[d.serial]?.nickname ?? modelName(d) }));
+    .map((d) => ({ serial: d.serial, name: savedDevice(saved, d.serial)?.nickname ?? modelName(d) }));
   if (options.length < 2) return null;
   const docked = state === 'CleaningUp' ? snapshot.deviceSerial : snapshot.device.serial;
   if (!docked || !options.some((o) => o.serial === docked)) return null;

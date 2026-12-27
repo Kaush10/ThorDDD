@@ -9,6 +9,7 @@ import {
   InMemoryFileSystem,
   SETTINGS_FILENAME,
   ThorEngine,
+  updateDevice,
   type DevicePreference,
   type EngineSnapshot,
 } from '../src/core';
@@ -82,6 +83,26 @@ function holdNextWrite(fs: InMemoryFileSystem) {
 }
 
 describe('device preferences in settings.json', () => {
+  it('treats prototype keys as serials from the first edit through save, reload and Clear', async () => {
+    const serials = ['constructor', 'toString', 'valueOf', '__proto__', 'hasOwnProperty'];
+    const { api, fs } = await launch(serials);
+    let preview = createDefaultSettings();
+    for (const serial of serials) {
+      const patch = { nickname: 'Handheld' };
+      preview = updateDevice(preview, serial, patch);
+      expect(preview.devices[serial]).toEqual({ ...patch, preset: null });
+      await api.updateDevice(serial, patch);
+    }
+    const next = await launch([], fs);
+    expect(next.engine.getSettings().devices).toEqual(preview.devices);
+    for (const serial of serials) {
+      preview = updateDevice(preview, serial, { nickname: null });
+      await next.api.updateDevice(serial, { nickname: null });
+    }
+    expect(Object.keys(preview.devices)).toEqual([]);
+    expect(JSON.parse(await fs.readFile(FILE)).devices).toEqual({});
+  });
+
   it('opens a file from before this feature, saves by serial and survives a restart', async () => {
     const fs = new InMemoryFileSystem();
     const { devices: _, ...older } = createDefaultSettings();
@@ -113,6 +134,7 @@ describe('device preferences in settings.json', () => {
           [B]: { nickname: 'Couch', preset: 'custom' },
           '--bad serial': { nickname: 'Nope' },
           'THOR-C': 'Nope',
+          'THOR-D': { preset: 'profile:gone' },
         },
       }),
     );
@@ -120,6 +142,7 @@ describe('device preferences in settings.json', () => {
     expect(engine.getSettings().devices).toEqual({
       [A]: { nickname: null, preset: 'balanced' },
       [B]: { nickname: 'Couch', preset: null },
+      'THOR-D': { nickname: null, preset: 'maximum-99m' },
     });
   });
 });
@@ -181,7 +204,9 @@ describe('selecting a device’s own preset', () => {
       display: { mappingMode: 'manual', topMonitorId: '2' },
     });
     await engine.selectDevice(A);
-    await api.deleteProfile(profiles[0]!.id);
+    const after = await api.deleteProfile(profiles[0]!.id);
+    expect(after.devices[B]?.preset).toBe('maximum-99m');
+    expect(after.devices[A]?.preset).toBe('balanced');
     await engine.selectDevice(B);
     expect(preset()).toBe('maximum-99m');
   });
@@ -206,6 +231,57 @@ describe('selecting a device’s own preset', () => {
     release();
     await Promise.all([picking, docking]);
     expect(launched()).toEqual([B, 'competitive-120']);
+  });
+
+  it('waits for a ready preset edit and publishes it with the launch settings', async () => {
+    const { engine, api, fs, launched } = await pair();
+    const changes: string[] = [];
+    engine.onSettingsChange((s) => changes.push(s.preset));
+    const release = holdNextWrite(fs);
+    const edit = api.updateDevice(A, { preset: 'maximum-99m' });
+    const docking = engine.startDock();
+    release();
+    await Promise.all([edit, docking]);
+    expect(launched()).toEqual([A, 'maximum-99m']);
+    expect(changes).toEqual(['maximum-99m']);
+  });
+
+  it('keeps a later manual choice ahead of an earlier device edit', async () => {
+    const { api, preset } = await pair();
+    await Promise.all([
+      api.updateDevice(A, { preset: 'maximum-99m' }),
+      api.applyPreset('competitive-120'),
+    ]);
+    expect(preset()).toBe('competitive-120');
+  });
+
+  it('does not pass a departing device’s pending preset to a fallback with no preset', async () => {
+    const { api, engine, usb, fs, preset } = await pair();
+    await api.updateDevice(A, { preset: null });
+    const release = holdNextWrite(fs);
+    const picking = engine.selectDevice(B);
+    await Promise.resolve();
+    expect(fs.writeFileAtomic).toHaveBeenCalledOnce();
+    const docking = engine.startDock();
+    usb.attached = [A];
+    const fallback = engine.pollDevicesOnce();
+    await vi.waitFor(() => expect(engine.getSnapshot()).toMatchObject({ device: { serial: A } }));
+    release();
+    await Promise.all([picking, fallback, docking]);
+    expect(engine.getSnapshot().state).toBe('Connecting');
+    expect(preset()).toBe('balanced');
+    expect(JSON.parse(await fs.readFile(FILE)).preset).toBe('balanced');
+  });
+
+  it('keeps the saved entry and launch settings when Clear fails, then accepts a retry', async () => {
+    const { engine, api, fs } = await pair();
+    const before = engine.getSettings();
+    vi.spyOn(fs, 'writeFileAtomic').mockRejectedValueOnce(Error('disk full'));
+    const clear = () => api.updateDevice(A, { nickname: null, preset: null });
+    await expect(clear()).rejects.toThrow('disk full');
+    expect(engine.getSettings()).toBe(before);
+    expect(JSON.parse(await fs.readFile(FILE))).toEqual(before);
+    expect((await clear()).devices).not.toHaveProperty(A);
   });
 
   it('ends on the last pick when the user switches back during a slow write', async () => {

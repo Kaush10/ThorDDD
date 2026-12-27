@@ -3,7 +3,7 @@ import { elapsed } from '../shared';
 import { Button, PrefRow, Status, Surface, Toggle, ValueControl } from './kit';
 import { ThorPlate } from './ThorPlate';
 import { Checklist, HealthStrip } from './Screens';
-import { codecLabel, currentPreset, presetChoices } from '../core/presets';
+import { codecLabel, currentPreset, presetChoices, savedDevice } from '../core/presets';
 import { checkDevice, checkReadiness } from '../core/readiness';
 import {
   dockChoice,
@@ -56,7 +56,7 @@ export function Companion({ ui }: { ui: UI }) {
   const dismissed = recoveryKey !== null && dismissedKey === recoveryKey;
   const banner = waiting && !dismissed && (demo || recovery?.pendingAndroidRestore);
   const device = session?.device ?? ('device' in s ? s.device : null);
-  const nickname = device && devices[device.serial]?.nickname;
+  const nickname = device && savedDevice(devices, device.serial)?.nickname;
   const running = s.state === 'Docking' || s.state === 'CleaningUp';
   const busyTitle =
     s.state === 'Docking' ? 'Starting dual-screen mode' : 'Restoring display settings';

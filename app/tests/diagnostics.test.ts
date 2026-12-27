@@ -202,6 +202,31 @@ function reportInput(): DiagnosticsInput {
 }
 
 describe('diagnostics report', () => {
+  it('redacts literal nicknames in errors and metadata without breaking common words', () => {
+    const input = reportInput();
+    const nickname = 'Jordan [a+b].*';
+    input.settings.devices = {
+      'away-9': { nickname, preset: null },
+      'away-8': { nickname: '(spare?)', preset: null },
+      'away-7': { nickname: 'an', preset: null },
+      'away-6': { nickname: '.', preset: null },
+    };
+    if (input.snapshot.state === 'Error')
+      input.snapshot.error.details = `USB(spare?)lost: ${nickname} away-9`;
+    input.logs = [
+      {
+        ...input.logs[0]!,
+        message: `Android scan: an ${v4(192, 0, 2, 44)}`,
+        meta: { details: `${nickname} away-8`, 'away-9': 'USB(spare?)lost' },
+      },
+    ];
+    const report = JSON.parse(formatDiagnostics(input));
+    expect(report.state.details).toBe('USB<name>lost: <name> <serial-4>');
+    expect(report.logs[0]).toContain('Android scan: <name> <address-1>');
+    expect(report.logs[0]).toContain('"<serial-4>":"USB<name>lost"');
+    expect(report.logs[0]).toContain('"details":"<name> <serial-5>"');
+  });
+
   it('fits ten sessions and the newest logs even when saved profiles alone exceed the limit', () => {
     const input = reportInput();
     input.settings.profiles = Array.from({ length: 200 }, (_, i) => ({

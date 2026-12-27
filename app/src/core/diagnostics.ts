@@ -57,8 +57,9 @@ const ADB_STATUS =
 /** Matches any of `values`, longest first so a value never hides inside a shorter one. */
 function anyOf(values: readonly string[], start = '', end = ''): RegExp | null {
   const known = values.filter(Boolean).sort((a, b) => b.length - a.length);
+  // Keep large literal lists out of the Unicode boundary matcher.
   return known.length > 0
-    ? new RegExp(`${start}(?:${known.map(escapeRegExp).join('|')})${end}`, 'giu')
+    ? new RegExp(`${start}(?:${known.map(escapeRegExp).join('|')})${end}`, start || end ? 'giu' : 'gi')
     : null;
 }
 
@@ -194,16 +195,6 @@ export function formatDiagnostics(input: DiagnosticsInput): string {
   const { devices: savedDevices, ...settings } = input.settings;
   const devices = devicesIn(input.snapshot);
   const { preset, presetLabel, stream } = currentPreset(input.settings, input.snapshot);
-  const givenNames = anyOf(
-    [
-      ...settings.profiles.map((p) => p.name),
-      ...input.sessions.filter((s) => isProfileId(s.preset)).map((s) => s.presetLabel),
-      ...(isProfileId(preset) ? [presetLabel] : []),
-      ...Object.values(savedDevices).flatMap(({ nickname }) => nickname ?? []),
-    ],
-    WORD_START,
-    WORD_END,
-  );
   // Windows monitor IDs identify this PC, so the report numbers them.
   const monitorRef = (id: string | null) => {
     const index = monitors.findIndex((m) => m.id === id);
@@ -232,6 +223,29 @@ export function formatDiagnostics(input: DiagnosticsInput): string {
     hostnames: [host.hostname],
     usernames: host.usernames,
   });
+  // A name may itself contain a username or serial. Match what remains after redaction.
+  const givenNames = anyOf(
+    [
+      ...settings.profiles.map((p) => p.name),
+      ...input.sessions.filter((s) => isProfileId(s.preset)).map((s) => s.presetLabel),
+      ...(isProfileId(preset) ? [presetLabel] : []),
+      ...Object.values(savedDevices).flatMap(({ nickname }) => nickname ?? []),
+    ].map(redact),
+  );
+  // Avoid matching short names inside words or single punctuation marks inside numbers.
+  const startsWithWord = /^[\p{L}\p{N}]/u;
+  const endsWithWord = /[\p{L}\p{N}]$/u;
+  function hideName(name: string, offset: number, text: string) {
+    const before = text.slice(0, offset);
+    const after = text.slice(offset + name.length);
+    if (
+      endsWithWord.test(before) &&
+      !/\\[nrt]$/u.test(before) &&
+      (name.length === 1 || startsWithWord.test(name))
+    ) return name;
+    if (startsWithWord.test(after) && (name.length === 1 || endsWithWord.test(name))) return name;
+    return '<name>';
+  }
   const binDir = toolHealth?.paths.binDir;
   const install = binDir && /[\\/]/.test(binDir) ? anyOf([binDir, binDir.replaceAll('\\', '/')]) : null;
   // Reject whole fields before matching identifiers. Cutting a raw line can expose half a serial.
@@ -240,7 +254,7 @@ export function formatDiagnostics(input: DiagnosticsInput): string {
     if (value.length > 4096) return '<long output omitted>';
     if (/[\0\uFFFD]/u.test(value)) return '<binary output omitted>';
     const clean = redact(install ? value.replace(install, '<bin>') : value);
-    return givenNames ? clean.replace(givenNames, '<name>') : clean;
+    return givenNames ? clean.replace(givenNames, hideName) : clean;
   }
 
   const report = {
