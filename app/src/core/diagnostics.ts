@@ -3,7 +3,9 @@ import type {
   DeviceInfo,
   EngineSnapshot,
   LogEntry,
+  PresetId,
   SessionJournal,
+  SessionRecord,
   ThorSettings,
   ToolFileCheck,
   ToolHealthReport,
@@ -29,6 +31,7 @@ export interface DiagnosticsInput {
   settings: ThorSettings;
   monitors: readonly WindowsMonitorInfo[];
   journal: SessionJournal | null;
+  sessions: readonly SessionRecord[];
   logs: readonly LogEntry[];
   /** Every serial ADB has listed since launch, connected or not. */
   serials: readonly string[];
@@ -171,6 +174,10 @@ function describeState(snapshot: EngineSnapshot) {
   }
 }
 
+/** A profile's name is the user's own words, so the report leaves it out. */
+const presetName = (preset: PresetId) =>
+  QUALITY_PRESETS.find(({ id }) => id === preset)?.label ?? 'Saved profile';
+
 const LOG_TAIL = 200;
 const COMMENT_LIMIT = 65_536;
 
@@ -186,7 +193,6 @@ export function formatDiagnostics(input: DiagnosticsInput): string {
   const { host, settings, monitors, journal, toolHealth } = input;
   const devices = devicesIn(input.snapshot);
   const { preset, stream } = currentPreset(settings, input.snapshot);
-  const builtIn = QUALITY_PRESETS.find(({ id }) => id === preset);
   // Windows monitor IDs identify this PC, so the report numbers them.
   const monitorRef = (id: string | null) => {
     const index = monitors.findIndex((m) => m.id === id);
@@ -226,8 +232,7 @@ export function formatDiagnostics(input: DiagnosticsInput): string {
     generatedAt: input.generatedAt,
     app: { version: host.appVersion, os: `${host.platform} ${host.release}`, arch: host.arch },
     state: describeState(input.snapshot),
-    // A profile's name is the user's own words, so the report leaves it out.
-    preset: `${builtIn?.label ?? 'Saved profile'}: ${describeStream(stream)}`,
+    preset: `${presetName(preset)}: ${describeStream(stream)}`,
     tools: toolHealth && {
       ok: toolHealth.ok,
       sha256Verified: `${toolHealth.files.filter((f) => f.sha256Match).length} of ${toolHealth.files.length}`,
@@ -261,6 +266,10 @@ export function formatDiagnostics(input: DiagnosticsInput): string {
       })),
     },
     journal,
+    recentSessions: input.sessions.map(({ startedAt, durationMs, preset, outcome }) => {
+      const length = durationMs === null ? 'unknown length' : `${Math.round(durationMs / 1000)} s`;
+      return `${startedAt} ${outcome}, ${length}, ${presetName(preset)}`;
+    }),
     earlierLogLines: Math.max(0, input.logs.length - LOG_TAIL),
     logs: input.logs.slice(-LOG_TAIL).map(({ timestamp, level, scope, message, meta }) => {
       const details = meta ? ' ' + JSON.stringify(meta, replace) : '';

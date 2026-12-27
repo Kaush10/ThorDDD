@@ -207,7 +207,13 @@ describe('crash recovery', () => {
       world.dieAfter = step;
       await untilDead(world, () => session(world));
       expect(world.effects).toEqual(steps.slice(0, step));
+      const interrupted = (await world.journal())?.dirty;
       const engine = await relaunch(world);
+      if (interrupted) {
+        // A crash before the run is on record leaves nothing to correct.
+        const { outcome: ended = 'Recovered' } = engine.getRecentSessions()[0] ?? {};
+        expect.soft(ended, `history after step ${step}, ${steps[step - 1]}`).toBe('Recovered');
+      }
       expect
         .soft(await outcome(world, engine), `died after step ${step}, ${steps[step - 1]}`)
         .toEqual({

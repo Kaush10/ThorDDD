@@ -121,12 +121,13 @@ describe('renderer', () => {
       const markup = renderToStaticMarkup(createElement(Theme.Provider, { value: theme }, screen));
       expect(markup).not.toMatch(/undefined|NaN|[A-Z]:\\/);
       expect(markup.length).toBeGreaterThan(500);
-      if (screen.type === Companion) expect(companionBoard(ui.snapshot)).toBe(board);
+      if (screen.type === Companion)
+        expect(companionBoard(ui.snapshot)).toBe(board === 'multi-device' ? 'ready' : board);
       if (board === 'active') {
         expect(markup).toContain('00:14:32');
         expect(markup).toContain('End Session');
       }
-      if (board === 'diagnostics') expect(markup.match(/class="warn"/g)).toHaveLength(1);
+      if (board === 'diagnostics') expect(markup.match(/<div class="warn"/g)).toHaveLength(1);
     }
   });
 });

@@ -85,6 +85,7 @@ it('owns Ctrl+Shift+Q only between ActiveSession and cleanup', () => {
       toolHealth: snapshot.toolHealth,
       step: 'restore',
       reason: 'hotkey-stop',
+      devices: [],
     };
     refresh();
     expect(globalShortcut.unregister).toHaveBeenCalledWith(key);

@@ -17,11 +17,13 @@ import {
 } from './presets';
 import { buildDualScrcpyArgs } from './scrcpy-args';
 import { ScrcpySupervisor, type SupervisedScrcpyProcess } from './scrcpy-supervisor';
+import { SessionHistoryStore } from './session-history';
 import { SessionJournalStore } from './session-journal';
 import { createDefaultSettings, SettingsStore } from './settings-store';
 import {
   createCoreError,
   InvalidTransitionError,
+  locksSettings,
   type StateMachineEvent,
   transitionSnapshot,
 } from './state-machine';
@@ -44,6 +46,8 @@ import type {
   RecoveryNotice,
   SessionHealth,
   SessionJournal,
+  SessionPreset,
+  SessionRecord,
   ThorSettings,
   ToolHealthReport,
   WindowsMonitorInfo,
@@ -56,6 +60,7 @@ function displayOverrides({ bottomWidth, bottomHeight, bottomDensity }: ThorSett
 
 type SnapshotListener = (snapshot: EngineSnapshot) => void;
 type SettingsListener = (settings: ThorSettings) => void;
+type SessionsListener = (sessions: SessionRecord[]) => void;
 
 interface EngineTimingConfig {
   wakeSettleMs?: number;
@@ -88,6 +93,9 @@ interface InternalCleanupOptions {
 }
 
 interface ActiveRuntimeSession {
+  sessionId: string;
+  startedAtMs: number;
+  launch: SessionPreset;
   device: DeviceInfo;
   bottomDisplayId: number;
   topProc: SupervisedScrcpyProcess | null;
@@ -105,6 +113,7 @@ export class ThorEngine {
   private readonly toolResolver: ToolResolver;
   private readonly settingsStore: SettingsStore;
   private readonly journalStore: SessionJournalStore;
+  private readonly history: SessionHistoryStore;
   private readonly toolResolveOptions: ToolVerifyOptions;
   private readonly legacyConfigSearchPaths: string[];
   private readonly autoStartPolling: boolean;
@@ -121,7 +130,8 @@ export class ThorEngine {
   private pendingRecovery: SessionJournal | null = null;
   private lastRecoveryNotice: RecoveryNotice | null = null;
   private selectedSerial: string | null = null;
-  private suppressAutoDockForSerial: string | null = null;
+  /** Connected devices that wait for Start, because the user stopped them or picked them by hand. */
+  private readonly autoDockHolds = new Set<string>();
 
   private runtimeSession: ActiveRuntimeSession | null = null;
   private activeDockControl: { abortController: AbortController; deferCleanup: boolean } | null =
@@ -142,6 +152,7 @@ export class ThorEngine {
 
   private readonly stateListeners = new Set<SnapshotListener>();
   private readonly settingsListeners = new Set<SettingsListener>();
+  private readonly sessionsListeners = new Set<SessionsListener>();
 
   constructor(options: ThorEngineOptions) {
     this.clock = options.clock ?? new SystemClock();
@@ -153,6 +164,12 @@ export class ThorEngine {
     const storage = { dataDir: options.dataDir, fs: this.fs, clock: this.clock, logger: this.logger };
     this.settingsStore = new SettingsStore(storage);
     this.journalStore = new SessionJournalStore(storage);
+    this.history = new SessionHistoryStore({
+      ...storage,
+      onChange: (sessions) => {
+        for (const listener of this.sessionsListeners) listener(sessions);
+      },
+    });
     this.toolResolveOptions = options.toolResolveOptions ?? {};
     this.legacyConfigSearchPaths = options.legacyConfigSearchPaths ?? [];
     this.autoStartPolling = options.autoStartPolling ?? true;
@@ -183,6 +200,10 @@ export class ThorEngine {
     return this.logger.getEntries(filter);
   }
 
+  getRecentSessions(): SessionRecord[] {
+    return this.history.sessions;
+  }
+
   getLastRecoveryNotice(): RecoveryNotice | null {
     return this.lastRecoveryNotice;
   }
@@ -202,6 +223,13 @@ export class ThorEngine {
     this.settingsListeners.add(listener);
     return () => {
       this.settingsListeners.delete(listener);
+    };
+  }
+
+  onSessionsChange(listener: SessionsListener): () => void {
+    this.sessionsListeners.add(listener);
+    return () => {
+      this.sessionsListeners.delete(listener);
     };
   }
 
@@ -291,6 +319,7 @@ export class ThorEngine {
     await this.settingsWrites;
     // 1. Load settings + run one-time legacy config/settings.txt import
     this.settings = await this.settingsStore.load();
+    await this.history.load();
 
     if (this.legacyConfigSearchPaths.length > 0) {
       const migrated = await importLegacySettingsOnce({
@@ -359,6 +388,7 @@ export class ThorEngine {
       pendingDesktopCleanup: !removed,
     });
     this.pendingRecovery = updated.dirty ? updated : null;
+    if (!updated.dirty) await this.history.markRecovered(updated.sessionId);
     if (updated.pendingAndroidRestore) {
       this.lastRecoveryNotice = {
         kind: 'pending-usb-restore',
@@ -466,13 +496,7 @@ export class ThorEngine {
       return this.snapshot;
     }
 
-    // Clear auto-dock suppression latch once the previously stopped serial physically unplugs
-    if (
-      this.suppressAutoDockForSerial &&
-      !devices.some((d) => d.serial === this.suppressAutoDockForSerial)
-    ) {
-      this.suppressAutoDockForSerial = null;
-    }
+    this.releaseAutoDockHolds(devices);
 
     // ActiveSession USB presence check
     if (this.snapshot.state === 'ActiveSession') {
@@ -514,12 +538,18 @@ export class ThorEngine {
         !this.pendingRecovery?.scrcpyPids.top &&
         !this.pendingRecovery?.scrcpyPids.bottom &&
         !this.activeDockPromise &&
-        this.suppressAutoDockForSerial !== preferred.serial
+        !this.autoDockHolds.has(preferred.serial)
       ) {
         return this.startDock();
       }
     }
     return this.snapshot;
+  }
+
+  private releaseAutoDockHolds(attached: readonly DeviceInfo[]): void {
+    for (const serial of this.autoDockHolds) {
+      if (!attached.some((d) => d.serial === serial)) this.autoDockHolds.delete(serial);
+    }
   }
 
   /** Publishes new scrcpy stderr counts at the USB poll rate, so a noisy stream cannot flood IPC. */
@@ -565,13 +595,16 @@ export class ThorEngine {
   async selectDevice(serial: string): Promise<EngineSnapshot> {
     if (!this.seenSerials.has(serial)) throw Error('Unknown device');
     // A queued selection can outlive the USB connection or the device picker.
-    if (this.isShutdown || !('devices' in this.snapshot)) return this.snapshot;
+    if (this.isShutdown || !('devices' in this.snapshot) || locksSettings(this.snapshot.state)) {
+      return this.snapshot;
+    }
     const { devices } = this.snapshot;
     const match = devices.find((d) => d.serial === serial);
     if (!match || !['device', 'unauthorized', 'authorizing'].includes(match.status)) {
       return this.snapshot;
     }
     this.selectedSerial = serial;
+    if (this.settings.general.autoDockOnConnect) this.autoDockHolds.add(serial);
     return this.commitSelection(match, devices);
   }
 
@@ -651,6 +684,9 @@ export class ThorEngine {
         : 4;
 
     const runtime: ActiveRuntimeSession = {
+      sessionId,
+      startedAtMs: this.clock.now(),
+      launch,
       device,
       bottomDisplayId,
       topProc: null,
@@ -681,6 +717,7 @@ export class ThorEngine {
         virtualDesktopEnabled: useDesktop,
         deferredDesktop,
       });
+      await this.history.begin(this.sessionRecord(runtime));
       ensureNotAborted();
 
       // Step 2: Pre-flight reset
@@ -862,11 +899,12 @@ export class ThorEngine {
         return await this.runCleanup({ reason: 'dock-rollback', postCleanupError: err });
       }
 
+      runtime.startedAtMs = this.clock.now();
       const activeContext: ActiveSessionContext = {
         sessionId,
         device,
         bottomDisplayId,
-        startedAtMs: this.clock.now(),
+        startedAtMs: runtime.startedAtMs,
         topPid: topProc.pid,
         bottomPid: bottomProc.pid,
         topAlive: topProc.alive,
@@ -1097,7 +1135,20 @@ export class ThorEngine {
     this.drops = { serial, count: (this.drops?.serial === serial ? this.drops.count : 0) + 1 };
   }
 
+  /** Until a run ends, its record says what is true if ThorDDD never gets to finish it. */
+  private sessionRecord({ sessionId, startedAtMs, launch }: ActiveRuntimeSession): SessionRecord {
+    return {
+      sessionId,
+      startedAt: new Date(startedAtMs).toISOString(),
+      durationMs: null,
+      preset: launch.preset,
+      presetLabel: launch.presetLabel,
+      outcome: 'Error',
+    };
+  }
+
   private async executeCleanupPipeline(options: InternalCleanupOptions): Promise<EngineSnapshot> {
+    const endedAtMs = this.clock.now();
     const runtime = this.runtimeSession;
     let journal = runtime?.journal ?? this.pendingRecovery;
     const targetSerial =
@@ -1220,14 +1271,29 @@ export class ThorEngine {
       }
     }
 
+    const recordOutcome = async () => {
+      if (runtime) {
+        const failed = options.postCleanupError || options.reason === 'usb-disconnected';
+        await this.history.finish({
+          ...this.sessionRecord(runtime),
+          durationMs: endedAtMs - runtime.startedAtMs,
+          outcome: failed || journal?.dirty ? 'Error' : emergency ? 'Recovered' : 'Clean exit',
+        });
+      } else if (journal && !journal.dirty) {
+        await this.history.markRecovered(journal.sessionId);
+      }
+    };
+    await recordOutcome();
+
     // A restore requested during an ordinary reset must still override the saved power value.
     if (!emergency && this.emergencyRequested && effectiveSerial && this.adb) {
       emergency = true;
       await restoreAndroid(this.adb, effectiveSerial);
       if (journal) journal = await this.journalStore.finishHostCleanup(journal);
+      await recordOutcome();
     }
     if ((options.suppressAutoDock || emergency) && effectiveSerial) {
-      this.suppressAutoDockForSerial = effectiveSerial;
+      this.autoDockHolds.add(effectiveSerial);
     }
 
     // Finalize runtime session & pendingRecovery state
@@ -1301,13 +1367,7 @@ export class ThorEngine {
       });
     }
 
-    // Clear auto-dock latch if device is no longer connected
-    if (
-      this.suppressAutoDockForSerial &&
-      !liveDevices.some((d) => d.serial === this.suppressAutoDockForSerial)
-    ) {
-      this.suppressAutoDockForSerial = null;
-    }
+    this.releaseAutoDockHolds(liveDevices);
 
     return this.commit({
       type: 'CLEANUP_COMPLETE',
@@ -1426,6 +1486,7 @@ export class ThorEngine {
       settings: this.settings,
       monitors: await this.getMonitors().catch(() => []),
       journal: await this.journalStore.load(),
+      sessions: this.history.sessions,
       logs: this.logger.getEntries(),
       serials: [...this.seenSerials],
     });

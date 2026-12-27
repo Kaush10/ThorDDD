@@ -66,6 +66,7 @@ describe('IPC event coalescing and deduplication', () => {
         return () => stateListeners.delete(cb);
       },
       onLogsAppend: (cb: (logs: LogEntry[]) => void) => logger.onAppend(cb),
+      onSessionsChange: () => () => {},
       onSettingsChange: (cb: (s: ThorSettings) => void) => {
         settingsListeners.add(cb);
         return () => settingsListeners.delete(cb);
@@ -97,6 +98,7 @@ describe('IPC event coalescing and deduplication', () => {
         getSnapshot: (): EngineSnapshot => ({ state: 'Idle' }),
         onStateChange: () => () => {},
         onLogsAppend: (cb: (logs: LogEntry[]) => void) => logger.onAppend(cb),
+        onSessionsChange: () => () => {},
         onSettingsChange: () => () => {},
       };
       const { win, send, destroy } = makeFakeWindow();
@@ -149,6 +151,7 @@ describe('IPC event coalescing and deduplication', () => {
         };
       },
       onLogsAppend: () => () => {},
+      onSessionsChange: () => () => {},
       onSettingsChange: () => () => {},
     };
     const { win, send } = makeFakeWindow();

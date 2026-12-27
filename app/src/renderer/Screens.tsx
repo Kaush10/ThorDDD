@@ -12,7 +12,7 @@ import { checkReadiness, type ReadinessCheck } from '../core/readiness';
 import type { ActiveSessionContext, LogEntry } from '../core/types';
 import { AppIcon, Button, LogsContext, PrefRow, Segmented, Status, Surface } from './kit';
 import { ThorPlate } from './ThorPlate';
-import { formatLogTimestamp, safeCall, type UI } from './model';
+import { describeSession, formatLogTimestamp, safeCall, type UI } from './model';
 
 const LOG_ROW_PITCH = 22;
 const LOG_WINDOW_THRESHOLD = 120;
@@ -178,8 +178,10 @@ export function Checklist({
   );
 }
 
+const outcomeTone = { 'Clean exit': undefined, Recovered: 'warn', Error: 'error' } as const;
+
 export function Diagnostics({ ui }: { ui: UI }) {
-  const { snapshot, isDemoMode } = ui;
+  const { snapshot, isDemoMode, recentSessions } = ui;
   const logStore = useContext(LogsContext);
   const recentLogs = useSyncExternalStore(
     logStore ? logStore.subscribe : NOOP_SUBSCRIBE,
@@ -328,6 +330,37 @@ export function Diagnostics({ ui }: { ui: UI }) {
               <LogRow key={e.id} entry={e} isDemoMode={isDemoMode} />
             ))}
             {bottomPad > 0 && <div aria-hidden="true" style={{ height: bottomPad, flexShrink: 0 }} />}
+          </div>
+        </Surface>
+        <h2 id="recent-sessions">Recent sessions</h2>
+        <Surface>
+          <div className="sessions">
+            {recentSessions.length ? (
+              <table aria-labelledby="recent-sessions">
+                <thead>
+                  <tr>
+                    {['Started', 'Length', 'Preset', 'Outcome'].map((name) => (
+                      <th key={name}>{name}</th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {recentSessions.map((session) => {
+                    const { started, length } = describeSession(session);
+                    return (
+                      <tr key={session.sessionId}>
+                        <td>{started}</td>
+                        <td>{length}</td>
+                        <td title={session.presetLabel}>{session.presetLabel}</td>
+                        <td className={outcomeTone[session.outcome]}>{session.outcome}</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            ) : (
+              <p>No sessions yet.</p>
+            )}
           </div>
         </Surface>
         <Surface>

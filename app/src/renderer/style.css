@@ -346,6 +346,13 @@ time {
   outline: 0;
   cursor: pointer;
 }
+/* Keep the locked device legible, as Preferences does for the selected profile. */
+.choice[aria-disabled='true'] :is(label, input) {
+  cursor: default;
+}
+.choice label:has(:disabled:not(:checked)) {
+  opacity: var(--opacity-disabled);
+}
 .choice input:checked {
   border: 5px solid var(--accent);
   background: var(--on-accent);
@@ -579,10 +586,53 @@ nav button[aria-pressed='true'] span {
 .menu > div > span {
   color: var(--text-tertiary);
 }
-.warn {
+/* The header and four sessions. Older ones scroll. */
+.sessions {
+  max-height: 128px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+.sessions > p {
+  padding: 12px 16px;
+}
+.sessions table {
+  width: 100%;
+  border-spacing: 0;
+  font-variant-numeric: tabular-nums;
+}
+.sessions :is(th, td) {
+  height: 25px;
+  padding: 0 0 0 14px;
+  text-align: left;
+  white-space: nowrap;
+}
+.sessions :is(th, td):last-child {
+  padding-right: 14px;
+}
+.sessions th {
+  position: sticky;
+  top: 0;
+  background: var(--surface);
+  box-shadow: inset 0 -1px var(--separator);
+  font: 500 11px/14px var(--font-ui);
+}
+.sessions td {
+  color: var(--text-secondary);
+}
+/* Takes the room the other columns leave, so only a long profile name is ever cut short. */
+.sessions td:nth-child(3) {
+  width: 100%;
+  max-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--text-primary);
+}
+.warn,
+.sessions td.warn {
   color: var(--amber);
 }
-.error {
+.error,
+.sessions td.error {
   color: var(--red);
 }
 /* Session readouts, divided like an instrument panel. As tall as the row it replaces, so the

@@ -250,24 +250,22 @@ describe('dock choice', () => {
     devices,
   });
 
-  it('is offered only for two or more authorized devices while auto-dock is off', () => {
-    expect(dockChoice(connected(thorA, thorB, phone), false, null)).toEqual({
+  it('is offered only for two or more authorized devices', () => {
+    expect(dockChoice(connected(thorA, thorB, phone), null)).toEqual({
       options: [
         { serial: 'THOR-A', name: 'Ayn Thor' },
         { serial: 'THOR-B', name: 'Ayn Thor' },
         { serial: 'PHONE-1', name: 'Android device' },
       ],
       selected: 'THOR-A',
+      locked: false,
     });
-    expect(
-      dockChoice(connected(thorA, { ...thorB, status: 'unauthorized' }), false, null),
-    ).toBeNull();
-    expect(dockChoice(connected(thorA, thorB), true, null)).toBeNull();
+    expect(dockChoice(connected(thorA, { ...thorB, status: 'unauthorized' }), null)).toBeNull();
   });
 
   it('shows a pending pick only while that device is still connected', () => {
-    expect(dockChoice(connected(thorA, thorB, phone), false, 'THOR-B')?.selected).toBe('THOR-B');
-    expect(dockChoice(connected(thorA, phone), false, 'THOR-B')?.selected).toBe('THOR-A');
+    expect(dockChoice(connected(thorA, thorB, phone), 'THOR-B')?.selected).toBe('THOR-B');
+    expect(dockChoice(connected(thorA, phone), 'THOR-B')?.selected).toBe('THOR-A');
   });
 });
 

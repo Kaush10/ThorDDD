@@ -25,7 +25,7 @@ const ALLOWED_TRANSITIONS: Readonly<Record<EngineStateName, readonly EngineState
   Error: ['CheckingTools', 'WaitingForDevice', 'Connecting', 'CleaningUp'],
 };
 
-/** While true, Preferences and the tray hold quality and arrangement still under the live streams. */
+/** While true, the device, quality and arrangement hold still under the live streams. */
 export function locksSettings(state: EngineStateName): boolean {
   return state === 'Docking' || state === 'ActiveSession' || state === 'CleaningUp';
 }
@@ -310,6 +310,7 @@ export function transitionSnapshot(
         launch: event.launch,
         toolHealth: current.toolHealth,
         device: current.device,
+        devices: current.devices,
         step: event.step ?? 'writing-journal',
         progressPct: initialProgressPct,
       };
@@ -378,6 +379,7 @@ export function transitionSnapshot(
         toolHealth: requireToolHealth(current, event.toolHealth),
         reason,
         ...(deviceSerial ? { deviceSerial } : {}),
+        devices: 'devices' in current ? current.devices : [],
         step: cleanupSteps[reason],
       };
     }

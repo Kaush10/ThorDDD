@@ -214,6 +214,47 @@ async function smoke() {
   await click('End Session');
   await board('ready');
 
+  // While that Thor docks and is put back, the choice stays in place and takes no input.
+  const holdNext = (arg: string) => {
+    let release = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    runner.onExecOnce(
+      (c) => c.args.includes(arg),
+      () => gate.then(() => ({})),
+    );
+    return release;
+  };
+  const assertLocked = async (heading: string) => {
+    await waitFor(`document.querySelector('h1')?.textContent==='${heading}'`);
+    await run(`${group}.querySelector('input:not(:checked)').click()`);
+    await run(`window.thorddd.selectDevice('${first}')`);
+    assert.equal(await run(`${group}.querySelectorAll('input:disabled').length`), 2);
+    assert.equal(await run(`${group}.querySelector('label:has(:checked)').title`), second);
+  };
+  const finishDock = holdNext('dumpsys');
+  await click('Start Dual-Screen');
+  await assertLocked('Starting dual-screen mode');
+  const finishRestore = holdNext('reset');
+  const stopped = engine.stopSession();
+  await assertLocked('Restoring display settings');
+  finishDock();
+  finishRestore();
+  await stopped;
+  await waitFor(`!${start}.disabled`);
+  assert.equal(selected(), second);
+
+  // With auto-dock on, a pick waits for Start instead of docking on the next poll.
+  await engine.updateSettings({ general: { autoDockOnConnect: true } });
+  for (const serial of [first, second]) {
+    await run(`${group}.querySelector('label[title="${serial}"]').click()`);
+    await waitFor(`!${start}.disabled&&${group}.querySelector('label:has(:checked)').title==='${serial}'`);
+    await engine.pollDevicesOnce();
+    assert.equal(selected(), serial);
+  }
+  await engine.updateSettings({ general: { autoDockOnConnect: false } });
+
   // Unplug before Start: the picked Thor leaves while its switch is still in flight.
   holdSwitch();
   await run(`${group}.querySelector('input:not(:checked)').click()`);
@@ -289,6 +330,19 @@ async function smoke() {
   await board('ready');
   await click('Diagnostics');
   await board('diagnostics');
+  // Every run above is listed, newest first, and a run that ends now joins the open list.
+  const sessions = () =>
+    run(
+      "[...document.querySelectorAll('.sessions tbody tr')].map(r=>[r.cells[2].textContent,r.cells[3].textContent])",
+    );
+  const before = await sessions();
+  assert.equal(before.length, engine.getRecentSessions().length);
+  assert.deepEqual(before[0], ['Custom', 'Clean exit']);
+  await engine.startDock();
+  runner.spawned.at(-1)?.crash(1, 'ERROR: lost');
+  await waitFor("document.querySelector('.sessions tbody tr').cells[3].textContent==='Error'");
+  assert.equal((await sessions()).length, before.length + 1);
+  await engine.dismissError();
   const log = "document.querySelector('.logs')";
   assert.ok(await run(`${log}.scrollHeight>${log}.clientHeight`), 'The log should overflow');
   assert.ok(
@@ -467,7 +521,7 @@ async function smoke() {
   }
   await engine.shutdown();
   console.log(
-    'Sandboxed Electron smoke & stress gauntlet passed: onboarding, preset, dock, device choice, log flood, poll storm, hot-plug churn, hidden demo cycle, teardown, diagnostics. No renderer errors.',
+    'Sandboxed Electron smoke & stress gauntlet passed: onboarding, preset, dock, device choice, session history, log flood, poll storm, hot-plug churn, hidden demo cycle, teardown, diagnostics. No renderer errors.',
   );
 }
 app.on('window-all-closed', () => {});

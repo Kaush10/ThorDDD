@@ -5,6 +5,7 @@ import type {
   LogEntry,
   PresetId,
   ProfileId,
+  SessionRecord,
   ThorSettings,
   WindowsMonitorInfo,
 } from './core/types';
@@ -15,6 +16,7 @@ export const states = [
   'waiting',
   'unauthorized',
   'ready',
+  'multi-device',
   'active',
   'error',
   'settings',
@@ -58,6 +60,7 @@ export type Commands = {
 export interface Events {
   onStateChange: EngineSnapshot;
   onLogsAppend: LogEntry[];
+  onSessionsChange: SessionRecord[];
   onDisplaysChanged: WindowsMonitorInfo[];
   onSettingsChange: ThorSettings;
   onThemeChange: 'dark' | 'light';

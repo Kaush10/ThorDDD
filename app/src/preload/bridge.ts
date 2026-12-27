@@ -40,6 +40,7 @@ export function createBridge(ipc: Pick<IpcRenderer, 'invoke' | 'on' | 'removeLis
     openExternalHelp: command('openExternalHelp'),
     onStateChange: subscribe('onStateChange'),
     onLogsAppend: subscribe('onLogsAppend'),
+    onSessionsChange: subscribe('onSessionsChange'),
     onDisplaysChanged: subscribe('onDisplaysChanged'),
     onSettingsChange: subscribe('onSettingsChange'),
     onThemeChange: subscribe('onThemeChange'),

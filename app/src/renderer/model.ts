@@ -9,6 +9,7 @@ import type {
   PresetId,
   ProfileId,
   SessionJournal,
+  SessionRecord,
   ThemePreference,
   ThorSettings,
   ToolHealthReport,
@@ -25,7 +26,7 @@ import {
   resolvePresetLabel,
 } from '../core/presets';
 import { locksSettings } from '../core/state-machine';
-import type { Board, Bridge, Patch } from '../shared';
+import { elapsed, type Board, type Bridge, type Patch } from '../shared';
 
 export const audio = { raw: 'Raw PCM', opus: 'Opus', aac: 'AAC', flac: 'FLAC', none: 'Off' };
 export const presets = QUALITY_PRESETS.map((p) => p.label);
@@ -92,6 +93,20 @@ export function formatLogTimestamp(timestamp: string, isDemoMode: boolean): stri
   if (timestampCache.size >= 2048) timestampCache.clear();
   timestampCache.set(timestamp, formatted);
   return formatted;
+}
+
+const sessionStart = new Intl.DateTimeFormat(undefined, {
+  month: 'short',
+  day: 'numeric',
+  hour: '2-digit',
+  minute: '2-digit',
+});
+
+export function describeSession({ startedAt, durationMs }: SessionRecord) {
+  return {
+    started: sessionStart.format(new Date(startedAt)),
+    length: durationMs === null ? '—' : elapsed(0, durationMs),
+  };
 }
 
 export function recoveryBannerKey(
@@ -184,7 +199,9 @@ export function subscribeToBridge(
   if (!api) return () => {};
   let cancelled = false;
   let reconciling = true;
-  const liveFields = new Set<'snapshot' | 'settings' | 'resolvedTheme' | 'monitors'>();
+  const liveFields = new Set<
+    'snapshot' | 'settings' | 'resolvedTheme' | 'monitors' | 'recentSessions'
+  >();
   const bufferedLogs: LogEntry[] = [];
   const off = [
     api.onStateChange((snapshot) => {
@@ -206,6 +223,11 @@ export function subscribeToBridge(
       if (cancelled) return;
       liveFields.add('monitors');
       set((d) => ({ ...d, monitors }));
+    }),
+    api.onSessionsChange((recentSessions) => {
+      if (cancelled) return;
+      liveFields.add('recentSessions');
+      set((d) => ({ ...d, recentSessions }));
     }),
     api.onLogsAppend((logs) => {
       if (cancelled || logs.length === 0) return;
@@ -231,6 +253,9 @@ export function subscribeToBridge(
           ? current.resolvedTheme
           : reconciled.resolvedTheme,
         monitors: liveFields.has('monitors') ? current.monitors : reconciled.monitors,
+        recentSessions: liveFields.has('recentSessions')
+          ? current.recentSessions
+          : reconciled.recentSessions,
         recentLogs: onLogs ? current.recentLogs : mergedLogs,
       }));
     })
@@ -289,16 +314,20 @@ export function companionBoard(snapshot: EngineSnapshot): Board {
   }
 }
 /**
- * The ready board's dock choice, present only when Start could dock one of several authorized
- * devices. `switchingTo` is a pick the engine has not confirmed yet. It is shown only while
- * that device is still connected.
+ * The Companion's dock choice, present only when several authorized devices are connected. It stays
+ * in place but locked while one of them is docking or being restored. `switchingTo` is a pick the
+ * engine has not confirmed yet. It is shown only while that device is still connected.
  */
 export function dockChoice(
   snapshot: EngineSnapshot,
-  autoDock: boolean,
   switchingTo: string | null,
-): { options: { serial: string; name: string }[]; selected: string } | null {
-  if (snapshot.state !== 'Connecting' || autoDock) return null;
+): {
+  options: { serial: string; name: string }[];
+  selected: string | undefined;
+  locked: boolean;
+} | null {
+  const { state } = snapshot;
+  if (state !== 'Connecting' && state !== 'Docking' && state !== 'CleaningUp') return null;
   const options = snapshot.devices
     .filter((d) => d.status === 'device')
     .map(({ serial, model, isLikelyThor }) => ({
@@ -306,8 +335,10 @@ export function dockChoice(
       name: model?.replaceAll('_', ' ') ?? (isLikelyThor ? 'Ayn Thor' : 'Android device'),
     }));
   if (options.length < 2) return null;
-  const picked = options.find((o) => o.serial === switchingTo);
-  return { options, selected: picked?.serial ?? snapshot.device.serial };
+  const docked = state === 'CleaningUp' ? snapshot.deviceSerial : snapshot.device.serial;
+  const locked = locksSettings(state);
+  const picked = locked ? undefined : options.find((o) => o.serial === switchingTo);
+  return { options, selected: picked?.serial ?? docked, locked };
 }
 export type UI = AppBootstrapPayload & {
   board: Board;
@@ -411,6 +442,24 @@ export function fixture(
     timestamp: line.slice(0, 8),
     message: line.slice(9),
   }));
+  // Without a time zone these are local times, so a capture reads the same on every PC.
+  const recentSessions: SessionRecord[] = (
+    [
+      ['2026-12-19T09:14:07', 867_000, 'maximum-99m', 'Maximum 99M', 'Clean exit'],
+      ['2026-12-18T21:40:12', 5_412_000, 'profile:night-racing', 'Night racing', 'Clean exit'],
+      ['2026-12-18T20:05:51', 1_268_000, 'competitive-120', 'Competitive 120Hz', 'Recovered'],
+      ['2026-12-17T19:22:30', 9_000, 'maximum-99m', 'Maximum 99M', 'Error'],
+      ['2026-12-16T18:02:44', null, 'balanced', 'Balanced', 'Recovered'],
+      ['2026-12-15T22:31:08', 3_725_000, 'balanced', 'Balanced', 'Clean exit'],
+    ] as const
+  ).map(([startedAt, durationMs, preset, presetLabel, outcome]) => ({
+    sessionId: startedAt,
+    startedAt,
+    durationMs,
+    preset,
+    presetLabel,
+    outcome,
+  }));
   const toolHealth: ToolHealthReport = {
     ok: true,
     files: [],
@@ -427,7 +476,9 @@ export function fixture(
     },
   };
   const device: DeviceInfo = { serial: 'THOR-01A9F2', status: 'device', isLikelyThor: true };
-  let snapshot: EngineSnapshot = { state: 'Connecting', device, devices: [device], toolHealth };
+  const devices = [device];
+  if (demoState === 'multi-device') devices.push({ ...device, serial: 'THOR-02B7C4' });
+  let snapshot: EngineSnapshot = { state: 'Connecting', device, devices, toolHealth };
   if (demoState === 'waiting' || demoState === 'onboarding-2' || demoState === 'onboarding-1')
     snapshot = { state: 'WaitingForDevice', devices: [], toolHealth };
   if (demoState === 'unauthorized' || demoState === 'onboarding-3') {
@@ -479,6 +530,7 @@ export function fixture(
     snapshot,
     monitors,
     recentLogs,
+    recentSessions,
     appVersion: '1.0.0',
   };
 }

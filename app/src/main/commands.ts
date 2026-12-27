@@ -85,6 +85,7 @@ export function commands(
         settings: engine.getSettings(),
         snapshot: engine.getSnapshot(),
         recentLogs: engine.getLogs(),
+        recentSessions: engine.getRecentSessions(),
       };
     },
     async startDock() {
