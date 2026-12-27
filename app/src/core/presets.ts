@@ -247,6 +247,12 @@ export function deleteProfile(settings: ThorSettings, id: ProfileId): ThorSettin
   return {
     ...settings,
     profiles,
+    devices: Object.fromEntries(
+      Object.entries(settings.devices).map(([serial, saved]) => [
+        serial,
+        saved.preset === id ? { ...saved, preset: DEFAULT_PRESET } : saved,
+      ]),
+    ),
     preset: settings.preset === id ? matchPreset({ ...settings, profiles }) : settings.preset,
   };
 }
@@ -256,13 +262,16 @@ export function devicePresetChoices(profiles: readonly UserProfile[]) {
   return presetChoices(profiles).filter(({ id }) => id !== 'custom');
 }
 
-/** The preset to select when this device becomes ready, or null to keep the current one. */
-export function devicePreset(
-  { devices, profiles }: Pick<ThorSettings, 'devices' | 'profiles'>,
+export function savedDevice(
+  devices: ThorSettings['devices'],
   serial: string,
-): PresetId | null {
-  const preset = devices[serial]?.preset ?? null;
-  return preset === null || isKnownPreset(preset, profiles) ? preset : DEFAULT_PRESET;
+): DevicePreference | undefined {
+  return Object.hasOwn(devices, serial) ? devices[serial] : undefined;
+}
+
+/** The preset to select when this device becomes ready, or null to keep the current one. */
+export function devicePreset({ devices }: Pick<ThorSettings, 'devices'>, serial: string) {
+  return savedDevice(devices, serial)?.preset ?? null;
 }
 
 export function updateDevice(
@@ -270,6 +279,9 @@ export function updateDevice(
   serial: string,
   patch: Partial<DevicePreference>,
 ): ThorSettings {
-  const saved = settings.devices[serial] ?? { nickname: null, preset: null };
-  return { ...settings, devices: { ...settings.devices, [serial]: { ...saved, ...patch } } };
+  const saved = savedDevice(settings.devices, serial) ?? { nickname: null, preset: null };
+  const next = { ...saved, ...patch };
+  const devices = { ...settings.devices, [serial]: next };
+  if (!next.nickname && !next.preset) delete devices[serial];
+  return { ...settings, devices };
 }

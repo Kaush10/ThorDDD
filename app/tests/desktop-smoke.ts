@@ -345,9 +345,38 @@ async function smoke() {
   assert.equal(engine.getSettings().preset, 'balanced');
   await click('Preferences');
   await click('Devices');
+  // A tray start, another rename, or unplugging a saved device ends the current edit.
+  await click('Rename');
+  await page.insertText('unsaved');
+  await engine.startDock();
+  await waitFor("document.querySelector('.prefs section[inert]')");
+  assert.equal(await run(`Boolean(${ownPreset})`), true);
+  await engine.stopSession();
+  await waitFor("document.querySelector('.prefs section:not([inert])')");
+  await click('Rename');
+  await engine.updateDevice(second, { nickname: 'Spare' });
+  const spare = `document.querySelector('select[aria-label="Preset for Spare"]')`;
+  await waitFor(spare);
+  await click('Rename');
+  attached = [];
+  await engine.pollDevicesOnce();
+  await waitFor(`${spare} && !document.body.innerText.includes('Connected')`);
   await click('Clear');
-  await waitFor(`${ownPreset}===null`);
+  await waitFor("document.body.innerText.includes('No devices yet.')");
   assert.deepEqual(engine.getSettings().devices, {});
+  attached = ['__proto__'];
+  await engine.pollDevicesOnce();
+  const sameName = await engine.saveProfile('Keep current preset');
+  await run(`window.thorddd.updateDevice('__proto__', {nickname:'Spare',preset:'${sameName.preset}'})`);
+  await waitFor(spare);
+  // A profile can have the same name as the option that clears just the preset.
+  await run(`${spare}.selectedIndex=0;${spare}.dispatchEvent(new Event('change',{bubbles:true}))`);
+  await waitFor(`${spare}.selectedIndex===0`);
+  assert.deepEqual(engine.getSettings().devices['__proto__'], { nickname: 'Spare', preset: null });
+  await click('Clear');
+  await waitFor(`${spare}===null`);
+  attached = [second];
+  await engine.pollDevicesOnce();
 
   // A number out of range becomes the closest allowed one.
   await click('Video & Audio');

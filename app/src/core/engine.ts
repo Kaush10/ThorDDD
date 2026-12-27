@@ -265,12 +265,27 @@ export class ThorEngine {
     if (snapshot.state !== 'Connecting' || snapshot.device.serial === this.presetSerial) return;
     const { serial } = snapshot.device;
     this.presetSerial = serial;
-    const run: Promise<void> = this.changeSettings(async (current) => {
-      const preset = devicePreset(current, serial);
-      return preset && preset !== current.preset
-        ? this.settingsStore.applyPreset(current, preset)
-        : current;
-    })
+    this.trackPresetSwitch(this.changeSettings((current) => this.saveReadyPreset(current, serial)));
+  }
+
+  private isReady(serial: string): boolean {
+    return this.snapshot.state === 'Connecting' && this.snapshot.device.serial === serial;
+  }
+
+  private async saveReadyPreset(settings: ThorSettings, serial: string): Promise<ThorSettings> {
+    const preset = devicePreset(settings, serial);
+    if (this.isReady(serial) && preset && preset !== settings.preset) {
+      const applied = await this.settingsStore.applyPreset(settings, preset);
+      if (this.isReady(serial)) return applied;
+      // The pick changed during the write. Keep the device edit, but restore the prior
+      // launch settings before a fallback can inherit the wrong stream or arrangement.
+      return this.settingsStore.save(settings);
+    }
+    return settings === this.settings ? settings : this.settingsStore.save(settings);
+  }
+
+  private trackPresetSwitch(write: Promise<ThorSettings>): void {
+    const run: Promise<void> = write
       .then(
         () => undefined,
         (err) => {
@@ -656,7 +671,11 @@ export class ThorEngine {
   }
 
   async startDock(): Promise<EngineSnapshot> {
-    while (this.presetSwitch) await this.presetSwitch;
+    while (this.presetSwitch && this.snapshot.state === 'Connecting') {
+      const { serial } = this.snapshot.device;
+      await this.presetSwitch;
+      if (!this.isReady(serial)) return this.snapshot;
+    }
     if (
       this.isShutdown ||
       this.activeDockPromise ||
@@ -1485,10 +1504,15 @@ export class ThorEngine {
     if (!this.seenSerials.has(serial) && !Object.hasOwn(this.settings.devices, serial)) {
       throw Error('Unknown device');
     }
-    await this.changeSettings((current) =>
-      this.settingsStore.save(updateDevice(current, serial, patch)),
-    );
-    if (patch.preset !== undefined && serial === this.presetSerial) {
+    const selecting = patch.preset !== undefined && this.isReady(serial);
+    const deferred = !selecting && patch.preset !== undefined && serial === this.presetSerial;
+    const write = this.changeSettings((current) => {
+      const next = updateDevice(current, serial, patch);
+      return selecting ? this.saveReadyPreset(next, serial) : this.settingsStore.save(next);
+    });
+    if (selecting) this.trackPresetSwitch(write);
+    await write;
+    if (deferred && serial === this.presetSerial) {
       this.presetSerial = null;
       this.followReadyDevice();
       await this.presetSwitch;
