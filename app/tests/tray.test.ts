@@ -130,7 +130,7 @@ it('updates tooltip at 1 Hz during ActiveSession without reloading tray icons or
 
     // Tooltip advances every second, while icon and menu remain untouched
     expect(traySpies.setToolTip.mock.calls.length).toBe(initialTooltipCalls + 5);
-    expect(traySpies.setToolTip).toHaveBeenLastCalledWith('ThorDDD · Dual-Screen Active  00:00:05');
+    expect(traySpies.setToolTip).toHaveBeenLastCalledWith('ThorDDD · Ayn Thor · Dual-Screen Active  00:00:05');
     expect(vi.mocked(nativeImage.createFromPath).mock.calls.length).toBe(initialIconCalls);
     expect(traySpies.setImage.mock.calls.length).toBe(initialSetImageCalls);
     expect(vi.mocked(Menu.buildFromTemplate).mock.calls.length).toBe(initialMenuCalls);
@@ -204,13 +204,18 @@ interface MenuItem {
   submenu?: MenuItem[];
 }
 
-async function trayOnReadyEngine() {
+async function trayOnReadyEngine(attached = ['THOR-TEST-1'], model = 'Ayn_Thor') {
+  const usb = { attached, status: new Map<string, string>() };
   const fs = new InMemoryFileSystem();
   fs.seedValidToolBinDir('bin');
   const runner = new FakeCommandRunner();
   runner.onExec(
     (c) => c.args[0] === 'devices',
-    () => ({ stdout: 'List of devices attached\nTHOR-TEST-1 device model:Ayn_Thor\n' }),
+    () => ({
+      stdout:
+        'List of devices attached\n' +
+        usb.attached.map((s) => `${s} ${usb.status.get(s) ?? 'device'} model:${model}\n`).join(''),
+    }),
   );
   const engine = new ThorEngine({
     dataDir: 'data',
@@ -224,13 +229,32 @@ async function trayOnReadyEngine() {
   await engine.start();
   await engine.pollDevicesOnce();
   const dispose = companion(engine, 'assets', vi.fn(), vi.fn());
-  const presetMenu = () => {
-    const template = vi.mocked(Menu.buildFromTemplate).mock.lastCall![0] as MenuItem[];
-    return template.find((item) => item.label?.startsWith('Preset'))!;
-  };
-  const checked = () => presetMenu().submenu!.map((i) => `${i.checked ? '●' : '○'} ${i.label}`);
+  const menu = () => vi.mocked(Menu.buildFromTemplate).mock.lastCall![0] as MenuItem[];
+  const header = () => menu()[0]!.label;
+  const tooltip = () => traySpies.setToolTip.mock.lastCall![0] as string;
+  const presetMenu = () => menu().find((item) => item.label?.startsWith('Preset'))!;
+  const deviceMenu = () => menu().find((item) => item.label?.startsWith('Device'));
+  const radios = (item?: MenuItem) =>
+    item?.submenu!.map((i) => `${i.checked ? '●' : '○'} ${i.label}`);
+  const checked = () => radios(presetMenu())!;
   const pick = (label: string) => presetMenu().submenu!.find((i) => i.label === label)!.click!();
-  return { engine, fs, dispose, presetMenu, checked, pick };
+  const pickDevice = (label: string) =>
+    deviceMenu()!.submenu!.find((i) => i.label === label)!.click!();
+  return {
+    engine,
+    fs,
+    usb,
+    runner,
+    dispose,
+    header,
+    tooltip,
+    presetMenu,
+    deviceMenu,
+    radios,
+    checked,
+    pick,
+    pickDevice,
+  };
 }
 
 it('ignores queued tray actions after shutdown and releases resources once', async () => {
@@ -316,6 +340,187 @@ it('puts the check mark back when a tray pick cannot be saved', async () => {
     );
     expect(checked()).toContain('● Maximum 99M');
     expect(engine.getSettings().preset).toBe('maximum-99m');
+  } finally {
+    dispose();
+  }
+});
+
+const A = 'THOR-A';
+const B = 'THOR-B';
+
+it('names the device in the header and tooltip, and follows a rename at once', async () => {
+  const { engine, usb, dispose, header, tooltip } = await trayOnReadyEngine([A], 'AYN_Thor_Max');
+  try {
+    expect(header()).toBe('AYN Thor Max · Ready · USB connected');
+    expect(tooltip()).toBe('ThorDDD · AYN Thor Max · Ready · USB connected');
+
+    // Only menu labels turn & into an underline, so the tooltip keeps the name as typed.
+    await engine.updateDevice(A, { nickname: 'Rock & Roll' });
+    expect(header()).toBe('Rock && Roll · Ready · USB connected');
+    expect(tooltip()).toBe('ThorDDD · Rock & Roll · Ready · USB connected');
+
+    usb.attached = [];
+    await engine.pollDevicesOnce();
+    expect(header()).toBe('Ayn Thor · Not connected');
+    expect(tooltip()).toBe('ThorDDD · Not connected');
+
+    // ADB reports no model before approval, but the saved nickname still identifies the device.
+    usb.attached = [A];
+    usb.status.set(A, 'unauthorized');
+    await engine.pollDevicesOnce();
+    expect(header()).toBe('Rock && Roll · Waiting for approval');
+    await engine.updateDevice(A, { nickname: null });
+    expect(header()).toBe('Ayn Thor · Waiting for approval');
+  } finally {
+    dispose();
+  }
+});
+
+it.each([
+  [null, 'AYN Thor Max'],
+  ['Living Room Thor', 'Living Room Thor'],
+])('keeps one name from docking until cleanup ends (nickname: %s)', async (nickname, name) => {
+  const { engine, dispose, header, tooltip } = await trayOnReadyEngine([A], 'AYN_Thor_Max');
+  await engine.updateDevice(A, { nickname });
+  const headers: Record<string, string | undefined> = {};
+  engine.onStateChange((s) => {
+    headers[s.state] = header();
+  });
+  try {
+    await engine.startDock();
+    expect(tooltip()).toContain(`ThorDDD · ${name} · Dual-Screen Active  `);
+    await engine.stopSession();
+    expect(headers).toEqual({
+      Docking: `${name} · Starting…`,
+      ActiveSession: `${name} · Dual-Screen Active`,
+      CleaningUp: `${name} · Restoring…`,
+      Connecting: `${name} · Ready · USB connected`,
+    });
+  } finally {
+    dispose();
+  }
+});
+
+it('names serials that match built-in object keys like any other', async () => {
+  const { engine, dispose, header, deviceMenu, radios, pickDevice } = await trayOnReadyEngine([
+    'constructor',
+    '__proto__',
+  ]);
+  try {
+    expect(header()).toBe('Ayn Thor · Ready · USB connected');
+    await engine.updateDevice('__proto__', { nickname: 'Spare' });
+    expect(radios(deviceMenu())).toEqual(['● Ayn Thor (constructor)', '○ Spare (__proto__)']);
+    pickDevice('Spare (__proto__)');
+    expect(header()).toBe('Spare · Ready · USB connected');
+  } finally {
+    dispose();
+  }
+});
+
+it('offers the device choice only while two or more authorized devices are connected', async () => {
+  const { engine, usb, dispose, deviceMenu, radios } = await trayOnReadyEngine([A]);
+  try {
+    expect(deviceMenu()).toBeUndefined();
+    usb.attached = [A, B];
+    usb.status.set(B, 'unauthorized');
+    await engine.pollDevicesOnce();
+    expect(deviceMenu()).toBeUndefined();
+
+    usb.status.delete(B);
+    await engine.pollDevicesOnce();
+    expect(deviceMenu()).toMatchObject({ label: 'Device · Ayn Thor', enabled: true });
+    expect(deviceMenu()!.submenu!.every((i) => i.type === 'radio')).toBe(true);
+    expect(radios(deviceMenu())).toEqual(['● Ayn Thor (THOR-A)', '○ Ayn Thor (THOR-B)']);
+    await engine.updateDevice(B, { nickname: 'Rock & Roll' });
+    expect(radios(deviceMenu())).toEqual(['● Ayn Thor (THOR-A)', '○ Rock && Roll (THOR-B)']);
+
+    usb.attached = [B];
+    await engine.pollDevicesOnce();
+    expect(deviceMenu()).toBeUndefined();
+  } finally {
+    dispose();
+  }
+});
+
+it('switches to the picked device and its preset, then waits for Start', async () => {
+  const { engine, dispose, header, presetMenu, deviceMenu, radios, pickDevice } =
+    await trayOnReadyEngine([A, B]);
+  try {
+    await engine.updateDevice(B, { nickname: 'Backup Handheld', preset: 'balanced' });
+    pickDevice('Backup Handheld (THOR-B)');
+    await vi.waitFor(() => expect(presetMenu().label).toBe('Preset · Balanced'));
+    expect(header()).toBe('Backup Handheld · Ready · USB connected');
+    expect(deviceMenu()!.label).toBe('Device · Backup Handheld');
+    expect(radios(deviceMenu())).toEqual(['○ Ayn Thor (THOR-A)', '● Backup Handheld (THOR-B)']);
+
+    await engine.updateSettings({ general: { autoDockOnConnect: true } });
+    expect(await engine.pollDevicesOnce()).toMatchObject({
+      state: 'Connecting',
+      device: { serial: B },
+    });
+    expect(await engine.startDock()).toMatchObject({
+      session: { device: { serial: B }, preset: 'balanced' },
+    });
+  } finally {
+    dispose();
+  }
+});
+
+it('locks the device choice while docking and restoring, and ignores a menu left open', async () => {
+  const { engine, dispose, deviceMenu, radios } = await trayOnReadyEngine([A, B]);
+  const pickB = deviceMenu()!.submenu![1]!.click!;
+  const seen: Record<string, unknown> = {};
+  engine.onStateChange((s) => {
+    seen[s.state] = deviceMenu() && [deviceMenu()!.enabled, ...radios(deviceMenu())!];
+    if (s.state !== 'Connecting') pickB();
+  });
+  const choice = ['● Ayn Thor (THOR-A)', '○ Ayn Thor (THOR-B)'];
+  try {
+    const docking = engine.startDock();
+    await engine.stopSession();
+    await docking;
+    expect(seen).toEqual({
+      Docking: [false, ...choice],
+      CleaningUp: [false, ...choice],
+      Connecting: [true, ...choice],
+    });
+
+    await engine.startDock();
+    pickB();
+    expect(deviceMenu()).toBeUndefined();
+    await engine.stopSession();
+    expect(radios(deviceMenu())).toEqual(choice);
+  } finally {
+    dispose();
+  }
+});
+
+it('puts the check mark back when a device pick fails, and ignores picks after shutdown', async () => {
+  const { engine, dispose, deviceMenu, radios, pickDevice } = await trayOnReadyEngine([A, B]);
+  const select = vi.spyOn(engine, 'selectDevice').mockRejectedValueOnce(new Error('Unknown device'));
+  const rebuilt = vi.mocked(Menu.buildFromTemplate).mock.calls.length;
+  pickDevice('Ayn Thor (THOR-B)');
+  await vi.waitFor(() =>
+    expect(vi.mocked(Menu.buildFromTemplate).mock.calls.length).toBe(rebuilt + 1),
+  );
+  expect(radios(deviceMenu())).toEqual(['● Ayn Thor (THOR-A)', '○ Ayn Thor (THOR-B)']);
+  dispose();
+  pickDevice('Ayn Thor (THOR-B)');
+  expect(select).toHaveBeenCalledOnce();
+});
+
+it('does not call a connected device disconnected while another one still needs cleanup', async () => {
+  const { engine, usb, runner, dispose, header } = await trayOnReadyEngine([A, B]);
+  try {
+    await engine.updateDevice(B, { nickname: 'Backup Handheld' });
+    await engine.startDock();
+    usb.attached = [B];
+    runner.onExecOnce(
+      (c) => c.args.includes('size'),
+      () => ({ exitCode: 1, stderr: 'device offline' }),
+    );
+    await engine.pollDevicesOnce();
+    expect(header()).toBe('Backup Handheld · Cleanup pending');
   } finally {
     dispose();
   }

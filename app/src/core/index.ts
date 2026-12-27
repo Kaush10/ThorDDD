@@ -14,6 +14,7 @@ export * from './virtual-desktop';
 export * from './session-journal';
 export * from './session-history';
 export * from './presets';
+export * from './devices';
 export * from './diagnostics';
 export * from './legacy-importer';
 export * from './settings-store';

@@ -169,7 +169,7 @@ function App({ initial }: { initial: AppBootstrapPayload }) {
       <LogsContext.Provider value={demo ? null : logStore}>
         <div data-theme={data.resolvedTheme} data-board={board} className={tray ? 'tray' : 'window'}>
           {tray ? (
-            <TrayPreview active={board === 'tray-active'} />
+            <TrayPreview ui={ui} />
           ) : (
             <>
               <TitleBar

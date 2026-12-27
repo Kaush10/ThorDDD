@@ -365,7 +365,7 @@ export type EngineSnapshot =
       toolHealth: ToolHealthReport;
       reason: CleanupReason;
       deviceSerial?: string;
-      /** Empty after a session, which does not track the other devices. */
+      /** After a session, only the device it ran on. A session does not track the others. */
       devices: DeviceInfo[];
       step: string;
     }

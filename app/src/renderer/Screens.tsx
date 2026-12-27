@@ -8,6 +8,8 @@ import {
   useState,
   useSyncExternalStore,
 } from 'react';
+import { currentDeviceName, dockChoice } from '../core/devices';
+import { currentPreset } from '../core/presets';
 import { checkReadiness, type ReadinessCheck } from '../core/readiness';
 import type { ActiveSessionContext, LogEntry } from '../core/types';
 import { AppIcon, Button, LogsContext, PrefRow, Segmented, Status, Surface } from './kit';
@@ -425,13 +427,15 @@ export function HealthStrip({
   );
 }
 
-export function TrayPreview({ active }: { active: boolean }) {
+export function TrayPreview({ ui: { snapshot, settings } }: { ui: UI }) {
+  const active = snapshot.state === 'ActiveSession';
+  const name = currentDeviceName(snapshot, settings.devices);
   return (
     <div className="column menu">
       <div className="row">
         <AppIcon size={28} />
         <div className="column grow" style={{ gap: 1 }}>
-          <strong>Ayn Thor</strong>
+          <strong>{name}</strong>
           <span className="row" style={{ color: 'var(--green)', gap: 6 }}>
             <i />
             {active ? 'Dual-Screen Active' : 'Ready · USB connected'}
@@ -444,8 +448,15 @@ export function TrayPreview({ active }: { active: boolean }) {
         {active ? 'End Session' : 'Start Dual-Screen'}
         {active && <span>Ctrl+Shift+Q</span>}
       </div>
+      {dockChoice(snapshot, null, settings.devices) && (
+        <div>
+          Device · {name}
+          <span>›</span>
+        </div>
+      )}
       <div style={active ? { opacity: 0.4 } : undefined}>
-        Preset · Maximum 99M<span>›</span>
+        Preset · {currentPreset(settings, snapshot).presetLabel}
+        <span>›</span>
       </div>
       <div>Restore Thor Display Defaults</div>
       <div>Open ThorDDD</div>

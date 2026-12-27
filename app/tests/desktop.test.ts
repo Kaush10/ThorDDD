@@ -108,7 +108,7 @@ describe('renderer', () => {
         device: vi.fn(),
       };
       const screen = board.startsWith('tray')
-        ? createElement(TrayPreview, { active: board === 'tray-active' })
+        ? createElement(TrayPreview, { ui })
         : createElement(
             board.startsWith('settings')
               ? Preferences
@@ -127,6 +127,10 @@ describe('renderer', () => {
       if (board === 'active') {
         expect(markup).toContain('00:14:32');
         expect(markup).toContain('End Session');
+      }
+      if (board.startsWith('tray')) {
+        expect(markup).toContain('<strong>Living Room Thor</strong>');
+        expect(markup.includes('Device · ')).toBe(board === 'tray-ready');
       }
       if (board === 'diagnostics') expect(markup.match(/<div class="warn"/g)).toHaveLength(1);
     }

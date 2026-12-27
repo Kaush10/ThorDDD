@@ -379,7 +379,7 @@ export function transitionSnapshot(
         toolHealth: requireToolHealth(current, event.toolHealth),
         reason,
         ...(deviceSerial ? { deviceSerial } : {}),
-        devices: 'devices' in current ? current.devices : [],
+        devices: 'devices' in current ? current.devices : device ? [device] : [],
         step: cleanupSteps[reason],
       };
     }

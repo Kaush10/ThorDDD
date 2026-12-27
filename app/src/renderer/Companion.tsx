@@ -4,9 +4,9 @@ import { Button, PrefRow, Status, Surface, Toggle, ValueControl } from './kit';
 import { ThorPlate } from './ThorPlate';
 import { Checklist, HealthStrip } from './Screens';
 import { codecLabel, currentPreset, presetChoices, savedDevice } from '../core/presets';
+import { dockChoice } from '../core/devices';
 import { checkDevice, checkReadiness } from '../core/readiness';
 import {
-  dockChoice,
   recoveryBannerKey,
   resolution,
   resolveAudioLabel,
