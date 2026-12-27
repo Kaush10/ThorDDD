@@ -1,7 +1,7 @@
 import { Menu, Tray, globalShortcut, nativeTheme, nativeImage } from 'electron';
 import { join } from 'node:path';
 import type { ThorEngine } from '../core';
-import { presetChoices, resolvePresetLabel } from '../core/presets';
+import { currentPreset, presetChoices } from '../core/presets';
 import { locksSettings } from '../core/state-machine';
 import { elapsed } from '../shared';
 
@@ -84,13 +84,13 @@ export function companion(engine: ThorEngine, assets: string, open: () => void, 
       tray.setToolTip(tooltip);
     }
 
-    const { preset, profiles } = engine.getSettings();
+    const settings = engine.getSettings();
+    const { profiles } = settings;
+    const { preset, presetLabel: label } = currentPreset(settings, s);
     const locked = locksSettings(s.state);
     // Electron checks the first item of a radio group that has no checked item, and a separator
     // starts a new group. So unsaved edits show as Custom, and the list has no separator.
     const choices = presetChoices(profiles).filter(({ id }) => id !== 'custom' || preset === id);
-    // A running session keeps the preset it started with, so the locked item names that one.
-    const label = live ? s.session.presetLabel : resolvePresetLabel(preset, profiles);
 
     const menuKey = JSON.stringify([live, ready, menuStatus, locked, label, preset, choices]);
     if (lastMenuKey !== menuKey) {

@@ -10,9 +10,9 @@ import { resolveMonitorLayout } from './monitor-layout';
 import type { Clock, FileSystemPort, WindowsDisplayProvider } from './ports';
 import { NodeFileSystemPort, SleepAbortedError, SystemClock } from './ports';
 import {
+  currentPreset,
   deleteProfile,
   renameProfile,
-  resolvePresetLabel,
   saveProfile,
 } from './presets';
 import { buildDualScrcpyArgs } from './scrcpy-args';
@@ -605,7 +605,6 @@ export class ThorEngine {
     this.activeDockControl = dockControl;
     try {
       // A stop can arrive as soon as Docking is published.
-      this.commit({ type: 'START_DOCK', step: 'writing-journal', progressPct: 5 });
       this.activeDockPromise = this.executeDockPipeline({
         device,
         toolHealth,
@@ -634,10 +633,12 @@ export class ThorEngine {
     isCleanupDeferred: () => boolean;
   }): Promise<EngineSnapshot> {
     const { device, toolHealth, adb, displayDiscovery, scrcpySupervisor, vdManager, signal } = ctx;
-    const serial = device.serial;
-    const sessionId = crypto.randomUUID();
     // Both screens and the session record use the settings from this moment, whatever is saved later.
     const { settings } = this;
+    const launch = currentPreset(settings);
+    this.commit({ type: 'START_DOCK', launch, step: 'writing-journal', progressPct: 5 });
+    const serial = device.serial;
+    const sessionId = crypto.randomUUID();
     // A missing optional helper must not block docking or lose the desktop to return to.
     const deferredDesktop = this.pendingRecovery?.pendingDesktopCleanup
       ? this.pendingRecovery.virtualDesktop
@@ -872,8 +873,7 @@ export class ThorEngine {
         bottomAlive: bottomProc.alive,
         virtualDesktopActive: Boolean(runtime.virtualDesktopName),
         monitorAssignment,
-        presetLabel: resolvePresetLabel(settings.preset, settings.profiles),
-        stream: settings.stream,
+        ...launch,
         health: {
           top: { warnings: 0, errors: 0 },
           bottom: { warnings: 0, errors: 0 },

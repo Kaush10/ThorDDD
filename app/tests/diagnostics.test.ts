@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  classifyToolHealthError,
   createDefaultSettings,
   createRedactor,
   FakeClock,
@@ -11,6 +12,7 @@ import {
   SESSION_JOURNAL_FILENAME,
   saveProfile,
   ThorEngine,
+  ToolResolver,
   type DiagnosticsHost,
   type DiagnosticsInput,
 } from '../src/core';
@@ -49,6 +51,9 @@ describe('diagnostics redaction', () => {
     ['unlisted serial in scrcpy list', '--> (usb)  FAKESERIAL9   device  Phone', 'FAKESERIAL9'],
     ['serial argument', 'scrcpy --serial=FAKESERIAL9 --display-id=4', 'FAKESERIAL9'],
     ['adb -s argument', 'adb -s FAKESERIAL9 shell', 'FAKESERIAL9'],
+    ['quoted adb device', 'error: device "FAKESERIAL9" not found', 'FAKESERIAL9'],
+    ['serial from the environment', 'ANDROID_SERIAL=FAKESERIAL9', 'FAKESERIAL9'],
+    ['ADB key search path', 'ADB_VENDOR_KEYS=D:\\Private Keys\\adbkey', 'Private Keys'],
     ['serial in nested JSON', String.raw`{\"serial\":\"FAKESERIAL9\"}`, 'FAKESERIAL9'],
     ['mDNS serial', 'adb-FAKESERIAL9-x9Zq1p._adb-tls-connect._tcp', 'FAKESERIAL9'],
     ['Windows home', String.raw`open C:\Users\sam\AppData\Local`, 'sam'],
@@ -179,6 +184,53 @@ function reportInput(): DiagnosticsInput {
 }
 
 describe('diagnostics report', () => {
+  it('distinguishes unreadable files from mismatches without publishing the install path', async () => {
+    const input = reportInput();
+    const fs = new InMemoryFileSystem();
+    const binDirOverride = 'D:/Private Build/bin';
+    fs.seedValidToolBinDir(binDirOverride, { omit: ['SDL3.dll'] });
+    input.toolHealth = await new ToolResolver({
+      stat: async (file) => {
+        if (file.endsWith('LICENSE.txt')) throw Object.assign(Error(file), { code: 'EPERM' });
+        return fs.stat(file);
+      },
+      computeSha256: async (file) => {
+        if (file.endsWith('adb.exe')) throw Object.assign(Error(file), { code: 'EACCES' });
+        return fs.computeSha256(file);
+      },
+    }).verify({ binDirOverride, strictSha256: true });
+    const details = classifyToolHealthError(input.toolHealth)!.details!;
+    input.logs = [{ ...input.logs[0]!, message: details, meta: { details } }];
+    const text = formatDiagnostics(input);
+    expect(JSON.parse(text).tools.files).toMatchObject({
+      'adb.exe': 'unreadable',
+      'LICENSE.txt': 'unreadable',
+      'scrcpy.exe': 'mismatch',
+      'SDL3.dll': 'missing',
+    });
+    expect(text).not.toContain('Private Build');
+  });
+
+  it('keeps the newest diagnostics within one comment even with long or binary output', () => {
+    const input = reportInput();
+    const line = input.logs[0]!;
+    const binary = Buffer.from([0, 255, 65, 66]).toString();
+    const details = 'output '.repeat(20_000);
+    if (input.snapshot.state === 'Error') input.snapshot.error.details = details;
+    input.logs = [
+      ...Array.from({ length: 200 }, () => ({ ...line, message: 'warning '.repeat(100) })),
+      { ...line, message: binary, meta: { details } },
+      { ...line, message: 'last warning' },
+    ];
+    const text = formatDiagnostics(input);
+    expect(text.length).toBeLessThan(65_536);
+    const report = JSON.parse(text);
+    expect(report.logs.at(-1)).toContain('last warning');
+    expect(report.logs.at(-2)).toContain('omitted');
+    expect(report.earlierLogLines + report.logs.length).toBe(input.logs.length);
+    expect(text).not.toMatch(/\\u0000|\uFFFD/);
+  });
+
   it('is valid JSON, repeats exactly, and holds no identifier from any section', () => {
     const text = formatDiagnostics(reportInput());
     expect(formatDiagnostics(reportInput())).toBe(text);

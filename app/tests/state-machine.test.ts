@@ -44,6 +44,12 @@ const MOCK_THOR: DeviceInfo = {
   isLikelyThor: true,
 };
 
+const launch = {
+  preset: 'maximum-99m' as const,
+  presetLabel: 'Maximum 99M',
+  stream: createDefaultSettings().stream,
+};
+
 function makeSession(overrides?: Partial<ActiveSessionContext>): ActiveSessionContext {
   const topMonitor = {
     id: '1',
@@ -79,8 +85,7 @@ function makeSession(overrides?: Partial<ActiveSessionContext>): ActiveSessionCo
       bottomWindowOrigin: { x: 64, y: 1504 },
       fullscreen: true,
     },
-    presetLabel: 'Maximum 99M',
-    stream: createDefaultSettings().stream,
+    ...launch,
     health: {
       top: { warnings: 0, errors: 0 },
       bottom: { warnings: 0, errors: 0 },
@@ -108,7 +113,7 @@ describe('State Machine & Core Invariants', () => {
     });
     expect(snap.state).toBe('Connecting');
 
-    snap = transitionSnapshot(snap, { type: 'START_DOCK' });
+    snap = transitionSnapshot(snap, { type: 'START_DOCK', launch });
     expect(snap.state).toBe('Docking');
 
     snap = transitionSnapshot(snap, {
@@ -160,21 +165,22 @@ describe('State Machine & Core Invariants', () => {
       device: { ...MOCK_THOR, status: 'unauthorized' },
       devices: [{ ...MOCK_THOR, status: 'unauthorized' }],
     };
-    expect(() => transitionSnapshot(unauthorized, { type: 'START_DOCK' })).toThrow(
+    expect(() => transitionSnapshot(unauthorized, { type: 'START_DOCK', launch })).toThrow(
       InvalidTransitionError,
     );
 
     const idle: EngineSnapshot = { state: 'Idle' };
-    expect(() => transitionSnapshot(idle, { type: 'START_DOCK' })).toThrow(InvalidTransitionError);
+    expect(() => transitionSnapshot(idle, { type: 'START_DOCK', launch })).toThrow(InvalidTransitionError);
 
     const docking: EngineSnapshot = {
       state: 'Docking',
+      launch,
       toolHealth: MOCK_TOOL_HEALTH,
       device: MOCK_THOR,
       step: 'waking-device',
       progressPct: 35,
     };
-    expect(() => transitionSnapshot(docking, { type: 'START_DOCK' })).toThrow(
+    expect(() => transitionSnapshot(docking, { type: 'START_DOCK', launch })).toThrow(
       InvalidTransitionError,
     );
 
@@ -197,6 +203,7 @@ describe('State Machine & Core Invariants', () => {
   it('rejects entering ActiveSession without valid PIDs, authorized device, and dirty journal', () => {
     const docking: EngineSnapshot = {
       state: 'Docking',
+      launch,
       toolHealth: MOCK_TOOL_HEALTH,
       device: MOCK_THOR,
       step: 'refreshing-input',
@@ -404,6 +411,7 @@ describe('State Machine & Core Invariants', () => {
 
     const docking: EngineSnapshot = {
       state: 'Docking',
+      launch,
       toolHealth: MOCK_TOOL_HEALTH,
       device: MOCK_THOR,
       step: 'launching-bottom-screen',
@@ -459,6 +467,7 @@ describe('State Machine & Core Invariants', () => {
     };
     const started = transitionSnapshot(connecting, {
       type: 'START_DOCK',
+      launch,
       progressPct: Number.NaN,
     });
     expect(started.state).toBe('Docking');

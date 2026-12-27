@@ -1,6 +1,7 @@
 import { Fragment, useState } from 'react';
 import {
   codecLabel,
+  currentPreset,
   describeStream,
   findProfileByName,
   parseProfileName,
@@ -26,7 +27,6 @@ import {
   presets,
   resolveAudioCodec,
   resolveAudioLabel,
-  resolvePresetLabel,
   resolveThemeLabel,
   settingsTiming,
   type UI,
@@ -106,6 +106,7 @@ function clamp(name: keyof typeof bounds, value: string) {
 }
 const panes = ['settings', 'settings-video', 'settings-profiles', 'settings-general'] as const;
 export function Preferences({ ui }: { ui: UI }) {
+  const locked = ui.board !== 'settings-general' && locksSettings(ui.snapshot.state);
   return (
     <div className="grow row prefs">
       <nav className="column">
@@ -124,14 +125,15 @@ export function Preferences({ ui }: { ui: UI }) {
       </nav>
       <section
         className="column grow groups"
-        inert={ui.board !== 'settings-general' && locksSettings(ui.snapshot.state)}
+        inert={locked && ui.board !== 'settings-profiles'}
+        aria-disabled={locked}
       >
         {ui.board === 'settings' ? (
           <Displays ui={ui} />
         ) : ui.board === 'settings-video' ? (
           <Video ui={ui} />
         ) : ui.board === 'settings-profiles' ? (
-          <Profiles ui={ui} />
+          <Profiles ui={ui} locked={locked} />
         ) : (
           <General ui={ui} />
         )}
@@ -275,11 +277,9 @@ function Displays({ ui }: { ui: UI }) {
 }
 
 function Video({ ui }: { ui: UI }) {
-  const {
-    settings: { stream: v, preset, profiles },
-    update,
-  } = ui;
-  const profile = profiles.find((p) => p.id === preset);
+  const { settings, update } = ui;
+  const { stream: v, preset, presetLabel: label } = currentPreset(settings, ui.snapshot);
+  const builtIn = QUALITY_PRESETS.find(({ id }) => id === preset);
   const field = (key: 'topBitrateMbps' | 'bottomBitrateMbps', label: string) => (
     <>
       <ValueControl
@@ -301,15 +301,12 @@ function Video({ ui }: { ui: UI }) {
       <Segmented
         name="Quality preset"
         options={presets}
-        value={resolvePresetLabel(preset, profiles)}
+        value={label}
         stretch
         onChange={ui.preset}
       />
       <span className="summary">
-        {profile
-          ? `Profile “${profile.name}”`
-          : QUALITY_PRESETS.find(({ id }) => id === preset)?.subtitle}
-        . {describeStream(v)}.
+        {builtIn?.subtitle ?? `Profile “${label}”`}. {describeStream(v)}.
       </span>
       <h2>Video</h2>
       <Surface>
@@ -393,12 +390,13 @@ function Video({ ui }: { ui: UI }) {
   );
 }
 
-function Profiles({ ui }: { ui: UI }) {
+function Profiles({ ui, locked }: { ui: UI; locked: boolean }) {
   const {
-    settings: { stream, display, profiles },
+    settings: { display, profiles },
     monitors,
     profile,
   } = ui;
+  const { preset, stream } = currentPreset(ui.settings, ui.snapshot);
   const [draft, setDraft] = useState('');
   const name = parseProfileName(draft);
   const replaced = name && findProfileByName(profiles, name);
@@ -411,7 +409,7 @@ function Profiles({ ui }: { ui: UI }) {
     <>
       <h2>Save current setup</h2>
       <Surface>
-        <div className="row save-profile">
+        <div className="row save-profile" inert={locked}>
           <TextField
             label="Profile name"
             placeholder="Name this setup, for example a game"
@@ -445,7 +443,14 @@ function Profiles({ ui }: { ui: UI }) {
             </p>
           ) : (
             profiles.map((item, i) => (
-              <ProfileRow key={item.id} ui={ui} item={item} divider={i > 0} />
+              <ProfileRow
+                key={item.id}
+                ui={ui}
+                item={item}
+                divider={i > 0}
+                locked={locked}
+                inUse={preset === item.id}
+              />
             ))
           )}
         </div>
@@ -454,9 +459,22 @@ function Profiles({ ui }: { ui: UI }) {
   );
 }
 
-function ProfileRow({ ui, item, divider }: { ui: UI; item: UserProfile; divider: boolean }) {
+function ProfileRow({
+  ui,
+  item,
+  divider,
+  locked,
+  inUse,
+}: {
+  ui: UI;
+  item: UserProfile;
+  divider: boolean;
+  locked: boolean;
+  inUse: boolean;
+}) {
   const { settings, monitors, profile } = ui;
-  const [mode, setMode] = useState<'view' | 'rename' | 'delete'>('view');
+  const [editMode, setMode] = useState<'view' | 'rename' | 'delete'>('view');
+  const mode = locked ? 'view' : editMode;
   // Each mode has its own buttons, so keyboard focus has to be handed to the next set.
   const [returnTo, setReturnTo] = useState<typeof mode>('view');
   const open = (next: 'rename' | 'delete') => {
@@ -475,7 +493,6 @@ function ProfileRow({ ui, item, divider }: { ui: UI; item: UserProfile; divider:
     view();
   };
   const { topBitrateMbps, bottomBitrateMbps, operatingRateFps } = item.stream;
-  const inUse = settings.preset === item.id;
   return (
     <PrefRow
       divider={divider}
@@ -509,6 +526,7 @@ function ProfileRow({ ui, item, divider }: { ui: UI; item: UserProfile; divider:
               label={inUse ? 'In use' : 'Use'}
               name={`Use ${item.name}`}
               pressed={inUse}
+              ariaDisabled={locked}
               size="regular"
               variant={inUse ? 'link' : 'secondary'}
               leading={inUse && <i />}
@@ -518,6 +536,7 @@ function ProfileRow({ ui, item, divider }: { ui: UI; item: UserProfile; divider:
             <Button
               label="Rename"
               name={`Rename ${item.name}`}
+              disabled={locked}
               variant="plain"
               autoFocus={returnTo === 'rename'}
               onClick={() => open('rename')}
@@ -525,6 +544,7 @@ function ProfileRow({ ui, item, divider }: { ui: UI; item: UserProfile; divider:
             <Button
               label="Delete"
               name={`Delete ${item.name}`}
+              disabled={locked}
               variant="plain"
               autoFocus={returnTo === 'delete'}
               onClick={() => open('delete')}

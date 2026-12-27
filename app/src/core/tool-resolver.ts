@@ -203,7 +203,7 @@ export class ToolResolver {
     const candidates = [path.resolve(appRoot, '..', 'bin'), path.resolve(cwd, 'bin')];
 
     for (const candidate of candidates) {
-      const stat = await this.fs.stat(candidate);
+      const stat = await this.fs.stat(candidate).catch(() => null);
       if (stat?.isDirectory) {
         return candidate;
       }
@@ -224,36 +224,28 @@ export class ToolResolver {
 
     for (const entry of TOOL_MANIFEST) {
       const filePath = path.join(binDir, entry.filename);
-      const stat = await this.fs.stat(filePath);
-      let exists = Boolean(stat?.isFile);
-      let sizeBytes = stat?.isFile ? stat.sizeBytes : 0;
-
       const isHardRequired =
         entry.required || (entry.category === 'license' && Boolean(options?.requireLicense));
 
+      let exists = false;
+      let sizeBytes = 0;
       let sha256Match: boolean | undefined;
       let readError: string | undefined;
-      if (exists && sizeBytes > 0 && (options?.verifySha256 || options?.strictSha256)) {
-        try {
+      try {
+        const stat = await this.fs.stat(filePath);
+        exists = Boolean(stat?.isFile);
+        sizeBytes = stat?.isFile ? stat.sizeBytes : 0;
+        if (sizeBytes > 0 && (options?.verifySha256 || options?.strictSha256)) {
           const digest = (await this.fs.computeSha256(filePath)).toUpperCase();
           sha256Match = digest === entry.expectedSha256.toUpperCase();
-        } catch (err) {
-          const code =
-            typeof err === 'object' && err !== null && 'code' in err
-              ? (err as { code?: unknown }).code
-              : undefined;
-          if (code === 'ENOENT') {
-            exists = false;
-            sizeBytes = 0;
-          } else {
-            sha256Match = false;
-            readError =
-              typeof code === 'string' && code.length > 0
-                ? code
-                : err instanceof Error && err.message.trim().length > 0
-                  ? err.message
-                  : 'read error';
-          }
+        }
+      } catch (err) {
+        const code = (err as NodeJS.ErrnoException)?.code;
+        if (code === 'ENOENT') {
+          exists = false;
+          sizeBytes = 0;
+        } else {
+          readError = code || 'read error';
         }
       }
 
@@ -264,10 +256,11 @@ export class ToolResolver {
         required: isHardRequired,
         exists,
         sizeBytes,
+        ...(readError && { readError }),
         ...(sha256Match !== undefined ? { sha256Match } : {}),
       });
 
-      if (!exists) {
+      if (!exists && !readError) {
         if (isHardRequired) {
           missingRequired.push(entry.filename);
         } else if (entry.filename === 'VirtualDesktop11-24H2.exe') {

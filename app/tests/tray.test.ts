@@ -276,8 +276,10 @@ it('lists built-in presets and saved profiles as one radio group and applies a p
 it('locks the preset menu from docking until cleanup ends and names the running preset', async () => {
   const { engine, dispose, presetMenu, pick } = await trayOnReadyEngine();
   const locked: Record<string, boolean> = {};
+  const labels: Record<string, string | undefined> = {};
   engine.onStateChange((s) => {
     locked[s.state] = presetMenu().enabled === false;
+    labels[s.state] = presetMenu().label;
   });
   try {
     await engine.startDock();
@@ -286,7 +288,11 @@ it('locks the preset menu from docking until cleanup ends and names the running 
     pick('Balanced');
     await engine.updateSettings({});
     expect(engine.getSettings().preset).toBe('maximum-99m');
+    // A pending write completes after the session captured its launch settings.
+    await engine.applyPreset('balanced');
     await engine.stopSession();
+    expect(labels.CleaningUp).toBe('Preset · Maximum 99M');
+    expect(labels.Connecting).toBe('Preset · Balanced');
     expect(locked).toEqual({
       Docking: true,
       ActiveSession: true,

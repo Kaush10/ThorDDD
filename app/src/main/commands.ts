@@ -140,7 +140,12 @@ export function commands(
       return text;
     },
     async exportDiagnostics() {
-      return host.saveReport(await report());
+      try {
+        return await host.saveReport(await report());
+      } catch (error) {
+        // Electron forwards the error message to the page. A write error includes the full path.
+        throw Error((error as NodeJS.ErrnoException)?.code || 'Could not save diagnostics');
+      }
     },
     async openExternalHelp(topic) {
       if (topic !== 'usb-debugging') throw Error('Unknown topic');

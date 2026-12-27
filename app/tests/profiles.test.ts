@@ -204,8 +204,6 @@ describe('diagnostics commands', () => {
     expect(copy).toHaveBeenCalledWith(text);
     saveReport.mockResolvedValueOnce(null);
     expect(await api.exportDiagnostics()).toBeNull();
-    saveReport.mockRejectedValueOnce(new Error('EACCES'));
-    await expect(api.exportDiagnostics()).rejects.toThrow('EACCES');
   });
 
   it('writes a report only for the app’s own page, and never to a place the page names', async () => {
@@ -230,5 +228,12 @@ describe('diagnostics commands', () => {
 
     await ipc.get('thor:copyDiagnostics')!({ sender: page, senderFrame: mainFrame });
     expect(copy).toHaveBeenCalledOnce();
+
+    const denied = Object.assign(Error("EACCES: open 'D:/Private Folder/report.json'"), {
+      code: 'EACCES',
+    });
+    saveReport.mockRejectedValueOnce(denied);
+    const save = ipc.get('thor:exportDiagnostics')!;
+    await expect(save({ sender: page, senderFrame: mainFrame })).rejects.toThrow(/^EACCES$/);
   });
 });

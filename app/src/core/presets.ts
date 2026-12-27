@@ -1,9 +1,12 @@
+import { sessionPreset } from './state-machine';
 import type {
   Arrangement,
+  EngineSnapshot,
   PresetId,
   PresetStream,
   ProfileId,
   QualityPresetId,
+  SessionPreset,
   ThorSettings,
   UserProfile,
 } from './types';
@@ -100,6 +103,15 @@ export function resolvePresetLabel(
   profiles: readonly UserProfile[] = [],
 ): string {
   return presetChoices(profiles).find(({ id }) => id === preset)?.label ?? 'Balanced';
+}
+
+/** The launch values stay visible until cleanup finishes, even if a settings write completes. */
+export function currentPreset(
+  { preset, profiles, stream }: ThorSettings,
+  snapshot?: EngineSnapshot,
+): SessionPreset {
+  const launch = snapshot && sessionPreset(snapshot);
+  return launch ?? { preset, presetLabel: resolvePresetLabel(preset, profiles), stream };
 }
 
 export const codecLabel = ({ videoCodec }: Pick<PresetStream, 'videoCodec'>) =>
