@@ -36,7 +36,8 @@ export type Commands = {
   getInitialState: () => Promise<AppBootstrapPayload>;
   startDock: () => Promise<void>;
   stopSession: () => Promise<void>;
-  emergencyRestore: () => Promise<void>;
+  /** Resolves to whether an Ayn Thor took its display defaults back. */
+  emergencyRestore: () => Promise<boolean>;
   recheckTools: () => Promise<void>;
   pollDevicesOnce: () => Promise<void>;
   dismissError: () => Promise<void>;

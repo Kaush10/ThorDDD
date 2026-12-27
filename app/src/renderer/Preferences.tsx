@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { Fragment, useState } from 'react';
 import { findProfileByName, parseProfileName, PROFILE_NAME_MAX } from '../core/presets';
 import { currentAssignment, moveScreen } from '../core/monitor-layout';
 import { locksSettings } from '../core/state-machine';
@@ -94,6 +94,12 @@ const bounds = {
   topBitrateMbps: [4, 150],
   bottomBitrateMbps: [2, 100],
 } as const;
+/** The closest allowed value, so a number that is out of range still does something visible. */
+function clamp(name: keyof typeof bounds, value: string) {
+  const [min, max] = bounds[name];
+  return Math.min(max, Math.max(min, Number(value)));
+}
+const LOCKED = 'Locked until the session ends';
 const panes = ['settings', 'settings-video', 'settings-profiles', 'settings-general'] as const;
 export function Preferences({ ui }: { ui: UI }) {
   return (
@@ -157,9 +163,8 @@ function Displays({ ui }: { ui: UI }) {
       width={64}
       label={String(d[name])}
       onChange={(value) => {
-        const [min, max] = bounds[name];
-        const n = Number(value);
-        if (n >= min && n <= max && n !== d[name]) update({ display: { [name]: n } });
+        const n = clamp(name, value);
+        if (n !== d[name]) update({ display: { [name]: n } });
       }}
     />
   );
@@ -178,7 +183,7 @@ function Displays({ ui }: { ui: UI }) {
           label="Arrangement"
           subtitle={
             locked
-              ? 'Locked until the session ends'
+              ? LOCKED
               : monitors.length > 1
                 ? 'Drag a screen or use the arrow keys'
                 : 'One monitor. Both screens open side by side.'
@@ -270,17 +275,16 @@ function Video({ ui }: { ui: UI }) {
     update,
   } = ui;
   const profile = profiles.find((p) => p.id === preset);
-  const field = (key: 'topBitrateMbps' | 'bottomBitrateMbps') => (
+  const field = (key: 'topBitrateMbps' | 'bottomBitrateMbps', label: string) => (
     <>
       <ValueControl
-        name={key}
+        name={label}
         variant="field"
         width={64}
         label={String(v[key])}
         onChange={(value) => {
-          const [min, max] = bounds[key];
-          const n = Number(value);
-          if (n >= min && n <= max && n !== v[key]) update({ stream: { [key]: n } });
+          const n = clamp(key, value);
+          if (n !== v[key]) update({ stream: { [key]: n } });
         }}
       />
       <span style={{ width: 32 }}>Mbps</span>
@@ -290,28 +294,39 @@ function Video({ ui }: { ui: UI }) {
     <>
       <h2>Quality preset</h2>
       <Segmented
+        name="Quality preset"
         options={presets}
         value={resolvePresetLabel(preset, profiles)}
         stretch
         onChange={ui.preset}
       />
       <span className="summary">
-        {profile
-          ? `Profile “${profile.name}”. `
-          : preset === 'maximum-99m'
-            ? 'Highest fidelity over USB 3. '
-            : ''}
-        {describeStream(v)}.
+        {locksSettings(ui.snapshot.state)
+          ? LOCKED
+          : (profile
+              ? `Profile “${profile.name}”. `
+              : preset === 'maximum-99m'
+                ? 'Highest fidelity over USB 3. '
+                : '') + describeStream(v)}
+        .
       </span>
       <h2>Video</h2>
       <Surface>
-        <PrefRow label="Top screen bitrate" trailing={field('topBitrateMbps')} />
-        <PrefRow label="Bottom screen bitrate" divider trailing={field('bottomBitrateMbps')} />
+        <PrefRow
+          label="Top screen bitrate"
+          trailing={field('topBitrateMbps', 'Top screen bitrate, Mbps')}
+        />
+        <PrefRow
+          label="Bottom screen bitrate"
+          divider
+          trailing={field('bottomBitrateMbps', 'Bottom screen bitrate, Mbps')}
+        />
         <PrefRow
           label="Codec"
           divider
           trailing={
             <Segmented
+              name="Codec"
               options={['H.264', 'H.265']}
               value={codecLabel(v)}
               segmentWidth={64}
@@ -324,6 +339,7 @@ function Video({ ui }: { ui: UI }) {
           divider
           trailing={
             <Segmented
+              name="Refresh target"
               options={['60 Hz', '120 Hz']}
               value={v.operatingRateFps + ' Hz'}
               segmentWidth={64}
@@ -413,11 +429,13 @@ function Profiles({ ui }: { ui: UI }) {
         </div>
       </Surface>
       <span className="summary">
-        {draft.trim() && !name
-          ? 'That name belongs to a built-in preset. Choose another one.'
-          : replaced
-            ? `Replaces what “${replaced.name}” stores with the current setup.`
-            : `${describeStream(stream)}. Arrangement: ${describeArrangement(display, monitors)}.`}
+        {locksSettings(ui.snapshot.state)
+          ? `${LOCKED}.`
+          : draft.trim() && !name
+            ? 'That name belongs to a built-in preset. Choose another one.'
+            : replaced
+              ? `Replaces what “${replaced.name}” stores with the current setup.`
+              : `${describeStream(stream)}. Arrangement: ${describeArrangement(display, monitors)}.`}
       </span>
       <h2>Saved profiles</h2>
       <Surface style={{ minHeight: 0, flexShrink: 1 }}>
@@ -440,6 +458,13 @@ function Profiles({ ui }: { ui: UI }) {
 function ProfileRow({ ui, item, divider }: { ui: UI; item: UserProfile; divider: boolean }) {
   const { settings, monitors, profile } = ui;
   const [mode, setMode] = useState<'view' | 'rename' | 'delete'>('view');
+  // Each mode has its own buttons, so keyboard focus has to be handed to the next set.
+  const [returnTo, setReturnTo] = useState<typeof mode>('view');
+  const open = (next: 'rename' | 'delete') => {
+    setDraft(item.name);
+    setReturnTo(next);
+    setMode(next);
+  };
   const [draft, setDraft] = useState(item.name);
   const name = parseProfileName(draft);
   const holder = name && findProfileByName(settings.profiles, name);
@@ -478,12 +503,13 @@ function ProfileRow({ ui, item, divider }: { ui: UI; item: UserProfile; divider:
       }
       trailing={
         mode === 'view' ? (
-          <>
+          <Fragment key="view">
             {settings.preset === item.id ? (
               <Status label="In use" />
             ) : (
               <Button
                 label="Use"
+                name={`Use ${item.name}`}
                 size="regular"
                 variant="secondary"
                 onClick={() => ui.preset(item.name)}
@@ -491,17 +517,27 @@ function ProfileRow({ ui, item, divider }: { ui: UI; item: UserProfile; divider:
             )}
             <Button
               label="Rename"
+              name={`Rename ${item.name}`}
               variant="plain"
-              onClick={() => {
-                setDraft(item.name);
-                setMode('rename');
-              }}
+              autoFocus={returnTo === 'rename'}
+              onClick={() => open('rename')}
             />
-            <Button label="Delete" variant="plain" onClick={() => setMode('delete')} />
-          </>
+            <Button
+              label="Delete"
+              name={`Delete ${item.name}`}
+              variant="plain"
+              autoFocus={returnTo === 'delete'}
+              onClick={() => open('delete')}
+            />
+          </Fragment>
         ) : (
-          <>
-            <Button label="Cancel" variant="plain" onClick={view} />
+          <Fragment key={mode}>
+            <Button
+              label="Cancel"
+              variant="plain"
+              autoFocus={mode === 'delete'}
+              onClick={view}
+            />
             {mode === 'rename' ? (
               <Button
                 label="Save Name"
@@ -513,12 +549,13 @@ function ProfileRow({ ui, item, divider }: { ui: UI; item: UserProfile; divider:
             ) : (
               <Button
                 label="Delete Profile"
+                name={`Delete profile ${item.name}`}
                 size="regular"
                 variant="destructive"
                 onClick={() => profile.remove(item.id)}
               />
             )}
-          </>
+          </Fragment>
         )
       }
     />
@@ -571,6 +608,7 @@ function General({ ui }: { ui: UI }) {
           label="Theme"
           trailing={
             <Segmented
+              name="Theme"
               options={['System', 'Light', 'Dark']}
               value={resolveThemeLabel(g.theme)}
               segmentWidth={72}

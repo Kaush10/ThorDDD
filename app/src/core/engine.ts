@@ -979,6 +979,7 @@ export class ThorEngine {
     if (this.activeCleanupPromise) {
       return this.activeCleanupPromise;
     }
+    this.lastRecoveryNotice = null;
 
     if (!this.toolHealth) {
       const checked = await this.runPreflight('APP_START');
@@ -1144,6 +1145,8 @@ export class ThorEngine {
           pendingAndroidRestore: false,
         });
       }
+    } else if (emergency) {
+      this.logger.warn('adb', 'No authorized Ayn Thor found, so its display was not reset.');
     } else if (!journal?.pendingAndroidRestore) {
       androidRestoreSucceeded = true;
     }

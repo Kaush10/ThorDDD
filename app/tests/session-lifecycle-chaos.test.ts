@@ -698,6 +698,34 @@ describe('Session Lifecycle & Chaos Matrix (#21–#28 + Safety Invariants)', () 
     );
   });
 
+  it('does not report an Emergency Restore as done when no device took it', async () => {
+    const { fs, clock, runner, displayProvider } = createHarness();
+    let attached = `${THOR_DEVICE_LINE}\n`;
+    runner.onExec(
+      (c) => c.basename === 'adb.exe' && c.args[0] === 'devices',
+      () => ({ exitCode: 0, stdout: `List of devices attached\n${attached}` }),
+    );
+    const engine = new ThorEngine({
+      dataDir: DATA_DIR,
+      fs,
+      clock,
+      runner,
+      displayProvider,
+      toolResolveOptions: { binDirOverride: BIN_DIR },
+      autoStartPolling: false,
+    });
+    await engine.start();
+
+    await engine.emergencyRestore();
+    expect(engine.getLastRecoveryNotice()?.kind).toBe('emergency-restored');
+
+    // The earlier success must not stand in for this attempt.
+    attached = '';
+    await engine.emergencyRestore();
+    expect(engine.getLastRecoveryNotice()).toBeNull();
+    expect(engine.getLogs('warn').at(-1)?.message).toContain('No authorized Ayn Thor found');
+  });
+
   it('supports one-click Emergency Restore and clean shutdown teardown', async () => {
     const { fs, clock, runner, displayProvider } = createHarness();
 
