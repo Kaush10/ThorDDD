@@ -10,8 +10,16 @@ export function companion(engine: ThorEngine, assets: string, open: () => void, 
   const escapeMenuLabel = (label: string) => label.replaceAll('&', '&&');
   const themeBucket = () =>
     nativeTheme.shouldUseDarkColorsForSystemIntegratedUI ? 'dark' : 'light';
-  const icon = (suffix = '') =>
-    nativeImage.createFromPath(join(assets, 'tray-' + themeBucket() + suffix + '.png'));
+  const iconCache = new Map<string, ReturnType<typeof nativeImage.createFromPath>>();
+  const icon = (suffix = '') => {
+    const key = `${themeBucket()}:${suffix}`;
+    let cached = iconCache.get(key);
+    if (!cached) {
+      cached = nativeImage.createFromPath(join(assets, 'tray-' + themeBucket() + suffix + '.png'));
+      iconCache.set(key, cached);
+    }
+    return cached;
+  };
   let lastIconKey = `${themeBucket()}:`;
   let lastMenuKey = '';
   let lastTooltip = '';

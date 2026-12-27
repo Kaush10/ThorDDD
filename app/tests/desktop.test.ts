@@ -219,6 +219,7 @@ describe('main lifecycle & command-runner resource hygiene', () => {
     }));
     vi.doMock('../src/main/ipc', () => ({
       registerIPC: vi.fn(),
+      forwardEngineEvents: vi.fn(() => () => {}),
     }));
     vi.doMock('../src/main/tray', () => ({
       companion: vi.fn(() => disposeTray),

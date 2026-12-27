@@ -6,16 +6,18 @@ import {
   FakeDisplayProvider,
   FakeClock,
   InMemoryFileSystem,
+  LogBuffer,
   ThorEngine,
 } from '../src/core';
 import { commands } from '../src/main/commands';
-import { registerIPC } from '../src/main/ipc';
+import { forwardEngineEvents, registerIPC } from '../src/main/ipc';
 import type { Commands } from '../src/shared';
 
 async function smoke() {
   const fs = new InMemoryFileSystem();
   const clock = new FakeClock({ instantSleep: true });
   const runner = new FakeCommandRunner();
+  const logger = new LogBuffer({ clock });
   fs.seedValidToolBinDir('bin');
   const first = 'THOR-01A9F2';
   const second = 'THOR-02B7C4';
@@ -35,6 +37,7 @@ async function smoke() {
     fs,
     clock,
     runner,
+    logger,
     displayProvider: new FakeDisplayProvider(),
     autoStartPolling: false,
     toolResolveOptions: { binDirOverride: 'bin' },
@@ -96,9 +99,16 @@ async function smoke() {
     },
   };
   registerIPC(win, renderer, handlers);
-  engine.onStateChange((s) => page.send('thor:onStateChange', s));
-  engine.onSettingsChange((s) => page.send('thor:onSettingsChange', s));
-  engine.onLogsAppend((logs) => page.send('thor:onLogsAppend', logs));
+  const ipcCounts = { state: 0, logs: 0 };
+  const rawSend = page.send.bind(page);
+  page.send = ((channel: string, ...args: unknown[]) => {
+    if (channel === 'thor:onStateChange') ipcCounts.state += 1;
+    else if (channel === 'thor:onLogsAppend') ipcCounts.logs += 1;
+    return rawSend(channel, ...args);
+  }) as typeof page.send;
+  const detachEvents = forwardEngineEvents(engine, win, (s) =>
+    page.send('thor:onSettingsChange', s),
+  );
   await win.loadFile(renderer);
   const run = (script: string) => page.executeJavaScript(script);
   const waitFor = (expr: string) =>
@@ -268,18 +278,149 @@ async function smoke() {
   await waitFor(`${outcome}==='Not restored'`);
   await run('window.thorddd.getInitialState()');
   assert.ok(copied);
+
+  // Silent stress gauntlet: rapid 1,500-line log flood stays coalesced and DOM-bounded.
+  await click('All');
+  const logSendsBefore = ipcCounts.logs;
+  for (let i = 1; i <= 1500; i += 1) {
+    if (i % 25 === 0) logger.error('scrcpy', `Stress error #${i}`);
+    else if (i % 10 === 0) logger.warn('scrcpy', `Stress warn #${i}`);
+    else logger.info('engine', `Stress info #${i}`);
+  }
+  await waitFor(`${log}.textContent.includes('Stress error #1500')`);
+  const logSendsAfter = ipcCounts.logs - logSendsBefore;
+  assert.ok(logSendsAfter >= 1 && logSendsAfter <= 25, `Expected coalesced IPC logs, got ${logSendsAfter}`);
+  assert.equal(engine.getLogs().length, 1000);
+  const domRows = await run(`${log}.querySelectorAll('div').length`);
+  assert.ok(domRows <= 80, `Expected bounded virtualized DOM rows, got ${domRows}`);
+  assert.ok(
+    await run(`${log}.scrollHeight-${log}.scrollTop-${log}.clientHeight<20`),
+    'Log should stay pinned to bottom after rapid flood',
+  );
+  // Scrolling up reveals older retained lines without losing tail re-pin on filter reset.
+  await run(`${log}.scrollTop = 0; ${log}.dispatchEvent(new Event('scroll'))`);
+  await waitFor(`${log}.textContent.includes('Stress info #501')`);
+  await click('Errors');
+  await waitFor(`${log}.textContent.includes('Stress error #1500')`);
+  await click('All');
+  await waitFor(`${log}.textContent.includes('Stress error #1500')`);
+
+  // Background log flood while on Companion must not disrupt ready state or drop logs.
+  await click('Companion');
+  attached = [second];
+  status = 'device';
+  await engine.pollDevicesOnce();
+  await board('ready');
+  for (let i = 1; i <= 1200; i += 1) {
+    logger.info('engine', `Background flood #${i}`);
+  }
+  await click('Diagnostics');
+  await board('diagnostics');
+  await waitFor(`${log}.textContent.includes('Background flood #1200')`);
+  await click('Companion');
+  await board('ready');
+
+  // Unchanged poll storm emits zero redundant state IPC messages.
+  const stateSendsBeforePolls = ipcCounts.state;
+  for (let i = 0; i < 25; i += 1) {
+    await engine.pollDevicesOnce();
+  }
+  await run('new Promise((r) => setTimeout(r, 0))');
+  assert.equal(ipcCounts.state - stateSendsBeforePolls, 0);
+
+  // Repeated hot-plug / unauthorized / reconnect / preset switch cycles.
+  const presetCycle = ['balanced', 'competitive-120', 'maximum-99m'] as const;
+  for (let i = 0; i < 12; i += 1) {
+    attached = [];
+    await engine.pollDevicesOnce();
+    status = 'unauthorized';
+    attached = [first];
+    await engine.pollDevicesOnce();
+    status = 'device';
+    await engine.pollDevicesOnce();
+    await engine.applyPreset(presetCycle[i % presetCycle.length]!);
+  }
+  await board('ready');
+  assert.equal(engine.getSettings().preset, 'maximum-99m');
+  assert.equal(win.isVisible(), false);
+
+  // Hidden --demo-state preset & board navigation cycle (zero visible windows, zero errors).
+  const demoWin = new BrowserWindow({
+    show: false,
+    width: 820,
+    height: 580,
+    useContentSize: true,
+    resizable: false,
+    titleBarStyle: 'hidden',
+    titleBarOverlay: { height: 44 },
+    webPreferences: {
+      sandbox: true,
+      contextIsolation: true,
+      nodeIntegration: false,
+      webSecurity: true,
+      backgroundThrottling: false,
+    },
+  });
+  try {
+    demoWin.webContents.on('console-message', (e) => {
+      if (e.level === 'error') errors.push('demo: ' + e.message);
+    });
+    demoWin.webContents.on('preload-error', (_e, _path, err) => errors.push('demo: ' + err.message));
+    await demoWin.loadFile(renderer, { query: { demo: 'ready', theme: 'light' } });
+    await demoWin.webContents.executeJavaScript(`(async () => {
+      for (let i = 0; i < 200; i++) {
+        if (window.__THORDDD_DEMO_READY__ && document.querySelector('[data-board="ready"]')) break;
+        await new Promise((r) => setTimeout(r, 10));
+      }
+      if (!window.__THORDDD_DEMO_READY__) throw new Error('Demo did not settle');
+      const clickBtn = (label) => {
+        const btn = [...document.querySelectorAll('button')].find((b) => b.textContent === label);
+        if (!btn) throw new Error('Missing button: ' + label);
+        btn.click();
+      };
+      for (let cycle = 0; cycle < 4; cycle++) {
+        clickBtn('Preferences');
+        await new Promise((r) => setTimeout(r, 0));
+        clickBtn('Video & Audio');
+        await new Promise((r) => setTimeout(r, 0));
+        clickBtn(cycle % 2 === 0 ? 'Balanced' : 'Maximum 99M');
+        await new Promise((r) => setTimeout(r, 0));
+        clickBtn('Diagnostics');
+        await new Promise((r) => setTimeout(r, 0));
+        clickBtn('Companion');
+        await new Promise((r) => setTimeout(r, 0));
+      }
+    })()`);
+    assert.equal(demoWin.isVisible(), false);
+  } finally {
+    if (!demoWin.isDestroyed()) {
+      const demoGone = new Promise<void>((resolve) =>
+        demoWin.webContents.once('destroyed', () => resolve()),
+      );
+      demoWin.destroy();
+      await demoGone;
+    }
+  }
+
   assert.deepEqual(errors, []);
+  detachEvents();
+  if (!win.isDestroyed()) {
+    const gone = new Promise<void>((resolve) => win.webContents.once('destroyed', () => resolve()));
+    win.destroy();
+    await gone;
+  }
   await engine.shutdown();
   console.log(
-    'Sandboxed Electron smoke passed: onboarding, preset, dock, device choice, teardown, profiles, restore, diagnostics. No renderer errors.',
+    'Sandboxed Electron smoke & stress gauntlet passed: onboarding, preset, dock, device choice, log flood, poll storm, hot-plug churn, hidden demo cycle, teardown, diagnostics. No renderer errors.',
   );
 }
+app.on('window-all-closed', () => {});
 app.disableHardwareAcceleration();
 app
   .whenReady()
   .then(smoke)
   .then(
-    () => app.exit(0),
+    () => app.quit(),
     (error) => {
       console.error(error);
       app.exit(1);

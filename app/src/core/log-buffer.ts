@@ -9,7 +9,8 @@ const DEFAULT_LOG_CAPACITY = 1000;
 export class LogBuffer {
   private readonly capacity: number;
   private readonly clock: Clock;
-  private readonly entries: LogEntry[] = [];
+  private entries: LogEntry[] = [];
+  private head = 0;
   private nextId = 1;
   private readonly listeners = new Set<LogAppendListener>();
 
@@ -37,14 +38,23 @@ export class LogBuffer {
       ...(meta ? { meta } : {}),
     };
     this.entries.push(entry);
-    if (this.entries.length > this.capacity) {
-      this.entries.splice(0, this.entries.length - this.capacity);
+    const overflow = this.entries.length - this.head - this.capacity;
+    if (overflow > 0) {
+      this.head += overflow;
+      if (this.head >= this.capacity) {
+        this.entries = this.entries.slice(this.head);
+        this.head = 0;
+      }
     }
-    for (const listener of [...this.listeners]) {
-      try {
-        listener([entry]);
-      } catch {
-        // Isolate subscriber errors so logging never breaks ADB/cleanup paths
+    if (this.listeners.size > 0) {
+      const batch = [entry];
+      const targets = this.listeners.size === 1 ? this.listeners : [...this.listeners];
+      for (const listener of targets) {
+        try {
+          listener(batch);
+        } catch {
+          // Isolate subscriber errors so logging never breaks ADB/cleanup paths
+        }
       }
     }
     return entry;
@@ -64,9 +74,16 @@ export class LogBuffer {
 
   getEntries(filter?: LogLevel): LogEntry[] {
     if (!filter) {
-      return [...this.entries];
+      return this.entries.slice(this.head);
     }
-    return this.entries.filter((e) => e.level === filter);
+    const result: LogEntry[] = [];
+    for (let i = this.head; i < this.entries.length; i += 1) {
+      const entry = this.entries[i]!;
+      if (entry.level === filter) {
+        result.push(entry);
+      }
+    }
+    return result;
   }
 
   onAppend(listener: LogAppendListener): () => void {

@@ -19,12 +19,13 @@ export async function selfTest(
   assets: string,
   checkRenderer: (engine: ThorEngine) => Promise<boolean>,
 ) {
-  const tools = await new ToolResolver().verify({
+  const toolsPromise = new ToolResolver().verify({
     ...options.toolResolveOptions,
     requireLicense: true,
     verifySha256: true,
     strictSha256: true,
   });
+  toolsPromise.catch(() => undefined);
   const dataDir = mkdtempSync(join(tmpdir(), 'thor-smoke-'));
   const icons = ['icon.ico', ...['light', 'dark'].flatMap((theme) =>
     ['', '-active', '-attention'].map((state) => `tray-${theme}${state}.png`),
@@ -59,7 +60,7 @@ export async function selfTest(
   });
   try {
     const initial = await engine.start();
-    const rendered = await checkRenderer(engine);
+    const [tools, rendered] = await Promise.all([toolsPromise, checkRenderer(engine)]);
     const settings = await new SettingsStore({ dataDir }).load();
     const ready = await engine.pollDevicesOnce();
     const active = ready.state === 'Connecting' ? await engine.startDock() : null;

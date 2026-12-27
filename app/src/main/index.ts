@@ -2,7 +2,7 @@ import { app, BrowserWindow, clipboard, dialog, nativeTheme, screen, shell } fro
 import { writeFile } from 'node:fs/promises';
 import { homedir, hostname, release, userInfo } from 'node:os';
 import { basename, dirname, join } from 'node:path';
-import { registerIPC } from './ipc';
+import { forwardEngineEvents, registerIPC } from './ipc';
 import { ThorEngine, type ThorSettings } from '../core';
 import { parseBoard, type Events, type Board } from '../shared';
 import { commands } from './commands';
@@ -61,7 +61,7 @@ function createWindow(board?: Board) {
     frame: !tray && !capturing,
     titleBarStyle: 'hidden',
     titleBarOverlay: tray || capturing ? false : overlay(),
-    icon: join(assets, 'icon.ico'),
+    icon: testing ? undefined : join(assets, 'icon.ico'),
     backgroundColor: canvas(),
     autoHideMenuBar: true,
     webPreferences: {
@@ -74,7 +74,7 @@ function createWindow(board?: Board) {
     },
   });
   win.removeMenu();
-  if (!board && process.platform === 'win32' && Number(release().split('.')[2]) >= 22621) {
+  if (!board && !capturing && !testing && process.platform === 'win32' && Number(release().split('.')[2]) >= 22621) {
     try {
       win.setBackgroundMaterial('mica');
     } catch {
@@ -170,18 +170,14 @@ async function live() {
   screen.on('display-added', displays);
   screen.on('display-removed', displays);
   screen.on('display-metrics-changed', displays);
-  const offState = engine.onStateChange((s) => send('onStateChange', s));
-  const offLogs = engine.onLogsAppend((logs) => send('onLogsAppend', logs));
-  const offSettings = engine.onSettingsChange(settings);
+  const offEngine = forwardEngineEvents(engine, win, settings);
   detachListeners = () => {
     nativeTheme.off('updated', onThemeUpdated);
     screen.off('display-added', displays);
     screen.off('display-removed', displays);
     screen.off('display-metrics-changed', displays);
     app.off('second-instance', open);
-    offState();
-    offLogs();
-    offSettings();
+    offEngine();
     // Restoring the Thor can take seconds, and this window can no longer show or accept anything.
     win.destroy();
   };
@@ -228,28 +224,42 @@ app
         connectRenderer(engine, win);
         try {
           await win.loadFile(renderer);
-          return await win.webContents.executeJavaScript(`(async () => {
-            for (let i = 0; i < 100; i++) {
-              if (document.querySelector('[data-board="onboarding-1"] h1')) {
-                // Keep requests in flight, so every run closes the window in the middle of some.
-                const ask = () => window.thorddd.getInitialState().then(ask);
-                for (let n = 0; n < 50; n++) ask();
-                return true;
+          return await win.webContents.executeJavaScript(`new Promise((resolve) => {
+            const trigger = () => {
+              if (!document.querySelector('[data-board="onboarding-1"] h1')) return false;
+              // Keep requests in flight, so every run closes the window in the middle of some.
+              const ask = () => window.thorddd.getInitialState().then(ask);
+              for (let n = 0; n < 50; n++) ask();
+              return true;
+            };
+            if (trigger()) return resolve(true);
+            const timer = setTimeout(() => { obs.disconnect(); resolve(false); }, 5000);
+            const obs = new MutationObserver(() => {
+              if (trigger()) {
+                clearTimeout(timer);
+                obs.disconnect();
+                resolve(true);
               }
-              await new Promise(resolve => setTimeout(resolve, 50));
-            }
-            return false;
-          })()`);
+            });
+            obs.observe(document.documentElement, { childList: true, subtree: true });
+          })`);
         } finally {
-          win.destroy();
+          if (!win.isDestroyed()) {
+            const gone = new Promise<void>((resolve) =>
+              win.webContents.once('destroyed', () => resolve()),
+            );
+            win.destroy();
+            await gone;
+          }
         }
       });
       const ok = Object.values(checks).every((check) => check.ok);
       console.log(JSON.stringify({ ok, version: app.getVersion(), isPackaged: app.isPackaged, checks }));
-      app.exit(ok ? 0 : 1);
+      if (ok) app.quit();
+      else app.exit(1);
     } else if (capturing) {
       await capture(createWindow, renderer, join(root, 'out', 'captures'));
-      app.exit(0);
+      app.quit();
     } else if (app.commandLine.hasSwitch('demo-state')) {
       const board = parseBoard(app.commandLine.getSwitchValue('demo-state'));
       nativeTheme.themeSource =
