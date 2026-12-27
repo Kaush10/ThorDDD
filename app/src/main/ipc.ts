@@ -92,7 +92,10 @@ export function registerIPC(win: BrowserWindow, renderer: string, handlers: Comm
  * burst microtask and then pace sustained floods to one bounded batch per frame (~16 ms).
  */
 export function forwardEngineEvents(
-  engine: Pick<ThorEngine, 'onStateChange' | 'onLogsAppend' | 'onSettingsChange'> &
+  engine: Pick<
+    ThorEngine,
+    'onStateChange' | 'onLogsAppend' | 'onSettingsChange' | 'onSessionsChange'
+  > &
     Partial<Pick<ThorEngine, 'getSnapshot'>>,
   win: BrowserWindow,
   onSettings: (settings: ThorSettings) => void,
@@ -172,6 +175,10 @@ export function forwardEngineEvents(
     if (!disposed) onSettings(settings);
   });
 
+  const offSessions = engine.onSessionsChange((sessions) => {
+    if (canSend()) win.webContents.send('thor:onSessionsChange', sessions);
+  });
+
   return () => {
     if (disposed) return;
     disposed = true;
@@ -184,5 +191,6 @@ export function forwardEngineEvents(
     offState();
     offLogs();
     offSettings();
+    offSessions();
   };
 }

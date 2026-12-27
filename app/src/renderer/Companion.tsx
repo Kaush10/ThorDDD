@@ -46,7 +46,7 @@ export function Companion({ ui }: { ui: UI }) {
   const switchRequest = useRef(0);
   const retrying = useRef(false);
   const waiting = board === 'waiting';
-  const ready = board === 'ready';
+  const ready = board === 'ready' || board === 'multi-device';
   const approval = board === 'unauthorized';
   const session = s.state === 'ActiveSession' ? s.session : null;
   const error = s.state === 'Error' ? s.error : null;
@@ -73,7 +73,7 @@ export function Companion({ ui }: { ui: UI }) {
       ];
   const deviceCheck = checkDevice(s);
   const blocked = ready && deviceCheck.level === 'blocked';
-  const choice = dockChoice(s, general.autoDockOnConnect, switchingTo);
+  const choice = dockChoice(s, switchingTo);
   const retry = () => {
     if (demo) {
       go('ready');
@@ -118,7 +118,7 @@ export function Companion({ ui }: { ui: UI }) {
       )}
       <Surface variant="hero" direction="row" style={{ flexGrow: 1, minHeight: 0 }}>
         <div className="center device">
-          <ThorPlate width={banner ? 205 : 246} state={board} />
+          <ThorPlate width={banner ? 205 : 246} state={ready ? 'ready' : board} />
         </div>
         <section className="column grow session">
           <div className="column start" style={{ gap: 6 }}>
@@ -155,13 +155,12 @@ export function Companion({ ui }: { ui: UI }) {
                               : 'Ayn Thor is ready'
                             : 'Connect your Ayn Thor'))}
                   </h1>
-                  {running ? (
-                    <p>Keep your Ayn Thor connected.</p>
-                  ) : choice ? (
+                  {choice ? (
                     <div
                       role="radiogroup"
                       aria-label="Device to dock"
                       aria-busy={switchingTo !== null}
+                      aria-disabled={choice.locked}
                       className="column choice"
                     >
                       {choice.options.map(({ serial, name }) => (
@@ -170,6 +169,7 @@ export function Companion({ ui }: { ui: UI }) {
                             type="radio"
                             name="dock-device"
                             checked={serial === choice.selected}
+                            disabled={choice.locked}
                             onChange={() => void choose(serial)}
                           />
                           <strong>{name}</strong>
@@ -177,6 +177,8 @@ export function Companion({ ui }: { ui: UI }) {
                         </label>
                       ))}
                     </div>
+                  ) : running ? (
+                    <p>Keep your Ayn Thor connected.</p>
                   ) : ready ? (
                     <code>{device?.serial}</code>
                   ) : (
@@ -273,7 +275,9 @@ export function Companion({ ui }: { ui: UI }) {
                     demo ? go('active') : safeCall(() => window.thorddd?.startDock())
                   }
                 />
-                {running ? null : waiting ? (
+                {running ? (
+                  choice && <span>Keep your Ayn Thor connected.</span>
+                ) : waiting ? (
                   <button className="help" onClick={() => go('onboarding-2')}>
                     Need help connecting?
                   </button>

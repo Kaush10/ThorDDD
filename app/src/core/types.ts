@@ -205,6 +205,18 @@ export interface SessionPreset {
   stream: ThorSettings['stream'];
 }
 
+export const SESSION_OUTCOMES = ['Clean exit', 'Recovered', 'Error'] as const;
+export type SessionOutcome = (typeof SESSION_OUTCOMES)[number];
+
+/** One dock run, kept after it ends. It never names the device. */
+export interface SessionRecord extends Omit<SessionPreset, 'stream'> {
+  sessionId: string;
+  startedAt: string;
+  /** Null when ThorDDD stopped before the session did. */
+  durationMs: number | null;
+  outcome: SessionOutcome;
+}
+
 export interface ActiveSessionContext extends SessionPreset {
   sessionId: string;
   device: DeviceInfo;
@@ -277,6 +289,8 @@ export interface AppBootstrapPayload {
   settings: ThorSettings;
   monitors: WindowsMonitorInfo[];
   recentLogs: LogEntry[];
+  /** Newest first. */
+  recentSessions: SessionRecord[];
 }
 
 export type DockingStep =
@@ -327,6 +341,7 @@ export type EngineSnapshot =
       launch: SessionPreset;
       toolHealth: ToolHealthReport;
       device: DeviceInfo;
+      devices: DeviceInfo[];
       step: DockingStep;
       progressPct: number;
     }
@@ -341,6 +356,8 @@ export type EngineSnapshot =
       toolHealth: ToolHealthReport;
       reason: CleanupReason;
       deviceSerial?: string;
+      /** Empty after a session, which does not track the other devices. */
+      devices: DeviceInfo[];
       step: string;
     }
   | {

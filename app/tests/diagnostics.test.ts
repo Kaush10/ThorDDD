@@ -169,6 +169,24 @@ function reportInput(): DiagnosticsInput {
       createdAt: '2026-12-19T11:00:00.000Z',
       updatedAt: '2026-12-19T11:30:00.000Z',
     },
+    sessions: [
+      {
+        sessionId: 'two',
+        startedAt: '2026-12-19T10:00:00.000Z',
+        durationMs: 872_400,
+        preset: 'profile:one',
+        presetLabel: 'Sam and Alex co-op',
+        outcome: 'Error',
+      },
+      {
+        sessionId: 'one',
+        startedAt: '2026-12-18T10:00:00.000Z',
+        durationMs: null,
+        preset: 'balanced',
+        presetLabel: 'Balanced',
+        outcome: 'Recovered',
+      },
+    ],
     logs: [
       {
         id: 1,
@@ -260,6 +278,10 @@ describe('diagnostics report', () => {
       },
       journal: { deviceSerial: '<serial-2>', pendingAndroidRestore: true },
     });
+    expect(report.recentSessions).toEqual([
+      '2026-12-19T10:00:00.000Z Error, 872 s, Saved profile',
+      '2026-12-18T10:00:00.000Z Recovered, unknown length, Balanced',
+    ]);
     expect(report.logs).toEqual([
       '2026-12-19T11:59:00.000Z WARN [adb] Android restore incomplete for <serial-2> ' +
         String.raw`{"serial":"<serial-3>","cwd":"C:\\Users\\<user>\\AppData","tries":3}`,

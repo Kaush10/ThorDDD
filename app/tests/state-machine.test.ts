@@ -177,6 +177,7 @@ describe('State Machine & Core Invariants', () => {
       launch,
       toolHealth: MOCK_TOOL_HEALTH,
       device: MOCK_THOR,
+      devices: [MOCK_THOR],
       step: 'waking-device',
       progressPct: 35,
     };
@@ -206,6 +207,7 @@ describe('State Machine & Core Invariants', () => {
       launch,
       toolHealth: MOCK_TOOL_HEALTH,
       device: MOCK_THOR,
+      devices: [MOCK_THOR],
       step: 'refreshing-input',
       progressPct: 96,
     };
@@ -414,6 +416,7 @@ describe('State Machine & Core Invariants', () => {
       launch,
       toolHealth: MOCK_TOOL_HEALTH,
       device: MOCK_THOR,
+      devices: [MOCK_THOR],
       step: 'launching-bottom-screen',
       progressPct: 72,
     };

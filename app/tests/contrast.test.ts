@@ -72,6 +72,14 @@ describe('theme tokens', () => {
       expect(failures).toEqual([]);
     });
 
+  // WCAG 1.4.11 asks 3:1 of the shapes that show a control's state, here the device picker's radios.
+  for (const theme of ['light', 'dark'] as const)
+    it(`keep the radio ring and its checked fill at 3:1 in ${theme}`, () => {
+      const surface = token(theme, 'surface');
+      for (const shape of ['text-tertiary', 'accent'])
+        expect(contrast(token(theme, shape), surface), shape).toBeGreaterThanOrEqual(3);
+    });
+
   // Primary button label on its fill. Pressing only scales the button, so a mouse press keeps the
   // hover filter and a keyboard press keeps the resting colors.
   for (const theme of ['light', 'dark'] as const)
