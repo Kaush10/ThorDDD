@@ -234,13 +234,21 @@ async function smoke() {
     assert.equal(await run(`${group}.querySelector('label:has(:checked)').title`), second);
   };
   const finishDock = holdNext('dumpsys');
-  await click('Start Dual-Screen');
+  holdSwitch();
+  await run(`${group}.querySelector('input:not(:checked)').click()`);
+  await waitFor(`${start}.disabled`);
+  const docking = engine.startDock();
+  await waitFor(
+    `${group}.getAttribute('aria-disabled')==='true'&&${group}.getAttribute('aria-busy')==='false'`,
+  );
+  finishSwitch();
   await assertLocked('Starting dual-screen mode');
   const finishRestore = holdNext('reset');
   const stopped = engine.stopSession();
   await assertLocked('Restoring display settings');
   finishDock();
   finishRestore();
+  await docking;
   await stopped;
   await waitFor(`!${start}.disabled`);
   assert.equal(selected(), second);

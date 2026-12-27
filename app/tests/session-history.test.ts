@@ -7,7 +7,9 @@ import {
   FakeCommandRunner,
   FakeDisplayProvider,
   InMemoryFileSystem,
+  LogBuffer,
   SESSION_HISTORY_FILENAME,
+  SessionHistoryStore,
   ThorEngine,
 } from '../src/core';
 import { fixture, type UI } from '../src/renderer/model';
@@ -15,6 +17,18 @@ import { Diagnostics } from '../src/renderer/Screens';
 
 const SERIAL = 'THOR-HISTORY-1';
 const HISTORY = `data/${SESSION_HISTORY_FILENAME}`;
+const run = {
+  sessionId: 'one',
+  startedAt: '2026-12-19T09:14:07.000Z',
+  durationMs: null,
+  preset: 'balanced',
+  presetLabel: 'Balanced',
+  outcome: 'Error',
+} as const;
+
+function historyStore(fs: InMemoryFileSystem) {
+  return new SessionHistoryStore({ fs, dataDir: 'data', logger: new LogBuffer(), onChange: vi.fn() });
+}
 
 async function launch(fs = new InMemoryFileSystem()) {
   fs.seedValidToolBinDir('bin');
@@ -47,6 +61,87 @@ async function launch(fs = new InMemoryFileSystem()) {
 }
 
 describe('recent sessions', () => {
+  it('keeps the newest valid row per run in a BOM-prefixed file', async () => {
+    const fs = new InMemoryFileSystem();
+    const row = { ...run, durationMs: 1000, outcome: 'Clean exit' };
+    const invalid = [-1, 1.5, 1e20].map((durationMs) => ({
+      ...row,
+      sessionId: String(durationMs),
+      durationMs,
+    }));
+    fs.seedFile(
+      HISTORY,
+      '\uFEFF' +
+        JSON.stringify([
+          ...invalid,
+          row,
+          { ...row, outcome: 'Error' },
+          { ...row, sessionId: 'two', startedAt: 'invalid' },
+        ]),
+    );
+    expect((await launch(fs)).engine.getRecentSessions()).toEqual([row]);
+  });
+
+  it('persists recovery after a slow start write and a failed finish write', async () => {
+    const fs = new InMemoryFileSystem();
+    const history = historyStore(fs);
+    const write = fs.writeFileAtomic.bind(fs);
+    fs.writeFileAtomic = async (file, content) => {
+      const [row] = JSON.parse(content);
+      if (row.durationMs === null) await new Promise((resolve) => setImmediate(resolve));
+      else if (row.outcome === 'Error') throw Error('EPERM');
+      return write(file, content);
+    };
+    await Promise.all([
+      history.begin(run),
+      history.finish({ ...run, durationMs: 1000 }),
+      history.markRecovered(run.sessionId),
+    ]);
+    expect(JSON.parse(await fs.readFile(HISTORY))).toEqual([
+      { ...run, durationMs: 1000, outcome: 'Recovered' },
+    ]);
+  });
+
+  it('preserves an interrupted start when an older run is recovered', async () => {
+    const fs = new InMemoryFileSystem();
+    const history = historyStore(fs);
+    await history.finish({ ...run, durationMs: 1000 });
+    const next = { ...run, sessionId: 'two' };
+    await Promise.all([history.begin(next), history.markRecovered(run.sessionId)]);
+    expect(history.sessions).toHaveLength(1);
+    expect((await launch(fs)).engine.getRecentSessions()).toEqual([
+      next,
+      { ...run, durationMs: 1000, outcome: 'Recovered' },
+    ]);
+  });
+
+  it('records zero elapsed time when the clock moves back before stop', async () => {
+    const { engine, clock, fs } = await launch();
+    await engine.startDock();
+    vi.spyOn(clock, 'now').mockReturnValue(clock.now() - 10_000);
+    await engine.stopSession();
+    expect(JSON.parse(await fs.readFile(HISTORY))[0].durationMs).toBe(0);
+  });
+
+  it('keeps an unsaved failure through a recheck and persists it with the next run', async () => {
+    const { engine, runner, fs, outcomes } = await launch();
+    await engine.startDock();
+    const write = fs.writeFileAtomic.bind(fs);
+    fs.writeFileAtomic = async (file, content) => {
+      if (file.endsWith(SESSION_HISTORY_FILENAME)) throw Error('EPERM');
+      return write(file, content);
+    };
+    runner.spawned[0]!.crash(1);
+    await vi.waitFor(() => expect(engine.getSnapshot().state).toBe('Error'));
+    fs.writeFileAtomic = write;
+    await engine.recheckTools();
+    await engine.pollDevicesOnce();
+    await engine.startDock();
+    await engine.stopSession();
+    expect(outcomes()).toEqual(['Clean exit', 'Error']);
+    expect((await launch(fs)).outcomes()).toEqual(outcomes());
+  });
+
   it('records when a session started, how long it ran and its preset, without naming the device', async () => {
     const { engine, clock, fs } = await launch();
     await engine.applyPreset('balanced');
@@ -159,6 +254,7 @@ describe('recent sessions', () => {
     await emergency;
     const resets = runner.calls.slice(mark).filter((c) => c.args.includes('size'));
     expect(resets).toHaveLength(2);
+    expect(engine.getRecentSessions().map((s) => s.outcome)).toEqual(['Recovered']);
     expect(engine.getLastRecoveryNotice()?.kind).toBe('emergency-restored');
   });
 

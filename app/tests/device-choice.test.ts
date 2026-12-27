@@ -19,11 +19,13 @@ const B = 'THOR-B';
 async function launch(...attached: string[]) {
   const fs = new InMemoryFileSystem();
   fs.seedValidToolBinDir('bin');
-  const usb = { attached };
+  const usb = { attached, status: new Map<string, string>() };
   const runner = new FakeCommandRunner().onExec(
     (c) => c.args[0] === 'devices',
     () => ({
-      stdout: `List of devices attached\n${usb.attached.map((s) => `${s} device model:Ayn_Thor\n`).join('')}`,
+      stdout:
+        'List of devices attached\n' +
+        usb.attached.map((s) => `${s} ${usb.status.get(s) ?? 'device'} model:Ayn_Thor\n`).join(''),
     }),
   );
   const engine = new ThorEngine({
@@ -42,7 +44,7 @@ async function launch(...attached: string[]) {
     if (s.state === 'ActiveSession') return s.session.device.serial;
     return s.state === 'Connecting' ? s.device.serial : s.state;
   };
-  return { engine, usb, target };
+  return { engine, usb, target, runner };
 }
 
 function companion(snapshot: EngineSnapshot) {
@@ -60,6 +62,49 @@ function companion(snapshot: EngineSnapshot) {
 }
 
 describe('choosing between connected devices', () => {
+  it('offers an authorized fallback without auto-starting it or forgetting the pick', async () => {
+    const { engine, usb, target } = await launch(A, B);
+    await engine.selectDevice(B);
+    await engine.updateSettings({ general: { autoDockOnConnect: true } });
+    for (const status of ['unauthorized', 'offline']) {
+      usb.status.set(B, status);
+      expect((await engine.pollDevicesOnce()).state).toBe('Connecting');
+      await engine.selectDevice(B);
+      expect(target()).toBe(A);
+    }
+    usb.status.delete(B);
+    expect((await engine.pollDevicesOnce()).state).toBe('Connecting');
+    expect(target()).toBe(B);
+  });
+
+  it('releases a stop hold on unplug during cleanup even when another device stays', async () => {
+    const { engine, usb, target } = await launch(A, B);
+    await engine.startDock();
+    usb.attached = [B];
+    await engine.stopSession();
+    expect(target()).toBe(B);
+    usb.attached = [A];
+    await engine.updateSettings({ general: { autoDockOnConnect: true } });
+    expect((await engine.pollDevicesOnce()).state).toBe('ActiveSession');
+    expect(target()).toBe(A);
+  });
+
+  it('locks a pending restore to its own device when the other two are ready', async () => {
+    const { engine, usb, runner } = await launch(A, B, 'THOR-C');
+    await engine.startDock();
+    usb.attached = [B, 'THOR-C'];
+    runner.onExecOnce(
+      (c) => c.args.includes('size'),
+      () => ({ exitCode: 1, stderr: 'device offline' }),
+    );
+    await engine.pollDevicesOnce();
+    const cleanup = engine.emergencyRestore();
+    const locked = engine.getSnapshot();
+    expect(locked).toMatchObject({ state: 'CleaningUp', deviceSerial: A });
+    expect(companion(locked)).not.toContain('radiogroup');
+    await cleanup;
+  });
+
   it('remembers the pick through polls and sessions, and falls back once it is unplugged', async () => {
     const { engine, usb, target } = await launch(A, B);
     expect(target()).toBe(A);
@@ -103,6 +148,7 @@ describe('choosing between connected devices', () => {
     await engine.stopSession();
     await docking;
     await Promise.all(attempts);
+    expect(engine.getRecentSessions().map((s) => s.outcome)).toEqual(['Clean exit']);
     expect([...seen.keys()]).toEqual(['Docking', 'CleaningUp', 'Connecting']);
     for (const state of ['Docking', 'CleaningUp']) {
       const markup = companion(seen.get(state)!);

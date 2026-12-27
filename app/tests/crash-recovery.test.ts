@@ -248,6 +248,7 @@ describe('crash recovery', () => {
         await engine.pollDevicesOnce();
       });
       const engine = await relaunch(world);
+      expect.soft(engine.getRecentSessions(), steps[step - 1]).toMatchObject([{ outcome: 'Recovered' }]);
       expect
         .soft(await outcome(world, engine), `died after step ${step}, ${steps[step - 1]}`)
         .toEqual(restored);
