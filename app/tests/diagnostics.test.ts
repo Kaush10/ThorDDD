@@ -202,6 +202,44 @@ function reportInput(): DiagnosticsInput {
 }
 
 describe('diagnostics report', () => {
+  it('fits ten sessions and the newest logs even when saved profiles alone exceed the limit', () => {
+    const input = reportInput();
+    input.settings.profiles = Array.from({ length: 200 }, (_, i) => ({
+      ...input.settings.profiles[0]!,
+      id: `profile:${i}`,
+      name: `Home ${i}`,
+    }));
+    input.sessions = Array.from({ length: 10 }, (_, i) => ({
+      ...input.sessions[0]!,
+      sessionId: String(i),
+    }));
+    const text = formatDiagnostics(input);
+    expect(text.length).toBeLessThan(65_536);
+    const report = JSON.parse(text);
+    expect(report.recentSessions).toHaveLength(10);
+    expect(report.logs.at(-1)).toContain('Android restore incomplete');
+  });
+
+  it('redacts the cleanup target and saved or deleted profile names echoed in logs', async () => {
+    const input = reportInput();
+    const fs = new InMemoryFileSystem();
+    fs.seedValidToolBinDir('bin');
+    input.snapshot = {
+      state: 'CleaningUp',
+      devices: [],
+      deviceSerial: SERIAL,
+      reason: 'user-stop',
+      step: 'Closing windows',
+      toolHealth: await new ToolResolver(fs).verify({ binDirOverride: 'bin' }),
+    };
+    input.sessions = [{ ...input.sessions[0]!, presetLabel: 'Old favorite' }];
+    input.logs = [{ ...input.logs[0]!, message: `${SERIAL} Sam and Alex co-op, Old favorite` }];
+    const text = formatDiagnostics(input);
+    for (const name of [SERIAL, 'Old favorite', 'Sam and Alex co-op']) {
+      expect(text).not.toContain(name);
+    }
+  });
+
   it('distinguishes unreadable files from mismatches without publishing the install path', async () => {
     const input = reportInput();
     const fs = new InMemoryFileSystem();

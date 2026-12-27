@@ -147,13 +147,9 @@ export function selectPreferredDevice(
   devices: readonly DeviceInfo[],
   preferredSerial?: string | null,
 ): DeviceInfo | undefined {
-  if (preferredSerial) {
-    const match = devices.find((d) => d.serial === preferredSerial);
-    if (match) {
-      return match;
-    }
-  }
-  return devices[0];
+  const match = devices.find((d) => d.serial === preferredSerial);
+  if (match?.status === 'device') return match;
+  return devices.find((d) => d.status === 'device') ?? match ?? devices[0];
 }
 
 export function normalizeStayOnRestoreValue(rawStdout: string): number {

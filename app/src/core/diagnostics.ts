@@ -1,4 +1,4 @@
-import { currentPreset, describeStream, QUALITY_PRESETS } from './presets';
+import { currentPreset, describeStream, isProfileId, QUALITY_PRESETS } from './presets';
 import type {
   DeviceInfo,
   EngineSnapshot,
@@ -192,7 +192,16 @@ function checksum({ exists, sha256Match, readError }: ToolFileCheck): string {
 export function formatDiagnostics(input: DiagnosticsInput): string {
   const { host, settings, monitors, journal, toolHealth } = input;
   const devices = devicesIn(input.snapshot);
-  const { preset, stream } = currentPreset(settings, input.snapshot);
+  const { preset, presetLabel, stream } = currentPreset(settings, input.snapshot);
+  const profileNames = anyOf(
+    [
+      ...settings.profiles.map((p) => p.name),
+      ...input.sessions.filter((s) => isProfileId(s.preset)).map((s) => s.presetLabel),
+      ...(isProfileId(preset) ? [presetLabel] : []),
+    ],
+    WORD_START,
+    WORD_END,
+  );
   // Windows monitor IDs identify this PC, so the report numbers them.
   const monitorRef = (id: string | null) => {
     const index = monitors.findIndex((m) => m.id === id);
@@ -210,6 +219,9 @@ export function formatDiagnostics(input: DiagnosticsInput): string {
     serials: [
       ...new Set([
         ...devices.map((d) => d.serial),
+        ...(input.snapshot.state === 'CleaningUp' && input.snapshot.deviceSerial
+          ? [input.snapshot.deviceSerial]
+          : []),
         ...(journal ? [journal.deviceSerial] : []),
         ...input.serials,
       ]),
@@ -224,7 +236,8 @@ export function formatDiagnostics(input: DiagnosticsInput): string {
     if (typeof value !== 'string') return value;
     if (value.length > 4096) return '<long output omitted>';
     if (/[\0\uFFFD]/u.test(value)) return '<binary output omitted>';
-    return redact(install ? value.replace(install, '<bin>') : value);
+    const clean = redact(install ? value.replace(install, '<bin>') : value);
+    return profileNames ? clean.replace(profileNames, '<profile>') : clean;
   }
 
   const report = {
@@ -283,9 +296,21 @@ export function formatDiagnostics(input: DiagnosticsInput): string {
   // Count escaped characters after redaction. Drop oldest entries first and leave room for the count.
   const smaller: typeof report = JSON.parse(text);
   let length = text.length;
+  if (JSON.stringify({ ...smaller, logs: [] }, null, 2).length >= COMMENT_LIMIT - 10) {
+    smaller.settings.profiles = smaller.settings.profiles.filter(
+      (p) => p.id === smaller.settings.preset,
+    );
+    length = JSON.stringify(smaller, null, 2).length;
+  }
   while (length >= COMMENT_LIMIT - 10 && smaller.logs.length) {
     length -= JSON.stringify(smaller.logs.shift()).length + 6;
     smaller.earlierLogLines++;
   }
-  return JSON.stringify(smaller, null, 2);
+  const trimmed = JSON.stringify(smaller, null, 2);
+  if (trimmed.length < COMMENT_LIMIT) return trimmed;
+  return JSON.stringify(
+    { report: smaller.report, state: smaller.state.name, omitted: 'Report exceeded the size limit' },
+    null,
+    2,
+  );
 }

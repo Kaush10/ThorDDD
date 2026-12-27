@@ -461,6 +461,7 @@ describe('renderer IPC reconciliation, re-entrancy, and rejection handling', () 
     emitter.emit('thor:onStateChange', {}, liveActive.snapshot);
     emitter.emit('thor:onThemeChange', {}, 'dark');
     emitter.emit('thor:onLogsAppend', {}, [liveLog]);
+    emitter.emit('thor:onSessionsChange', {}, []);
 
     // Stale getInitialState() resolves afterward
     resolveInitial(staleReconcile);
@@ -468,6 +469,9 @@ describe('renderer IPC reconciliation, re-entrancy, and rejection handling', () 
 
     expect(state.snapshot.state).toBe('ActiveSession');
     expect(state.resolvedTheme).toBe('dark');
+    expect(state.recentSessions).toEqual([]);
+    emitter.emit('thor:onSessionsChange', {}, liveActive.recentSessions);
+    expect(state.recentSessions).toEqual(liveActive.recentSessions);
     // Un-superseded field from reconciled payload is still applied
     expect(state.settings.general.launchAtLogin).toBe(true);
     // Both reconciled logs and live log are present without duplicates
