@@ -6,7 +6,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import type { BrowserWindow, IpcRenderer } from 'electron';
-import { createDefaultSettings } from '../src/core';
+import { createDefaultSettings, dockChoice } from '../src/core';
 import type {
   AppBootstrapPayload,
   DeviceInfo,
@@ -23,7 +23,6 @@ import { Preferences } from '../src/renderer/Preferences';
 import { Diagnostics } from '../src/renderer/Screens';
 import { Theme } from '../src/renderer/kit';
 import {
-  dockChoice,
   fixture,
   formatLogTimestamp,
   presetId,

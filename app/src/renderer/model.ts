@@ -17,6 +17,7 @@ import type {
   UserProfile,
   WindowsMonitorInfo,
 } from '../core/types';
+import { modelName } from '../core/devices';
 import { currentAssignment, resolveMonitorLayout } from '../core/monitor-layout';
 import {
   applyPresetToSettings,
@@ -25,7 +26,6 @@ import {
   presetChoices,
   QUALITY_PRESETS,
   resolvePresetLabel,
-  savedDevice,
 } from '../core/presets';
 import { locksSettings } from '../core/state-machine';
 import { elapsed, type Board, type Bridge, type Patch } from '../shared';
@@ -317,13 +317,8 @@ export function companionBoard(snapshot: EngineSnapshot): Board {
   }
 }
 
-type SavedDevices = ThorSettings['devices'];
-
-export const modelName = ({ model, isLikelyThor }: DeviceInfo) =>
-  model?.replaceAll('_', ' ') ?? (isLikelyThor ? 'Ayn Thor' : 'Android device');
-
 /** Every device Preferences can edit: the authorized ones connected now, then the other saved ones. */
-export function editableDevices(snapshot: EngineSnapshot, saved: SavedDevices) {
+export function editableDevices(snapshot: EngineSnapshot, saved: ThorSettings['devices']) {
   const connected =
     'devices' in snapshot
       ? snapshot.devices
@@ -339,32 +334,6 @@ export function editableDevices(snapshot: EngineSnapshot, saved: SavedDevices) {
   return [...rows, ...others];
 }
 
-/**
- * The Companion's dock choice, present only when several authorized devices are connected. It stays
- * in place but locked while one of them is docking or being restored. `switchingTo` is a pick the
- * engine has not confirmed yet. It is shown only while that device is still connected.
- */
-export function dockChoice(
-  snapshot: EngineSnapshot,
-  switchingTo: string | null,
-  saved: SavedDevices,
-): {
-  options: { serial: string; name: string }[];
-  selected: string;
-  locked: boolean;
-} | null {
-  const { state } = snapshot;
-  if (state !== 'Connecting' && state !== 'Docking' && state !== 'CleaningUp') return null;
-  const options = snapshot.devices
-    .filter((d) => d.status === 'device')
-    .map((d) => ({ serial: d.serial, name: savedDevice(saved, d.serial)?.nickname ?? modelName(d) }));
-  if (options.length < 2) return null;
-  const docked = state === 'CleaningUp' ? snapshot.deviceSerial : snapshot.device.serial;
-  if (!docked || !options.some((o) => o.serial === docked)) return null;
-  const locked = locksSettings(state);
-  const picked = locked ? undefined : options.find((o) => o.serial === switchingTo);
-  return { options, selected: picked?.serial ?? docked, locked };
-}
 export type UI = AppBootstrapPayload & {
   board: Board;
   go: (board: Board) => void;
@@ -507,7 +476,7 @@ export function fixture(
   };
   const device: DeviceInfo = { serial: 'THOR-01A9F2', status: 'device', isLikelyThor: true };
   const devices = [device];
-  if (demoState === 'multi-device' || demoState === 'settings-devices')
+  if (demoState === 'multi-device' || demoState === 'settings-devices' || demoState === 'tray-ready')
     devices.push({ ...device, serial: 'THOR-02B7C4' });
   let snapshot: EngineSnapshot = { state: 'Connecting', device, devices, toolHealth };
   if (demoState === 'waiting' || demoState === 'onboarding-2' || demoState === 'onboarding-1')

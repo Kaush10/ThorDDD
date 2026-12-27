@@ -1,6 +1,7 @@
 import { Menu, Tray, globalShortcut, nativeTheme, nativeImage } from 'electron';
 import { join } from 'node:path';
 import type { ThorEngine } from '../core';
+import { currentDeviceName, dockChoice } from '../core/devices';
 import { currentPreset, presetChoices } from '../core/presets';
 import { locksSettings } from '../core/state-machine';
 import { elapsed } from '../shared';
@@ -34,6 +35,11 @@ export function companion(engine: ThorEngine, assets: string, open: () => void, 
     globalShortcut.unregister(shortcut);
     shortcutRegistered = false;
   }
+  /** Windows moves a radio check on click. After a failed pick, show what is saved again. */
+  function rebuildMenu() {
+    lastMenuKey = '';
+    refresh();
+  }
   function refresh() {
     if (disposed) return;
     const s = engine.getSnapshot();
@@ -66,7 +72,9 @@ export function companion(engine: ThorEngine, assets: string, open: () => void, 
               ? 'Starting…'
               : s.state === 'CleaningUp'
                 ? 'Restoring…'
-                : 'Not connected';
+                : s.state === 'Connecting'
+                  ? 'Cleanup pending'
+                  : 'Not connected';
     const tooltipStatus = live
       ? 'Dual-Screen Active  ' + elapsed(s.session.startedAtMs)
       : menuStatus;
@@ -78,26 +86,39 @@ export function companion(engine: ThorEngine, assets: string, open: () => void, 
       tray.setImage(icon(iconSuffix));
     }
 
-    const tooltip = 'ThorDDD · ' + tooltipStatus;
+    const settings = engine.getSettings();
+    const { profiles, devices } = settings;
+    const deviceName = currentDeviceName(s, devices);
+    const tooltip = ['ThorDDD', deviceName, tooltipStatus].filter(Boolean).join(' · ');
     if (lastTooltip !== tooltip) {
       lastTooltip = tooltip;
       tray.setToolTip(tooltip);
     }
 
-    const settings = engine.getSettings();
-    const { profiles } = settings;
     const { preset, presetLabel: label } = currentPreset(settings, s);
     const locked = locksSettings(s.state);
     // Electron checks the first item of a radio group that has no checked item, and a separator
     // starts a new group. So unsaved edits show as Custom, and the list has no separator.
     const choices = presetChoices(profiles).filter(({ id }) => id !== 'custom' || preset === id);
 
-    const menuKey = JSON.stringify([live, ready, menuStatus, locked, label, preset, choices]);
+    const dock = dockChoice(s, null, devices);
+
+    const menuKey = JSON.stringify([
+      live,
+      ready,
+      menuStatus,
+      locked,
+      label,
+      preset,
+      choices,
+      deviceName,
+      dock,
+    ]);
     if (lastMenuKey !== menuKey) {
       lastMenuKey = menuKey;
       tray.setContextMenu(
         Menu.buildFromTemplate([
-          { label: escapeMenuLabel('Ayn Thor · ' + menuStatus), enabled: false },
+          { label: escapeMenuLabel(`${deviceName ?? 'Ayn Thor'} · ${menuStatus}`), enabled: false },
           { type: 'separator' },
           {
             label: live ? 'End Session' : 'Start Dual-Screen',
@@ -116,6 +137,22 @@ export function companion(engine: ThorEngine, assets: string, open: () => void, 
                 void engine.startDock();
             },
           },
+          ...(dock
+            ? [
+                {
+                  label: escapeMenuLabel(`Device · ${deviceName}`),
+                  enabled: !dock.locked,
+                  submenu: dock.options.map(({ serial, name }) => ({
+                    label: escapeMenuLabel(`${name} (${serial})`),
+                    type: 'radio' as const,
+                    checked: serial === dock.selected,
+                    click: () => {
+                      if (!disposed) engine.selectDevice(serial).catch(rebuildMenu);
+                    },
+                  })),
+                },
+              ]
+            : []),
           {
             label: escapeMenuLabel(`Preset · ${label}`),
             enabled: !locked,
@@ -125,11 +162,7 @@ export function companion(engine: ThorEngine, assets: string, open: () => void, 
               checked: choice.id === preset,
               click: () => {
                 if (disposed || locksSettings(engine.getSnapshot().state)) return;
-                // Windows moves the check on click. If the save fails, rebuild from what is saved.
-                engine.applyPreset(choice.id).catch(() => {
-                  lastMenuKey = '';
-                  refresh();
-                });
+                engine.applyPreset(choice.id).catch(rebuildMenu);
               },
             })),
           },
