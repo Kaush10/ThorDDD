@@ -3,10 +3,14 @@ import {
   codecLabel,
   currentPreset,
   describeStream,
+  devicePreset,
+  devicePresetChoices,
   findProfileByName,
+  parseNickname,
   parseProfileName,
   PROFILE_NAME_MAX,
   QUALITY_PRESETS,
+  resolvePresetLabel,
 } from '../core/presets';
 import { currentAssignment, moveScreen } from '../core/monitor-layout';
 import { locksSettings } from '../core/state-machine';
@@ -24,6 +28,7 @@ import {
 import {
   audio,
   describeArrangement,
+  editableDevices,
   presets,
   resolveAudioCodec,
   resolveAudioLabel,
@@ -82,6 +87,16 @@ const icons = [
     xmlns="http://www.w3.org/2000/svg"
     style={{ display: 'inline-block', width: '12px', height: '12px', flexShrink: 0 }}
   >
+    <rect x="1" y="3" width="10" height="6" rx="1.8" fill="none" stroke="#FFFFFF" strokeWidth="1.2" />
+    <path d="M3.4 5V7M8.6 5V7" fill="none" stroke="#FFFFFF" strokeWidth="1.2" strokeLinecap="round" />
+  </svg>,
+  <svg
+    width="12"
+    height="12"
+    viewBox="0 0 12 12"
+    xmlns="http://www.w3.org/2000/svg"
+    style={{ display: 'inline-block', width: '12px', height: '12px', flexShrink: 0 }}
+  >
     <circle cx="6" cy="6" r="2" fill="none" stroke="#FFFFFF" strokeWidth="1.2" />
     <path
       d="M6 1V2.6M6 9.4V11M1 6H2.6M9.4 6H11M2.5 2.5L3.6 3.6M8.4 8.4L9.5 9.5M2.5 9.5L3.6 8.4M8.4 3.6L9.5 2.5"
@@ -104,7 +119,13 @@ function clamp(name: keyof typeof bounds, value: string) {
   const [min, max] = bounds[name];
   return Math.min(max, Math.max(min, Number(value)));
 }
-const panes = ['settings', 'settings-video', 'settings-profiles', 'settings-general'] as const;
+const panes = [
+  'settings',
+  'settings-video',
+  'settings-profiles',
+  'settings-devices',
+  'settings-general',
+] as const;
 export function Preferences({ ui }: { ui: UI }) {
   const locked = ui.board !== 'settings-general' && locksSettings(ui.snapshot.state);
   return (
@@ -118,7 +139,7 @@ export function Preferences({ ui }: { ui: UI }) {
             onClick={() => ui.go(pane)}
           >
             <span className="center">{icons[i]}</span>
-            {['Displays', 'Video & Audio', 'Profiles', 'General'][i]}
+            {['Displays', 'Video & Audio', 'Profiles', 'Devices', 'General'][i]}
           </button>
         ))}
         <p role="status">{settingsTiming(ui.board, ui.snapshot.state)}</p>
@@ -134,6 +155,8 @@ export function Preferences({ ui }: { ui: UI }) {
           <Video ui={ui} />
         ) : ui.board === 'settings-profiles' ? (
           <Profiles ui={ui} locked={locked} />
+        ) : ui.board === 'settings-devices' ? (
+          <Devices ui={ui} />
         ) : (
           <General ui={ui} />
         )}
@@ -575,6 +598,114 @@ function ProfileRow({
                 onClick={() => profile.remove(item.id)}
               />
             )}
+          </Fragment>
+        )
+      }
+    />
+  );
+}
+
+type EditableDevice = ReturnType<typeof editableDevices>[number];
+
+function Devices({ ui }: { ui: UI }) {
+  const rows = editableDevices(ui.snapshot, ui.settings.devices);
+  return (
+    <>
+      <h2>Your devices</h2>
+      <Surface style={{ minHeight: 0, flexShrink: 1 }}>
+        <div className="profiles">
+          {rows.length === 0 ? (
+            <p>No devices yet. Connect a handheld and allow USB debugging to name it here.</p>
+          ) : (
+            rows.map((item, i) => (
+              <DeviceRow key={item.serial} ui={ui} item={item} divider={i > 0} />
+            ))
+          )}
+        </div>
+      </Surface>
+      <span className="summary">
+        ThorDDD selects a device’s preset when it connects or when you pick it.
+      </span>
+    </>
+  );
+}
+
+function DeviceRow({ ui, item, divider }: { ui: UI; item: EditableDevice; divider: boolean }) {
+  const { settings, device } = ui;
+  const { serial, model, connected } = item;
+  const saved = settings.devices[serial];
+  const nickname = saved?.nickname ?? null;
+  const name = nickname ?? model;
+  const preset = devicePreset(settings, serial);
+  const choices = devicePresetChoices(settings.profiles);
+  const keep = 'Keep current preset';
+  const [draft, setDraft] = useState<string | null>(null);
+  // Hands keyboard focus back to Rename, but not when the pane first opens.
+  const [renamed, setRenamed] = useState(false);
+  const close = () => {
+    setDraft(null);
+    setRenamed(true);
+  };
+  const save = () => {
+    const next = parseNickname(draft);
+    if (next !== nickname) device(serial, { nickname: next });
+    close();
+  };
+  return (
+    <PrefRow
+      divider={divider}
+      label={
+        draft === null ? (
+          name
+        ) : (
+          <TextField
+            label={`Nickname for ${name}`}
+            placeholder={model}
+            maxLength={PROFILE_NAME_MAX}
+            value={draft}
+            onChange={setDraft}
+            onEnter={save}
+            onEscape={close}
+            autoFocus
+          />
+        )
+      }
+      subtitle={
+        draft === null
+          ? serial + (connected ? ' · Connected' : '')
+          : 'Leave it empty to use the model name'
+      }
+      trailing={
+        draft === null ? (
+          <Fragment key="view">
+            <ValueControl
+              name={`Preset for ${name}`}
+              width={176}
+              label={preset ? resolvePresetLabel(preset, settings.profiles) : keep}
+              options={[keep, ...choices.map((c) => c.label)]}
+              onChange={(label) =>
+                device(serial, { preset: choices.find((c) => c.label === label)?.id ?? null })
+              }
+            />
+            <Button
+              label="Rename"
+              name={`Rename ${name}`}
+              variant="plain"
+              autoFocus={renamed}
+              onClick={() => setDraft(nickname ?? '')}
+            />
+            <Button
+              label="Clear"
+              name={`Clear nickname and preset for ${name}`}
+              variant="plain"
+              disabled={!nickname && !preset}
+              onClick={() => device(serial, { nickname: null, preset: null })}
+            />
+          </Fragment>
+        ) : (
+          <Fragment key="rename">
+            <Button label="Cancel" variant="plain" onClick={close} />
+            <Button label="Save Name" size="regular" variant="secondary" onClick={save} />
           </Fragment>
         )
       }

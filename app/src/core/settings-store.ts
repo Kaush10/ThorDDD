@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import path from 'node:path';
+import { isAdbSerial } from './adb-client';
 import type { LogBuffer } from './log-buffer';
 import type { Clock, FileSystemPort } from './ports';
 import { NodeFileSystemPort, SystemClock } from './ports';
@@ -7,10 +8,13 @@ import {
   applyPresetToSettings,
   ARRANGEMENT_KEYS,
   arrangementOf,
+  DEFAULT_PRESET,
+  devicePresetChoices,
   findProfileByName,
   isKnownPreset,
   isProfileId,
   matchPreset,
+  parseNickname,
   parseProfileName,
   presetStreamOf,
 } from './presets';
@@ -18,6 +22,7 @@ import {
   AUDIO_CODECS,
   type AudioCodec,
   type DeepPartial,
+  type DevicePreference,
   type PresetId,
   type ThemePreference,
   type ThorSettings,
@@ -58,8 +63,9 @@ export function createDefaultSettings(): ThorSettings {
   return {
     schemaVersion: 1,
     onboardingCompleted: false,
-    preset: 'maximum-99m',
+    preset: DEFAULT_PRESET,
     profiles: [],
+    devices: {},
     display: {
       mappingMode: 'auto',
       topMonitorId: null,
@@ -188,6 +194,19 @@ function sanitizeProfiles(raw: unknown): UserProfile[] {
   return profiles;
 }
 
+function sanitizeDevices(raw: unknown): Record<string, DevicePreference> {
+  const devices: [string, DevicePreference][] = [];
+  for (const [serial, entry] of Object.entries(isRecord(raw) ? raw : {})) {
+    if (!isAdbSerial(serial) || !isRecord(entry)) continue;
+    const nickname = parseNickname(entry.nickname);
+    const preset = isProfileId(entry.preset)
+      ? entry.preset
+      : (devicePresetChoices([]).find(({ id }) => id === entry.preset)?.id ?? null);
+    if (nickname || preset) devices.push([serial, { nickname, preset }]);
+  }
+  return Object.fromEntries(devices);
+}
+
 export function sanitizeSettings(raw: unknown): ThorSettings {
   const defaults = createDefaultSettings();
   if (!isRecord(raw)) {
@@ -226,6 +245,7 @@ export function sanitizeSettings(raw: unknown): ThorSettings {
     onboardingCompleted: asBool(raw.onboardingCompleted, defaults.onboardingCompleted),
     preset,
     profiles,
+    devices: sanitizeDevices(raw.devices),
     display,
     stream,
     general: {

@@ -201,6 +201,7 @@ describe('arrangement canvas', () => {
       update: vi.fn(),
       preset: vi.fn(),
       profile: { save: vi.fn(), rename: vi.fn(), remove: vi.fn() },
+      device: vi.fn(),
       ...overrides,
     };
     return renderToStaticMarkup(createElement(Preferences, { ui }));

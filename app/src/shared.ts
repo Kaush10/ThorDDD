@@ -1,6 +1,7 @@
 import type {
   AppBootstrapPayload,
   DeepPartial,
+  DevicePreference,
   EngineSnapshot,
   LogEntry,
   PresetId,
@@ -22,6 +23,7 @@ export const states = [
   'settings',
   'settings-video',
   'settings-profiles',
+  'settings-devices',
   'settings-general',
   'diagnostics',
   'tray-active',
@@ -50,6 +52,8 @@ export type Commands = {
   saveProfile: (name: string) => Promise<ThorSettings>;
   renameProfile: (id: ProfileId, name: string) => Promise<ThorSettings>;
   deleteProfile: (id: ProfileId) => Promise<ThorSettings>;
+  /** Null clears a choice. A field left out keeps what is saved. */
+  updateDevice: (serial: string, patch: Partial<DevicePreference>) => Promise<ThorSettings>;
   completeOnboarding: () => Promise<void>;
   reopenOnboarding: () => Promise<void>;
   copyDiagnostics: () => Promise<string>;

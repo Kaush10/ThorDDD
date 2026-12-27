@@ -37,7 +37,7 @@ export function Companion({ ui }: { ui: UI }) {
   const {
     board,
     snapshot: s,
-    settings: { display: d, general, preset, profiles },
+    settings: { display: d, general, preset, profiles, devices },
     go,
     isDemoMode: demo,
   } = ui;
@@ -56,6 +56,7 @@ export function Companion({ ui }: { ui: UI }) {
   const dismissed = recoveryKey !== null && dismissedKey === recoveryKey;
   const banner = waiting && !dismissed && (demo || recovery?.pendingAndroidRestore);
   const device = session?.device ?? ('device' in s ? s.device : null);
+  const nickname = device && devices[device.serial]?.nickname;
   const running = s.state === 'Docking' || s.state === 'CleaningUp';
   const busyTitle =
     s.state === 'Docking' ? 'Starting dual-screen mode' : 'Restoring display settings';
@@ -73,7 +74,7 @@ export function Companion({ ui }: { ui: UI }) {
       ];
   const deviceCheck = checkDevice(s);
   const blocked = ready && deviceCheck.level === 'blocked';
-  const choice = dockChoice(s, switchingTo);
+  const choice = dockChoice(s, switchingTo, devices);
   useEffect(() => {
     if (switchingTo && (choice?.locked || choice?.selected !== switchingTo)) {
       setSwitchingTo(null);
@@ -144,7 +145,7 @@ export function Companion({ ui }: { ui: UI }) {
               {session ? (
                 <>
                   {demo ? <time>00:14:32</time> : <Timer start={session.startedAtMs} />}
-                  <span>Session time · {device?.serial}</span>
+                  <span>Session time · {nickname ?? device?.serial}</span>
                 </>
               ) : (
                 <>
@@ -157,7 +158,7 @@ export function Companion({ ui }: { ui: UI }) {
                           : ready
                             ? blocked
                               ? deviceCheck.status
-                              : 'Ayn Thor is ready'
+                              : `${nickname ?? 'Ayn Thor'} is ready`
                             : 'Connect your Ayn Thor'))}
                   </h1>
                   {choice ? (

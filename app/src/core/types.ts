@@ -77,6 +77,8 @@ export interface ThorSettings {
   onboardingCompleted: boolean;
   preset: PresetId;
   profiles: UserProfile[];
+  /** Keyed by ADB serial. */
+  devices: Record<string, DevicePreference>;
   display: {
     mappingMode: 'auto' | 'manual';
     topMonitorId: string | null;
@@ -132,6 +134,13 @@ export interface UserProfile {
   name: string;
   stream: PresetStream;
   arrangement: Arrangement;
+}
+
+/** What the user chose for one handheld. Null means they have not chosen. */
+export interface DevicePreference {
+  nickname: string | null;
+  /** Selected when the device becomes ready. A deleted profile stands for the default preset. */
+  preset: PresetId | null;
 }
 
 export type DeepPartial<T> = {

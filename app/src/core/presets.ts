@@ -1,6 +1,7 @@
 import { sessionPreset } from './state-machine';
 import type {
   Arrangement,
+  DevicePreference,
   EngineSnapshot,
   PresetId,
   PresetStream,
@@ -36,6 +37,8 @@ export const ARRANGEMENT_KEYS = [
 ] as const satisfies readonly (keyof Arrangement)[];
 
 export const PROFILE_NAME_MAX = 32;
+
+export const DEFAULT_PRESET: PresetId = 'maximum-99m';
 
 export const QUALITY_PRESETS: readonly QualityPresetDefinition[] = [
   {
@@ -190,15 +193,17 @@ export function isProfileId(value: unknown): value is ProfileId {
 /** Lists show presets and profiles by name, so names are unique across both, ignoring case. */
 const sameName = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 
-/** The tidy form of a typed name, or null when it is empty, too long or a built-in preset's name. */
-export function parseProfileName(value: unknown): string | null {
+/** The tidy form of a typed name, or null when it is empty or too long. */
+export function parseNickname(value: unknown): string | null {
   if (typeof value !== 'string') return null;
   const name = value.replace(/[\p{Cc}\s]+/gu, ' ').trim();
-  const usable =
-    name.length > 0 &&
-    name.length <= PROFILE_NAME_MAX &&
-    !QUALITY_PRESETS.some((p) => sameName(p.label, name));
-  return usable ? name : null;
+  return name.length > 0 && name.length <= PROFILE_NAME_MAX ? name : null;
+}
+
+/** Like a nickname, except that a built-in preset's name is taken. */
+export function parseProfileName(value: unknown): string | null {
+  const name = parseNickname(value);
+  return name && !QUALITY_PRESETS.some((p) => sameName(p.label, name)) ? name : null;
 }
 
 export function findProfileByName(
@@ -244,4 +249,27 @@ export function deleteProfile(settings: ThorSettings, id: ProfileId): ThorSettin
     profiles,
     preset: settings.preset === id ? matchPreset({ ...settings, profiles }) : settings.preset,
   };
+}
+
+/** Presets a device can bring with it. Custom holds no values of its own to go back to. */
+export function devicePresetChoices(profiles: readonly UserProfile[]) {
+  return presetChoices(profiles).filter(({ id }) => id !== 'custom');
+}
+
+/** The preset to select when this device becomes ready, or null to keep the current one. */
+export function devicePreset(
+  { devices, profiles }: Pick<ThorSettings, 'devices' | 'profiles'>,
+  serial: string,
+): PresetId | null {
+  const preset = devices[serial]?.preset ?? null;
+  return preset === null || isKnownPreset(preset, profiles) ? preset : DEFAULT_PRESET;
+}
+
+export function updateDevice(
+  settings: ThorSettings,
+  serial: string,
+  patch: Partial<DevicePreference>,
+): ThorSettings {
+  const saved = settings.devices[serial] ?? { nickname: null, preset: null };
+  return { ...settings, devices: { ...settings.devices, [serial]: { ...saved, ...patch } } };
 }

@@ -220,7 +220,7 @@ describe('diagnostics report', () => {
     expect(report.logs.at(-1)).toContain('Android restore incomplete');
   });
 
-  it('redacts the cleanup target and saved or deleted profile names echoed in logs', async () => {
+  it('redacts the cleanup target, device nicknames and profile names echoed in logs', async () => {
     const input = reportInput();
     const fs = new InMemoryFileSystem();
     fs.seedValidToolBinDir('bin');
@@ -233,9 +233,10 @@ describe('diagnostics report', () => {
       toolHealth: await new ToolResolver(fs).verify({ binDirOverride: 'bin' }),
     };
     input.sessions = [{ ...input.sessions[0]!, presetLabel: 'Old favorite' }];
-    input.logs = [{ ...input.logs[0]!, message: `${SERIAL} Sam and Alex co-op, Old favorite` }];
+    input.logs = [{ ...input.logs[0]!, message: `${SERIAL} Sam and Alex co-op, Old favorite, away-9, ATTIC handheld` }];
+    input.settings.devices = { 'away-9': { nickname: 'Attic Handheld', preset: null } };
     const text = formatDiagnostics(input);
-    for (const name of [SERIAL, 'Old favorite', 'Sam and Alex co-op']) {
+    for (const name of [SERIAL, 'Old favorite', 'Sam and Alex co-op', 'away-9', 'handheld']) {
       expect(text).not.toContain(name);
     }
   });

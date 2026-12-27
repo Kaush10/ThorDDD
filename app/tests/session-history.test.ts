@@ -266,6 +266,7 @@ describe('recent sessions', () => {
       update: vi.fn(),
       preset: vi.fn(),
       profile: { save: vi.fn(), rename: vi.fn(), remove: vi.fn() },
+      device: vi.fn(),
     };
     const markup = renderToStaticMarkup(createElement(Diagnostics, { ui }));
     expect(markup).toMatch(/09:14.*?00:14:27.*?Maximum 99M.*?Clean exit/);

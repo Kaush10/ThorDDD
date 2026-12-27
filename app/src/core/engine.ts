@@ -12,8 +12,10 @@ import { NodeFileSystemPort, SleepAbortedError, SystemClock } from './ports';
 import {
   currentPreset,
   deleteProfile,
+  devicePreset,
   renameProfile,
   saveProfile,
+  updateDevice,
 } from './presets';
 import { buildDualScrcpyArgs } from './scrcpy-args';
 import { ScrcpySupervisor, type SupervisedScrcpyProcess } from './scrcpy-supervisor';
@@ -37,6 +39,7 @@ import type {
   CoreError,
   DeepPartial,
   DeviceInfo,
+  DevicePreference,
   EngineSnapshot,
   LogEntry,
   LogLevel,
@@ -130,6 +133,10 @@ export class ThorEngine {
   private selectedSerial: string | null = null;
   /** Connected devices that wait for Start, because the user stopped them or picked them by hand. */
   private readonly autoDockHolds = new Set<string>();
+
+  /** The ready device whose own preset was already selected, so a later manual choice stands. */
+  private presetSerial: string | null = null;
+  private presetSwitch: Promise<void> | null = null;
 
   private runtimeSession: ActiveRuntimeSession | null = null;
   private activeDockControl: { abortController: AbortController; deferCleanup: boolean } | null =
@@ -238,11 +245,42 @@ export class ThorEngine {
   private commit(event: StateMachineEvent): EngineSnapshot {
     const next = transitionSnapshot(this.snapshot, event);
     this.snapshot = next;
+    this.followReadyDevice();
     for (const listener of this.stateListeners) {
       listener(next);
     }
     this.syncPollingCadence();
     return next;
+  }
+
+  /**
+   * Selects a device's own preset once each time it becomes the one Start would dock. `startDock`
+   * waits for this, so the switch never runs during a session.
+   */
+  private followReadyDevice(): void {
+    const { snapshot } = this;
+    if (snapshot.state === 'WaitingForDevice' || snapshot.state === 'Unauthorized') {
+      this.presetSerial = null;
+    }
+    if (snapshot.state !== 'Connecting' || snapshot.device.serial === this.presetSerial) return;
+    const { serial } = snapshot.device;
+    this.presetSerial = serial;
+    const run: Promise<void> = this.changeSettings(async (current) => {
+      const preset = devicePreset(current, serial);
+      return preset && preset !== current.preset
+        ? this.settingsStore.applyPreset(current, preset)
+        : current;
+    })
+      .then(
+        () => undefined,
+        (err) => {
+          this.logger.warn('settings', `Could not select the device's preset: ${String(err)}`);
+        },
+      )
+      .finally(() => {
+        if (this.presetSwitch === run) this.presetSwitch = null;
+      });
+    this.presetSwitch = run;
   }
 
   private wireToolServices(report: ToolHealthReport): void {
@@ -529,6 +567,7 @@ export class ThorEngine {
     }
 
     this.commitSelection(preferred, devices);
+    await this.presetSwitch;
     if (preferred.status === 'device' && !this.isShutdown && this.snapshot.state === 'Connecting') {
       // A deferred Android restore targets the journaled device, whichever device is selected.
       if (restoreTarget) {
@@ -611,10 +650,13 @@ export class ThorEngine {
     if (match?.status !== 'device') return this.snapshot;
     this.selectedSerial = serial;
     this.autoDockHolds.add(serial);
-    return this.commitSelection(match, devices);
+    this.commitSelection(match, devices);
+    await this.presetSwitch;
+    return this.snapshot;
   }
 
   async startDock(): Promise<EngineSnapshot> {
+    while (this.presetSwitch) await this.presetSwitch;
     if (
       this.isShutdown ||
       this.activeDockPromise ||
@@ -1439,6 +1481,21 @@ export class ThorEngine {
     return this.changeSettings((current) => this.settingsStore.save(deleteProfile(current, id)));
   }
 
+  async updateDevice(serial: string, patch: Partial<DevicePreference>): Promise<ThorSettings> {
+    if (!this.seenSerials.has(serial) && !Object.hasOwn(this.settings.devices, serial)) {
+      throw Error('Unknown device');
+    }
+    await this.changeSettings((current) =>
+      this.settingsStore.save(updateDevice(current, serial, patch)),
+    );
+    if (patch.preset !== undefined && serial === this.presetSerial) {
+      this.presetSerial = null;
+      this.followReadyDevice();
+      await this.presetSwitch;
+    }
+    return this.settings;
+  }
+
   /** Every settings write runs here in turn, so the window and the tray never lose each other's edit. */
   private changeSettings(
     write: (current: ThorSettings) => Promise<ThorSettings>,
@@ -1448,6 +1505,7 @@ export class ThorEngine {
     }
     const run = this.settingsWrites.then(async () => {
       const next = await write(this.settings);
+      if (next === this.settings) return next;
       this.settings = next;
       for (const listener of this.settingsListeners) listener(next);
       return next;

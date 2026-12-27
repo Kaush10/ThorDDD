@@ -3,6 +3,7 @@ import type {
   Arrangement,
   AudioCodec,
   DeviceInfo,
+  DevicePreference,
   EngineSnapshot,
   EngineStateName,
   LogEntry,
@@ -37,8 +38,9 @@ export { resolvePresetLabel };
 /** When an edit on this Preferences pane takes effect. */
 export function settingsTiming(pane: Board, state: EngineStateName): string {
   if (pane === 'settings-general') return 'Changes apply right away.';
-  return locksSettings(state)
-    ? 'Locked until the session ends.'
+  if (locksSettings(state)) return 'Locked until the session ends.';
+  return pane === 'settings-devices'
+    ? 'Changes apply right away.'
     : 'Changes apply the next time you dock.';
 }
 
@@ -313,6 +315,29 @@ export function companionBoard(snapshot: EngineSnapshot): Board {
       return 'waiting';
   }
 }
+
+type SavedDevices = ThorSettings['devices'];
+
+export const modelName = ({ model, isLikelyThor }: DeviceInfo) =>
+  model?.replaceAll('_', ' ') ?? (isLikelyThor ? 'Ayn Thor' : 'Android device');
+
+/** Every device Preferences can edit: the authorized ones connected now, then the other saved ones. */
+export function editableDevices(snapshot: EngineSnapshot, saved: SavedDevices) {
+  const connected =
+    'devices' in snapshot
+      ? snapshot.devices
+      : snapshot.state === 'ActiveSession'
+        ? [snapshot.session.device]
+        : [];
+  const rows = connected
+    .filter((d) => d.status === 'device')
+    .map((d) => ({ serial: d.serial, model: modelName(d), connected: true }));
+  const others = Object.keys(saved)
+    .filter((serial) => !rows.some((row) => row.serial === serial))
+    .map((serial) => ({ serial, model: 'Saved device', connected: false }));
+  return [...rows, ...others];
+}
+
 /**
  * The Companion's dock choice, present only when several authorized devices are connected. It stays
  * in place but locked while one of them is docking or being restored. `switchingTo` is a pick the
@@ -321,6 +346,7 @@ export function companionBoard(snapshot: EngineSnapshot): Board {
 export function dockChoice(
   snapshot: EngineSnapshot,
   switchingTo: string | null,
+  saved: SavedDevices,
 ): {
   options: { serial: string; name: string }[];
   selected: string;
@@ -330,10 +356,7 @@ export function dockChoice(
   if (state !== 'Connecting' && state !== 'Docking' && state !== 'CleaningUp') return null;
   const options = snapshot.devices
     .filter((d) => d.status === 'device')
-    .map(({ serial, model, isLikelyThor }) => ({
-      serial,
-      name: model?.replaceAll('_', ' ') ?? (isLikelyThor ? 'Ayn Thor' : 'Android device'),
-    }));
+    .map((d) => ({ serial: d.serial, name: saved[d.serial]?.nickname ?? modelName(d) }));
   if (options.length < 2) return null;
   const docked = state === 'CleaningUp' ? snapshot.deviceSerial : snapshot.device.serial;
   if (!docked || !options.some((o) => o.serial === docked)) return null;
@@ -351,6 +374,7 @@ export type UI = AppBootstrapPayload & {
     rename: (id: ProfileId, name: string) => void;
     remove: (id: ProfileId) => void;
   };
+  device: (serial: string, patch: Partial<DevicePreference>) => void;
 };
 export function targets(ui: UI) {
   const { monitors } = ui;
@@ -409,6 +433,10 @@ export function fixture(
         arrangement: arrangementOf(defaults.display),
       },
     ],
+    devices: {
+      'THOR-01A9F2': { nickname: 'Living Room Thor', preset: 'maximum-99m' },
+      'THOR-02B7C4': { nickname: 'Backup Handheld', preset: 'balanced' },
+    },
     onboardingCompleted: !demoState.startsWith('onboarding'),
     general: { ...defaults.general, autoDockOnConnect: true },
   };
@@ -478,7 +506,8 @@ export function fixture(
   };
   const device: DeviceInfo = { serial: 'THOR-01A9F2', status: 'device', isLikelyThor: true };
   const devices = [device];
-  if (demoState === 'multi-device') devices.push({ ...device, serial: 'THOR-02B7C4' });
+  if (demoState === 'multi-device' || demoState === 'settings-devices')
+    devices.push({ ...device, serial: 'THOR-02B7C4' });
   let snapshot: EngineSnapshot = { state: 'Connecting', device, devices, toolHealth };
   if (demoState === 'waiting' || demoState === 'onboarding-2' || demoState === 'onboarding-1')
     snapshot = { state: 'WaitingForDevice', devices: [], toolHealth };

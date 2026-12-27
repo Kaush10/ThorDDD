@@ -1,8 +1,14 @@
 import { isAdbSerial } from '../core/adb-client';
 import type { Commands, Patch } from '../shared';
-import { isKnownPreset, isProfileId, parseProfileName } from '../core/presets';
+import {
+  devicePresetChoices,
+  isKnownPreset,
+  isProfileId,
+  parseNickname,
+  parseProfileName,
+} from '../core/presets';
 import { sanitizeSettings } from '../core/settings-store';
-import type { DiagnosticsHost, ProfileId, ThorEngine } from '../core';
+import type { DevicePreference, DiagnosticsHost, ProfileId, ThorEngine, UserProfile } from '../core';
 
 type PatchGroup = keyof Patch;
 
@@ -62,6 +68,28 @@ function profileId(value: unknown): ProfileId {
   return value;
 }
 
+function adbSerial(value: unknown): string {
+  if (typeof value !== 'string' || !isAdbSerial(value)) throw Error('Invalid device serial');
+  return value;
+}
+
+function devicePatch(value: unknown, profiles: readonly UserProfile[]): Partial<DevicePreference> {
+  if (!isPlainObject(value)) throw Error('Invalid device settings');
+  const { nickname, preset, ...rest } = value;
+  if (Object.keys(rest).length) throw Error('Invalid device settings');
+  const patch: Partial<DevicePreference> = {};
+  if (nickname !== undefined) {
+    patch.nickname = nickname === null ? null : parseNickname(nickname);
+    if (nickname !== null && !patch.nickname) throw Error('Invalid nickname');
+  }
+  if (preset !== undefined) {
+    const choice = devicePresetChoices(profiles).find(({ id }) => id === preset);
+    if (preset !== null && !choice) throw Error('Unknown preset');
+    patch.preset = choice?.id ?? null;
+  }
+  return patch;
+}
+
 export function commands(
   engine: ThorEngine,
   host: {
@@ -110,8 +138,7 @@ export function commands(
       if (engine.getSnapshot().state === 'Error') await engine.recheckTools();
     },
     async selectDevice(serial) {
-      if (typeof serial !== 'string' || !isAdbSerial(serial)) throw Error('Invalid device serial');
-      await engine.selectDevice(serial);
+      await engine.selectDevice(adbSerial(serial));
     },
     updateSettings(patch) {
       return engine.updateSettings(validatePatch(patch));
@@ -128,6 +155,12 @@ export function commands(
     },
     async deleteProfile(id) {
       return engine.deleteProfile(profileId(id));
+    },
+    async updateDevice(serial, patch) {
+      return engine.updateDevice(
+        adbSerial(serial),
+        devicePatch(patch, engine.getSettings().profiles),
+      );
     },
     async completeOnboarding() {
       await engine.updateSettings({ onboardingCompleted: true });
