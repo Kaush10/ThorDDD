@@ -32,6 +32,10 @@ async function smoke() {
         attached.map((serial) => `${serial} ${status} model:Ayn_Thor device:thor\n`).join(''),
     }),
   );
+  runner.onExec(
+    (c) => c.args[0] === '/GetCurrentDesktop',
+    () => ({ stdout: "Current desktop: 'Work' (desktop number 1)\n" }),
+  );
   const engine = new ThorEngine({
     dataDir: 'data',
     fs,
@@ -204,7 +208,6 @@ async function smoke() {
   await board('ready');
 
   // Unplug before Start: the picked Thor leaves while its switch is still in flight.
-  console.log('Expected below: one "Unknown device" handler error for the unplugged Thor.');
   holdSwitch();
   await run(`${group}.querySelector('input:not(:checked)').click()`);
   await waitFor(`${start}.disabled`);

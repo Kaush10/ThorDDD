@@ -57,7 +57,7 @@ function mergeDisplayInfo(
     name: existing.name.startsWith('Display ') && !incoming.name.startsWith('Display ')
       ? incoming.name
       : existing.name,
-    type: existing.type === 'UNKNOWN' ? incoming.type : existing.type,
+    type: existing.type === 'UNKNOWN' || incoming.type === 'VIRTUAL' ? incoming.type : existing.type,
     width: existing.width > 0 ? existing.width : incoming.width,
     height: existing.height > 0 ? existing.height : incoming.height,
     densityDpi: existing.densityDpi ?? incoming.densityDpi,
@@ -102,6 +102,7 @@ export function parseDumpsysDisplay(stdout: string): AndroidDisplayInfo[] {
   const byId = new Map<number, AndroidDisplayInfo>();
 
   function addDisplay(id: number, body: string) {
+    if (id > 0x7fffffff) return;
     const densityDpi = parseDensity(body);
     const info: AndroidDisplayInfo = {
       id,
@@ -117,7 +118,7 @@ export function parseDumpsysDisplay(stdout: string): AndroidDisplayInfo[] {
 
   // Pass 1: Direct DisplayInfo{...} blocks containing `displayId <N>` (supports nested `{...}` blocks)
   for (const body of extractBraceBlocks(stdout, 'DisplayInfo{')) {
-    const idMatch = /\bdisplayId\s+(\d+)\b/i.exec(body);
+    const idMatch = /\bdisplayId\s+(\d+)(?=\s|,|$)/i.exec(body);
     if (!idMatch?.[1]) {
       continue;
     }
@@ -149,7 +150,8 @@ export function parseDumpsysDisplay(stdout: string): AndroidDisplayInfo[] {
     }
 
     const headerIdMatch =
-      /(?:^Display\s+Id\s*=\s*(\d+)|^Display\s+(\d+)\s*:|\bmDisplayId\s*=\s*(\d+))/i.exec(line);
+      /(?:^Display\s+Id\s*=\s*(\d+)(?=\s|,|$)|^Display\s+(\d+)\s*:|\bmDisplayId\s*=\s*(\d+)(?=\s|[,}]|$))/i.exec(line);
+    if (/^Display\s+(?:Id\b|\d)|\bmDisplayId\s*=/i.test(line)) currentId = null;
     if (headerIdMatch) {
       const idStr = headerIdMatch[1] ?? headerIdMatch[2] ?? headerIdMatch[3];
       if (idStr !== undefined) {
@@ -179,7 +181,7 @@ function parseScrcpyListDisplays(stdout: string): AndroidDisplayInfo[] {
       continue;
     }
     const id = Number.parseInt(match[1], 10);
-    if (seen.has(id)) {
+    if (id > 0x7fffffff || seen.has(id)) {
       continue;
     }
     seen.add(id);
@@ -268,9 +270,6 @@ export class DisplayDiscoveryService {
     // Tier 1: dumpsys display
     const excludedIds = new Set<number>();
     const dumpsysRes = await this.adb.dumpsysDisplay(serial, signal);
-    if (signal?.aborted) {
-      throw new SleepAbortedError('Display discovery aborted');
-    }
     if (dumpsysRes.exitCode === 0 && !dumpsysRes.timedOut && dumpsysRes.stdout.trim().length > 0) {
       const parsed = parseDumpsysDisplay(dumpsysRes.stdout);
       const selected = selectSecondaryDisplay(parsed);

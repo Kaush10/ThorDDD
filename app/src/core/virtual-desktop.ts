@@ -8,10 +8,10 @@ const VD_ERROR_PATTERN = /comexception|exception|not\s+supported|error|failed|un
 const VD_EXPLICIT_EXCEPTION_PATTERN =
   /\bcomexception\b|\bsystem\.[a-z0-9_.]*exception\b|\bunhandled\s+exception\b/i;
 const VD_ERROR_LINE_PREFIX_PATTERN =
-  /^(?:error\b|failed\b|unable\s+to\b|exception\b|fatal\b|cannot\b)/i;
-const VD_SUCCESS_LINE_PATTERN =
-  /^(?:current\s+desktop\b|new\s+desktop\b|created\b|switched\s+to\b|removed\b)/i;
-const VD_SUCCESS_OUTPUT_PATTERN = /new\s+desktop|created|switched\s+to|desktop\s+number\s+\d+/i;
+  /^(?:error\b|failed\b|unable\s+to\b|exception\b|fatal\b|cannot\b|could not\b)/i;
+const SWITCH_OUTPUT = /^(?:switched to|switching to virtual desktop number)\b/im;
+const CREATE_OUTPUT = /^(?:new desktop|created desktop|switched to|switching to virtual desktop number)\b/im;
+const REMOVE_OUTPUT = /^(?:removed|removing virtual desktop number)\b/im;
 
 function sanitizeDesktopName(rawName: string | undefined): string {
   if (typeof rawName !== 'string') {
@@ -33,9 +33,6 @@ function isStdoutErrorLine(rawLine: string): boolean {
     return true;
   }
   const withoutQuotedNames = line.replace(/'[^']*'|"[^"]*"/g, "''");
-  if (VD_SUCCESS_LINE_PATTERN.test(withoutQuotedNames)) {
-    return false;
-  }
   return VD_ERROR_PATTERN.test(withoutQuotedNames);
 }
 
@@ -48,6 +45,7 @@ interface VirtualDesktopCreateResult {
   createdName?: string;
   originalIndex?: number;
   warning?: string;
+  cleanupPending?: boolean;
 }
 
 interface VirtualDesktopCleanupResult {
@@ -60,27 +58,25 @@ export function parseCurrentDesktopResult(result: ExecResult): { ok: boolean; in
   if (result.timedOut || result.exitCode === null || result.exitCode < 0) {
     return { ok: false, index: 0 };
   }
-  // Only interpret a nonzero exit as a desktop index when the helper reported no error.
-  const stderrError =
-    result.exitCode === 0 ? VD_ERROR_PATTERN.test(result.stderr) : result.stderr.trim().length > 0;
-  if (stderrError || hasStdoutError(result.stdout)) {
-    return { ok: false, index: 0 };
-  }
-  const match = /desktop\s+number\s+(\d+)/i.exec(result.stdout);
-  if (match?.[1]) {
-    return { ok: true, index: Number.parseInt(match[1], 10) };
-  }
-  return { ok: true, index: result.exitCode };
+  if (result.stderr.trim() || hasStdoutError(result.stdout)) return { ok: false, index: 0 };
+  const match = /^Current desktop:\s*(?:'.*' \(desktop number (\d+)\)|(\d+))$/i.exec(
+    result.stdout.trim(),
+  );
+  if (!match) return { ok: false, index: 0 };
+  const index = Number(match[1] ?? match[2]);
+  return index <= 0x7fffffff ? { ok: true, index } : { ok: false, index: 0 };
 }
 
-function isCommandSuccessful(result: ExecResult): boolean {
+function isCommandSuccessful(result: ExecResult, expected: RegExp): boolean {
   if (result.timedOut || result.exitCode === null || result.exitCode < 0) {
     return false;
   }
-  if (VD_ERROR_PATTERN.test(result.stderr) || hasStdoutError(result.stdout)) {
+  if (result.stderr.trim() || hasStdoutError(result.stdout)) {
     return false;
   }
-  return result.exitCode === 0 || VD_SUCCESS_OUTPUT_PATTERN.test(result.stdout);
+  return result.stdout.trim()
+    ? expected.test(result.stdout)
+    : result.exitCode === 0;
 }
 
 export class VirtualDesktopManager {
@@ -98,6 +94,16 @@ export class VirtualDesktopManager {
     this.logger = deps.logger;
   }
 
+  private async run(args: string[], signal?: AbortSignal): Promise<ExecResult> {
+    try {
+      return await this.runner.exec(this.tools.virtualDesktopPath, args, {
+        cwd: this.tools.binDir, timeoutMs: 5_000, signal,
+      });
+    } catch (err) {
+      return { exitCode: null, stdout: '', stderr: String(err), timedOut: false };
+    }
+  }
+
   async createAndSwitch(options?: {
     desktopName?: string;
     signal?: AbortSignal;
@@ -105,13 +111,7 @@ export class VirtualDesktopManager {
     beforeCreate?: (originalIndex: number) => Promise<void>;
   }): Promise<VirtualDesktopCreateResult> {
     const desktopName = sanitizeDesktopName(options?.desktopName);
-    const current = parseCurrentDesktopResult(
-      await this.runner.exec(this.tools.virtualDesktopPath, ['/GetCurrentDesktop'], {
-        cwd: this.tools.binDir,
-        timeoutMs: 5_000,
-        signal: options?.signal,
-      }),
-    );
+    const current = parseCurrentDesktopResult(await this.run(['/GetCurrentDesktop'], options?.signal));
     if (!current.ok) {
       const warning =
         'VD_UNAVAILABLE: Could not query current Windows Virtual Desktop; continuing on active desktop.';
@@ -120,21 +120,18 @@ export class VirtualDesktopManager {
     }
 
     await options?.beforeCreate?.(current.index);
-    const createRes = await this.runner.exec(
-      this.tools.virtualDesktopPath,
-      ['/New', `/Name:${desktopName}`, '/Switch:LAST'],
-      {
-        cwd: this.tools.binDir,
-        timeoutMs: 5_000,
-        signal: options?.signal,
-      },
+    const createRes = await this.run(
+      ['/New', `/Name:${desktopName}`, '/Switch:LAST'], options?.signal,
     );
 
-    if (!isCommandSuccessful(createRes)) {
+    if (!isCommandSuccessful(createRes, CREATE_OUTPUT)) {
       const detail = createRes.stderr.trim() || `exit ${String(createRes.exitCode)}`;
       const warning = `VD_UNAVAILABLE: Dedicated Virtual Desktop creation failed (${detail}); continuing on active desktop.`;
       this.logger?.warn('vd', warning, { exitCode: createRes.exitCode ?? -1 });
-      return { created: false, warning };
+      // A timed-out or partially completed command may already have created the named desktop.
+      const cleanupPending = createRes.timedOut ||
+        /creating virtual desktop|new desktop|created desktop|set name of desktop/i.test(createRes.stdout);
+      return { created: false, warning, cleanupPending };
     }
 
     this.logger?.info('vd', `Switched to dedicated Virtual Desktop '${desktopName}'`, {
@@ -161,45 +158,29 @@ export class VirtualDesktopManager {
     const desktopName = sanitizeDesktopName(options.desktopName);
     const warnings: string[] = [];
 
-    let switched = false;
-    const switchRes = await this.runner.exec(
-      this.tools.virtualDesktopPath,
-      [`/Switch:${targetIndex}`],
-      { cwd: this.tools.binDir, timeoutMs: 5_000 },
-    );
-
-    if (isCommandSuccessful(switchRes)) {
-      switched = true;
-    } else if (targetIndex !== 0) {
-      const fallbackRes = await this.runner.exec(this.tools.virtualDesktopPath, ['/Switch:0'], {
-        cwd: this.tools.binDir,
-        timeoutMs: 5_000,
-      });
-      if (isCommandSuccessful(fallbackRes)) {
-        switched = true;
-      } else {
-        const msg = `Failed to switch back to desktop ${targetIndex} or fallback 0`;
-        warnings.push(msg);
-        this.logger?.warn('vd', msg);
-      }
-    } else {
+    let returnedTo = targetIndex;
+    let switched = isCommandSuccessful(await this.run([`/Switch:${targetIndex}`]), SWITCH_OUTPUT);
+    if (!switched && targetIndex !== 0) {
+      returnedTo = 0;
+      switched = isCommandSuccessful(await this.run(['/Switch:0']), SWITCH_OUTPUT);
+    }
+    if (!switched) {
       const msg = `Failed to switch back to desktop ${targetIndex}`;
-      warnings.push(msg);
       this.logger?.warn('vd', msg);
+      return { switched, removed: false, warnings: [msg] };
     }
 
-    const removeRes = await this.runner.exec(
-      this.tools.virtualDesktopPath,
-      [`/Remove:${desktopName}`],
-      { cwd: this.tools.binDir, timeoutMs: 5_000 },
-    );
-    const removed = isCommandSuccessful(removeRes);
+    const removeRes = await this.run([`/Remove:${desktopName}`]);
+    // Replaying cleanup after a crash between removal and journal flush is safe.
+    const absent = !removeRes.timedOut && removeRes.stdout.trim() ===
+      `Could not find virtual desktop with name containing '${desktopName}'`;
+    const removed = absent || isCommandSuccessful(removeRes, REMOVE_OUTPUT);
     if (!removed) {
       const msg = `Failed to remove Virtual Desktop '${desktopName}'`;
       warnings.push(msg);
       this.logger?.warn('vd', msg);
     } else {
-      this.logger?.info('vd', `Restored desktop ${targetIndex} and removed '${desktopName}'`, {
+      this.logger?.info('vd', `Restored desktop ${returnedTo} and cleared '${desktopName}'`, {
         originalIndex: targetIndex,
         desktopName,
       });

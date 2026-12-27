@@ -44,7 +44,7 @@ export function companion(engine: ThorEngine, assets: string, open: () => void, 
       active = live;
       if (live) {
         shortcutRegistered = globalShortcut.register(shortcut, () => {
-          void engine.stopSession('hotkey-stop');
+          if (!disposed && engine.getSnapshot().state === 'ActiveSession') void engine.stopSession('hotkey-stop');
         });
         if (!shortcutRegistered) console.warn('Stop shortcut unavailable');
         timer = setInterval(refresh, 1000);
@@ -105,6 +105,7 @@ export function companion(engine: ThorEngine, assets: string, open: () => void, 
             accelerator: live ? shortcut : undefined,
             registerAccelerator: false,
             click: () => {
+              if (disposed) return;
               const current = engine.getSnapshot();
               if (live && current.state === 'ActiveSession') void engine.stopSession();
               else if (
@@ -123,7 +124,7 @@ export function companion(engine: ThorEngine, assets: string, open: () => void, 
               type: 'radio',
               checked: choice.id === preset,
               click: () => {
-                if (locksSettings(engine.getSnapshot().state)) return;
+                if (disposed || locksSettings(engine.getSnapshot().state)) return;
                 // Windows moves the check on click. If the save fails, rebuild from what is saved.
                 engine.applyPreset(choice.id).catch(() => {
                   lastMenuKey = '';
@@ -135,7 +136,7 @@ export function companion(engine: ThorEngine, assets: string, open: () => void, 
           {
             label: 'Restore Thor Display Defaults',
             click: () => {
-              void engine.emergencyRestore();
+              if (!disposed) void engine.emergencyRestore();
             },
           },
           { label: 'Open ThorDDD', click: open },
@@ -150,6 +151,7 @@ export function companion(engine: ThorEngine, assets: string, open: () => void, 
   const offSettings = engine.onSettingsChange(refresh);
   nativeTheme.on('updated', refresh);
   return () => {
+    if (disposed) return;
     disposed = true;
     off();
     offSettings();

@@ -94,7 +94,9 @@ class World {
             this.current = this.desktops.push(name!) - 1;
             this.duringNew?.();
             if (this.duringNew) return { exitCode: -1 };
-          } else if (name && !this.desktops.includes(name)) return { exitCode: -1, stderr: 'error' };
+          } else if (name && !this.desktops.includes(name)) {
+            return { exitCode: -1, stdout: `Could not find virtual desktop with name containing '${name}'` };
+          }
           else if (name) this.desktops = this.desktops.filter((d) => d !== name);
           else this.current = Number(args[0]!.split(':')[1]);
           return {};

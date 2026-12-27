@@ -69,6 +69,9 @@ export class LineRingBuffer {
 
 export class NodeCommandRunner implements CommandRunner {
   exec(file: string, args: string[], options?: ExecOptions): Promise<ExecResult> {
+    if (options?.signal?.aborted) {
+      return Promise.resolve({ exitCode: null, stdout: '', stderr: 'Aborted', timedOut: false });
+    }
     return new Promise<ExecResult>((resolve) => {
       execFile(
         file,
@@ -86,7 +89,7 @@ export class NodeCommandRunner implements CommandRunner {
         (error, stdout, stderr) => {
           // VirtualDesktop returns desktop indices as exit codes. Node's "Command failed"
           // message is only useful when the process couldn't return an exit code.
-          const exitCode = !error ? 0 : typeof error.code === 'number' ? error.code : null;
+          const exitCode = !error ? 0 : !error.killed && typeof error.code === 'number' ? error.code : null;
           resolve({
             exitCode,
             stdout,
@@ -99,6 +102,7 @@ export class NodeCommandRunner implements CommandRunner {
   }
 
   spawn(file: string, args: string[], options?: ExecOptions): SpawnedProcess {
+    options?.signal?.throwIfAborted();
     const child = spawn(file, args, {
       shell: false,
       windowsHide: true,
@@ -126,7 +130,10 @@ export class NodeCommandRunner implements CommandRunner {
           resolve({ exitCode, signal });
         };
         child.once('close', (code, signal) => settle(code, signal));
-        child.once('error', () => settle(null, null));
+        // A failed kill also emits error. Only a failed spawn proves there is no child.
+        child.once('error', () => {
+          if (!child.pid) settle(null, null);
+        });
       },
     );
 

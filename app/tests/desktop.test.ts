@@ -302,6 +302,32 @@ describe('main lifecycle & command-runner resource hygiene', () => {
     }
   });
 
+  it('never launches cancelled commands or mistakes a timeout for a desktop index', async () => {
+    vi.resetModules();
+    const execFile = vi.fn((_file, _args, _options, done) =>
+      done({ killed: true, code: 1, message: 'timeout' }, '', ''),
+    );
+    const spawn = vi.fn();
+    vi.doMock('node:child_process', () => ({ execFile, spawn }));
+    try {
+      const { NodeCommandRunner } = await import('../src/core/command-runner');
+      const runner = new NodeCommandRunner();
+      const signal = AbortSignal.abort();
+      expect(() => runner.spawn('helper', [], { signal })).toThrow();
+      expect(await runner.exec('helper', [], { signal })).toMatchObject({
+        exitCode: null, timedOut: false,
+      });
+      expect(spawn).not.toHaveBeenCalled();
+      expect(execFile).not.toHaveBeenCalled();
+      expect(await runner.exec('helper', [], { timeoutMs: 20 })).toMatchObject({
+        exitCode: null, timedOut: true,
+      });
+    } finally {
+      vi.doUnmock('node:child_process');
+      vi.resetModules();
+    }
+  });
+
   it('removes AbortSignal abort listener inside settle() when NodeCommandRunner.spawn() exits normally', async () => {
     vi.resetModules();
 
@@ -326,6 +352,8 @@ describe('main lifecycle & command-runner resource hygiene', () => {
       const proc = runner.spawn('mock-tool.exe', ['--version'], { signal: controller.signal });
       expect(getEventListeners(controller.signal, 'abort')).toHaveLength(1);
 
+      fakeChild.emit('error', Error('kill failed'));
+      expect(getEventListeners(controller.signal, 'abort')).toHaveLength(1);
       fakeChild.emit('close', 0, null);
       const outcome = await proc.exited;
       expect(outcome).toEqual({ exitCode: 0, signal: null });

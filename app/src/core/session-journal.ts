@@ -1,5 +1,7 @@
 import crypto from 'node:crypto';
 import path from 'node:path';
+import { isAdbSerial } from './adb-client';
+import { DEFAULT_VIRTUAL_DESKTOP_NAME } from './virtual-desktop';
 import type { LogBuffer } from './log-buffer';
 import type { Clock, FileSystemPort } from './ports';
 import { NodeFileSystemPort, SystemClock } from './ports';
@@ -19,6 +21,15 @@ function isPositiveSafeInt(value: unknown): value is number {
   return typeof value === 'number' && Number.isSafeInteger(value) && value > 0;
 }
 
+function hasPendingCleanup(journal: SessionJournal): boolean {
+  return Boolean(
+    journal.pendingAndroidRestore ||
+    journal.pendingDesktopCleanup ||
+    journal.scrcpyPids.top ||
+    journal.scrcpyPids.bottom,
+  );
+}
+
 export function isValidSessionJournal(value: unknown): value is SessionJournal {
   if (!isRecord(value)) {
     return false;
@@ -32,8 +43,9 @@ export function isValidSessionJournal(value: unknown): value is SessionJournal {
     typeof value.pendingAndroidRestore !== 'boolean' ||
     typeof value.pendingDesktopCleanup !== 'boolean' ||
     typeof value.deviceSerial !== 'string' ||
-    (value.dirty && value.deviceSerial.trim().length === 0) ||
-    !isNonNegativeSafeInt(value.bottomDisplayId) ||
+    (value.dirty && !isAdbSerial(value.deviceSerial)) ||
+    !isPositiveSafeInt(value.bottomDisplayId) ||
+    value.bottomDisplayId > 0x7fffffff ||
     !isNonNegativeSafeInt(value.originalStayOnValue) ||
     typeof value.createdAt !== 'string' ||
     typeof value.updatedAt !== 'string'
@@ -67,8 +79,9 @@ export function isValidSessionJournal(value: unknown): value is SessionJournal {
   }
   if (
     typeof value.virtualDesktop.enabled !== 'boolean' ||
+    (value.pendingDesktopCleanup && !value.virtualDesktop.createdName) ||
     (value.virtualDesktop.createdName !== undefined &&
-      typeof value.virtualDesktop.createdName !== 'string') ||
+      value.virtualDesktop.createdName !== DEFAULT_VIRTUAL_DESKTOP_NAME) ||
     (value.virtualDesktop.originalIndex !== undefined &&
       !isNonNegativeSafeInt(value.virtualDesktop.originalIndex))
   ) {
@@ -115,11 +128,15 @@ export class SessionJournalStore {
       return { journal: null, corruptRecovered: false };
     }
 
+    const raw = await this.fs.readFile(this.filePath);
     try {
-      const raw = await this.fs.readFile(this.filePath);
-      const parsed: unknown = JSON.parse(raw);
+      const parsed: unknown = JSON.parse(raw.replace(/^\uFEFF/, ''));
       if (!isValidSessionJournal(parsed)) {
-        return await this.quarantineCorruptFile('Invalid session journal schema');
+        return this.quarantineCorruptFile('Invalid session journal schema');
+      }
+      if (hasPendingCleanup(parsed)) {
+        if (!isAdbSerial(parsed.deviceSerial)) return this.quarantineCorruptFile('Invalid serial');
+        parsed.dirty = true;
       }
       return { journal: parsed, corruptRecovered: false };
     } catch (err) {
@@ -132,14 +149,10 @@ export class SessionJournalStore {
     const stamp = this.clock.isoNow().replace(/[:.]/g, '-');
     const nonce = crypto.randomBytes(4).toString('hex');
     const backupPath = path.join(this.dataDir, `session-journal.corrupt.${stamp}.${nonce}.json`);
-    try {
-      await this.fs.rename(this.filePath, backupPath);
-    } catch {
-      // If rename fails (e.g., concurrently removed), proceed safely without throwing
-    }
+    await this.fs.rename(this.filePath, backupPath);
     this.logger?.warn(
       'journal',
-      `Backed up corrupt session journal (${reason}) and continued cleanly.`,
+      `Backed up corrupt session journal (${reason}) and skipped automatic restore.`,
     );
     return { journal: null, corruptRecovered: true, backupPath };
   }
@@ -173,7 +186,8 @@ export class SessionJournalStore {
     deviceSerial: string;
     bottomDisplayId: number;
     originalStayOnValue: number;
-    appliedOverrides: { width: number; height: number; density: number };
+    appliedOverrides: SessionJournal['appliedOverrides'];
+    deferredDesktop?: SessionJournal['virtualDesktop'];
     virtualDesktopEnabled: boolean;
   }): Promise<SessionJournal> {
     const nowIso = this.clock.isoNow();
@@ -182,13 +196,13 @@ export class SessionJournalStore {
       sessionId: params.sessionId,
       dirty: true,
       pendingAndroidRestore: true,
-      pendingDesktopCleanup: false,
+      pendingDesktopCleanup: Boolean(params.deferredDesktop),
       deviceSerial: params.deviceSerial,
       bottomDisplayId: params.bottomDisplayId,
       originalStayOnValue: params.originalStayOnValue,
       appliedOverrides: { ...params.appliedOverrides },
       scrcpyPids: {},
-      virtualDesktop: {
+      virtualDesktop: params.deferredDesktop ?? {
         enabled: params.virtualDesktopEnabled,
       },
       createdAt: nowIso,
@@ -200,14 +214,16 @@ export class SessionJournalStore {
   finishHostCleanup(current: SessionJournal): Promise<SessionJournal> {
     return this.writeProgress({
       ...current,
-      dirty: current.pendingAndroidRestore,
-      pendingDesktopCleanup: false,
-      scrcpyPids: {},
-      virtualDesktop: { enabled: current.virtualDesktop.enabled },
+      dirty: hasPendingCleanup(current),
+      virtualDesktop: current.pendingDesktopCleanup
+        ? current.virtualDesktop
+        : { enabled: current.virtualDesktop.enabled },
     });
   }
 
   markClean(current: SessionJournal): Promise<SessionJournal> {
-    return this.finishHostCleanup({ ...current, pendingAndroidRestore: false });
+    return this.finishHostCleanup({
+      ...current, pendingAndroidRestore: false, pendingDesktopCleanup: false, scrcpyPids: {},
+    });
   }
 }

@@ -344,10 +344,10 @@ export function transitionSnapshot(
         if (current.state !== 'Connecting') {
           throw new InvalidTransitionError(current.state, 'CleaningUp', event.type);
         }
-        if (!current.pendingRecovery?.pendingAndroidRestore) {
+        if (!current.pendingRecovery?.dirty) {
           throw new InvalidStateInvariantError(
             'CRASH_RECOVERY_GUARD',
-            'Crash recovery requires pendingRecovery.pendingAndroidRestore === true',
+            'Crash recovery requires a dirty journal',
           );
         }
       } else if (
@@ -424,6 +424,12 @@ export function createCoreError(
   overrides?: Partial<Omit<CoreError, 'code'>>,
 ): CoreError {
   const templates: Record<ErrorCode, Omit<CoreError, 'code'>> = {
+    STORAGE_FAILED: {
+      title: 'Could not load settings or recovery data',
+      message: 'ThorDDD paused startup to protect your saved settings and session.',
+      hint: 'Check file access and retry. If the journal was damaged, restore display defaults.',
+      recoverable: true,
+    },
     TOOLS_MISSING: {
       title: 'Some bundled components are missing',
       message:

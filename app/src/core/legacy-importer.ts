@@ -188,6 +188,8 @@ export async function importLegacySettingsOnce(params: {
     logger?.warn('settings', `Legacy config warning: ${warning}`);
   }
 
+  if (!parsed.importedKeys.length) return { ...skipped, warnings: parsed.warnings };
+
   const { bottomWinY, bottomDisplayId, topBitrateMbps, bottomBitrateMbps, audioCodec, ...dimensions } =
     parsed.values;
   const nextDisplay = { ...settings.display, ...dimensions };
@@ -204,12 +206,7 @@ export async function importLegacySettingsOnce(params: {
     audioCodec: audioCodec ?? settings.stream.audioCodec,
   };
 
-  const streamMatchesMaximum =
-    nextStream.topBitrateMbps === 99 &&
-    nextStream.bottomBitrateMbps === 48 &&
-    nextStream.audioCodec === 'raw';
-
-  const nextPreset = streamMatchesMaximum ? 'maximum-99m' : inferMatchingPreset(nextStream);
+  const nextPreset = inferMatchingPreset(nextStream);
 
   const migrated: ThorSettings = {
     ...settings,

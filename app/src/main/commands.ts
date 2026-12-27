@@ -1,3 +1,4 @@
+import { isAdbSerial } from '../core/adb-client';
 import type { Commands, Patch } from '../shared';
 import { isKnownPreset, isProfileId, parseProfileName } from '../core/presets';
 import { sanitizeSettings } from '../core/settings-store';
@@ -108,11 +109,7 @@ export function commands(
       if (engine.getSnapshot().state === 'Error') await engine.recheckTools();
     },
     async selectDevice(serial) {
-      if (typeof serial !== 'string' || serial.trim().length === 0)
-        throw Error('Invalid device serial');
-      const snap = engine.getSnapshot();
-      if (!('devices' in snap) || !snap.devices.some((d) => d.serial === serial))
-        throw Error('Unknown device');
+      if (typeof serial !== 'string' || !isAdbSerial(serial)) throw Error('Invalid device serial');
       await engine.selectDevice(serial);
     },
     updateSettings(patch) {
