@@ -1,6 +1,8 @@
-import { createContext, useContext } from 'react';
+import { createContext, memo, useContext } from 'react';
+import type { LogStore } from './model';
 export const Theme = createContext<'light' | 'dark'>('light');
-export function AppIcon({
+export const LogsContext = createContext<LogStore | null>(null);
+export const AppIcon = memo(function AppIcon({
   size = 64,
   variant = 'color',
   glyphColor = '#1D1D1F',
@@ -114,7 +116,42 @@ export function AppIcon({
       )}
     </svg>
   );
-}
+});
+
+const BUTTON_COLORS = {
+  fill: 'var(--accent-fill)',
+  onAccent: 'var(--on-accent)',
+  text: 'var(--text-primary)',
+  text2: 'var(--text-secondary)',
+  hairline: 'var(--hairline)',
+  redBg: 'var(--red-bg)',
+  red: 'var(--red)',
+} as const;
+const BUTTON_FILLS_LIGHT: Record<'primary' | 'secondary' | 'destructive' | 'plain' | 'link', React.CSSProperties> = {
+  primary: { background: BUTTON_COLORS.fill, color: BUTTON_COLORS.onAccent },
+  secondary: {
+    background: 'var(--surface)',
+    color: BUTTON_COLORS.text,
+    borderWidth: 1,
+    borderStyle: 'solid',
+    borderColor: BUTTON_COLORS.hairline,
+    boxShadow: '0 1px 1px rgba(0,0,0,0.04)',
+  },
+  destructive: { background: BUTTON_COLORS.redBg, color: BUTTON_COLORS.red },
+  plain: { color: BUTTON_COLORS.text2 },
+  link: { color: 'var(--accent-text)' },
+};
+const BUTTON_FILLS_DARK: Record<'primary' | 'secondary' | 'destructive' | 'plain' | 'link', React.CSSProperties> = {
+  ...BUTTON_FILLS_LIGHT,
+  secondary: {
+    background: 'var(--hover)',
+    color: BUTTON_COLORS.text,
+    borderWidth: 1,
+    borderStyle: 'solid',
+    borderColor: BUTTON_COLORS.hairline,
+    boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.04)',
+  },
+};
 
 export function Button({
   label = 'Start Dual-Screen',
@@ -139,32 +176,9 @@ export function Button({
   autoFocus?: boolean;
 } & { onClick: () => void; style?: React.CSSProperties }) {
   const dark = useContext(Theme) === 'dark';
-  const c = {
-    fill: 'var(--accent-fill)',
-    onAccent: 'var(--on-accent)',
-    fill2: dark ? 'var(--hover)' : 'var(--surface)',
-    text: 'var(--text-primary)',
-    text2: 'var(--text-secondary)',
-    hairline: 'var(--hairline)',
-    redBg: 'var(--red-bg)',
-    red: 'var(--red)',
-  };
   const large = size === 'large';
   const textOnly = variant === 'plain' || variant === 'link';
-  const fills: Record<typeof variant, React.CSSProperties> = {
-    primary: { background: c.fill, color: c.onAccent },
-    secondary: {
-      background: c.fill2,
-      color: c.text,
-      borderWidth: 1,
-      borderStyle: 'solid',
-      borderColor: c.hairline,
-      boxShadow: dark ? 'inset 0 1px 0 rgba(255,255,255,0.04)' : '0 1px 1px rgba(0,0,0,0.04)',
-    },
-    destructive: { background: c.redBg, color: c.red },
-    plain: { color: c.text2 },
-    link: { color: 'var(--accent-text)' },
-  };
+  const fills = dark ? BUTTON_FILLS_DARK : BUTTON_FILLS_LIGHT;
   return (
     <button
       aria-label={name}
@@ -356,7 +370,7 @@ export function Segmented({
   );
 }
 
-export function TitleBar({
+export const TitleBar = memo(function TitleBar({
   section = 'Companion',
   onChange,
   disabled,
@@ -416,7 +430,45 @@ export function TitleBar({
       <div style={{ display: 'flex', alignItems: 'center', width: 138, height: 44, flexShrink: 0 }} />
     </div>
   );
-}
+});
+
+const SURFACE_FILLS_DARK = {
+  hero: {
+    background: 'var(--surface)',
+    borderColor: 'var(--hairline)',
+    boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.05), 0 4px 16px rgba(0,0,0,0.32)',
+  },
+  group: {
+    background: 'var(--surface)',
+    borderColor: 'var(--hairline)',
+    boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.04)',
+  },
+  amber: {
+    background: 'var(--amber-bg)',
+    borderColor: 'rgba(255, 159, 10, 0.22)',
+    boxShadow: 'none',
+  },
+  red: { background: 'var(--red-bg)', borderColor: 'rgba(255, 69, 58, 0.22)', boxShadow: 'none' },
+} as const;
+const SURFACE_FILLS_LIGHT = {
+  hero: {
+    background: 'var(--surface)',
+    borderColor: 'var(--hairline)',
+    boxShadow: '0 1px 2px rgba(0,0,0,0.04), 0 4px 16px rgba(0,0,0,0.03)',
+  },
+  group: {
+    background: 'var(--surface)',
+    borderColor: 'var(--hairline)',
+    boxShadow: '0 1px 2px rgba(0,0,0,0.03)',
+  },
+  amber: {
+    background: 'var(--amber-bg)',
+    borderColor: 'rgba(255, 159, 10, 0.24)',
+    boxShadow: 'none',
+  },
+  red: { background: 'var(--red-bg)', borderColor: 'rgba(255, 59, 48, 0.20)', boxShadow: 'none' },
+} as const;
+
 export function Surface({
   variant = 'group',
   padding = 0,
@@ -431,44 +483,7 @@ export function Surface({
   direction?: 'column' | 'row';
   children?: React.ReactNode;
 } & { style?: React.CSSProperties }) {
-  const dark = useContext(Theme) === 'dark';
-  const fills = dark
-    ? {
-        hero: {
-          background: 'var(--surface)',
-          borderColor: 'var(--hairline)',
-          boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.05), 0 4px 16px rgba(0,0,0,0.32)',
-        },
-        group: {
-          background: 'var(--surface)',
-          borderColor: 'var(--hairline)',
-          boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.04)',
-        },
-        amber: {
-          background: 'var(--amber-bg)',
-          borderColor: 'rgba(255, 159, 10, 0.22)',
-          boxShadow: 'none',
-        },
-        red: { background: 'var(--red-bg)', borderColor: 'rgba(255, 69, 58, 0.22)', boxShadow: 'none' },
-      }
-    : {
-        hero: {
-          background: 'var(--surface)',
-          borderColor: 'var(--hairline)',
-          boxShadow: '0 1px 2px rgba(0,0,0,0.04), 0 4px 16px rgba(0,0,0,0.03)',
-        },
-        group: {
-          background: 'var(--surface)',
-          borderColor: 'var(--hairline)',
-          boxShadow: '0 1px 2px rgba(0,0,0,0.03)',
-        },
-        amber: {
-          background: 'var(--amber-bg)',
-          borderColor: 'rgba(255, 159, 10, 0.24)',
-          boxShadow: 'none',
-        },
-        red: { background: 'var(--red-bg)', borderColor: 'rgba(255, 59, 48, 0.20)', boxShadow: 'none' },
-      };
+  const fills = useContext(Theme) === 'dark' ? SURFACE_FILLS_DARK : SURFACE_FILLS_LIGHT;
   return (
     <div
       style={{

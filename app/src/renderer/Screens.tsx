@@ -1,9 +1,37 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import {
+  memo,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react';
 import { checkReadiness, type ReadinessCheck } from '../core/readiness';
-import type { ActiveSessionContext } from '../core/types';
-import { AppIcon, Button, PrefRow, Segmented, Status, Surface } from './kit';
+import type { ActiveSessionContext, LogEntry } from '../core/types';
+import { AppIcon, Button, LogsContext, PrefRow, Segmented, Status, Surface } from './kit';
 import { ThorPlate } from './ThorPlate';
 import { formatLogTimestamp, safeCall, type UI } from './model';
+
+const LOG_ROW_PITCH = 22;
+const LOG_WINDOW_THRESHOLD = 120;
+const LOG_WINDOW_SIZE = 60;
+const LOG_OVERSCAN = 16;
+const NOOP_SUBSCRIBE = () => () => {};
+
+const LogRow = memo(function LogRow({ entry, isDemoMode }: { entry: LogEntry; isDemoMode: boolean }) {
+  return (
+    <div className={entry.level}>
+      <span>
+        {formatLogTimestamp(entry.timestamp, isDemoMode)}
+        {'  '}
+      </span>
+      {entry.level.toUpperCase().padEnd(7)}
+      {entry.message}
+    </div>
+  );
+});
 
 const steps = [
   ['Open Settings → About handheld', 'Tap Build number seven times to unlock Developer options.'],
@@ -151,20 +179,38 @@ export function Checklist({
 }
 
 export function Diagnostics({ ui }: { ui: UI }) {
-  const { snapshot, recentLogs, isDemoMode } = ui;
+  const { snapshot, isDemoMode } = ui;
+  const logStore = useContext(LogsContext);
+  const recentLogs = useSyncExternalStore(
+    logStore ? logStore.subscribe : NOOP_SUBSCRIBE,
+    () => (logStore ? logStore.get() : ui.recentLogs),
+    () => ui.recentLogs,
+  );
   const [filter, setFilter] = useState('All');
   const [copied, setCopied] = useState(false);
   const [restored, setRestored] = useState<boolean | null>(null);
+  const [windowStart, setWindowStart] = useState<number | null>(null);
   const log = useRef<HTMLDivElement>(null);
   const following = useRef(true);
   const displayId = snapshot.state === 'ActiveSession' ? snapshot.session.bottomDisplayId : 4;
-  const entries = recentLogs.filter(
-    (e) => filter === 'All' || e.level === (filter === 'Warnings' ? 'warn' : 'error'),
+  const entries = useMemo(
+    () =>
+      filter === 'All'
+        ? recentLogs
+        : recentLogs.filter((e) => e.level === (filter === 'Warnings' ? 'warn' : 'error')),
+    [recentLogs, filter],
   );
+  const windowed = entries.length > LOG_WINDOW_THRESHOLD;
+  const maxStart = windowed ? entries.length - LOG_WINDOW_SIZE : 0;
+  const start = windowed ? (windowStart === null ? maxStart : Math.min(windowStart, maxStart)) : 0;
+  const end = windowed ? start + LOG_WINDOW_SIZE : entries.length;
+  const visible = windowed ? entries.slice(start, end) : entries;
+  const topPad = start > 0 ? start * LOG_ROW_PITCH - 4 : 0;
+  const bottomPad = end < entries.length ? (entries.length - end) * LOG_ROW_PITCH - 4 : 0;
   // The newest line is the one worth seeing, unless the user has scrolled up to read.
   useLayoutEffect(() => {
     if (following.current && log.current) log.current.scrollTop = log.current.scrollHeight;
-  });
+  }, [entries]);
   useEffect(() => {
     if (!copied) return;
     const id = setTimeout(() => setCopied(false), 2000);
@@ -237,6 +283,7 @@ export function Diagnostics({ ui }: { ui: UI }) {
               value={filter}
               onChange={(value) => {
                 following.current = true;
+                setWindowStart(null);
                 setFilter(value);
               }}
             />
@@ -252,22 +299,28 @@ export function Diagnostics({ ui }: { ui: UI }) {
             ref={log}
             className="column logs"
             onScroll={({ currentTarget: el }) => {
-              following.current = el.scrollHeight - el.scrollTop - el.clientHeight < 18;
+              const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 18;
+              following.current = atBottom;
+              if (!windowed) return;
+              if (atBottom) {
+                setWindowStart(null);
+              } else {
+                const next = Math.max(
+                  0,
+                  Math.min(maxStart, Math.floor(el.scrollTop / LOG_ROW_PITCH) - LOG_OVERSCAN),
+                );
+                setWindowStart(next);
+              }
             }}
           >
             {entries.length === 0 && (
               <p>{filter === 'All' ? 'Nothing logged yet.' : `No ${filter.toLowerCase()}.`}</p>
             )}
-            {entries.map((e) => (
-              <div className={e.level} key={e.id}>
-                <span>
-                  {formatLogTimestamp(e.timestamp, isDemoMode)}
-                  {'  '}
-                </span>
-                {e.level.toUpperCase().padEnd(7)}
-                {e.message}
-              </div>
+            {topPad > 0 && <div aria-hidden="true" style={{ height: topPad, flexShrink: 0 }} />}
+            {visible.map((e) => (
+              <LogRow key={e.id} entry={e} isDemoMode={isDemoMode} />
             ))}
+            {bottomPad > 0 && <div aria-hidden="true" style={{ height: bottomPad, flexShrink: 0 }} />}
           </div>
         </Surface>
       </section>

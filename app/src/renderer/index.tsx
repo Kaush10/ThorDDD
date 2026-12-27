@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import type { AppBootstrapPayload, ThorSettings } from '../core/types';
 import {
@@ -9,8 +9,16 @@ import {
   saveProfile,
 } from '../core/presets';
 import { parseBoard, type Board } from '../shared';
-import { companionBoard, fixture, presetId, safeCall, subscribeToBridge, type UI } from './model';
-import { Theme, TitleBar } from './kit';
+import {
+  companionBoard,
+  createLogStore,
+  fixture,
+  presetId,
+  safeCall,
+  subscribeToBridge,
+  type UI,
+} from './model';
+import { LogsContext, Theme, TitleBar } from './kit';
 import { Companion } from './Companion';
 import { Preferences } from './Preferences';
 import { Setup, Diagnostics, TrayPreview } from './Screens';
@@ -28,6 +36,9 @@ const demo = query.has('demo') ? parseBoard(query.get('demo')) : null;
 const theme = query.get('theme') === 'dark' ? 'dark' : 'light';
 function App({ initial }: { initial: AppBootstrapPayload }) {
   const [data, set] = useState(initial);
+  const logStoreRef = useRef<ReturnType<typeof createLogStore> | null>(null);
+  if (!logStoreRef.current) logStoreRef.current = createLogStore(initial.recentLogs);
+  const logStore = logStoreRef.current;
   const [route, go] = useState<Board>(
     demo ?? (initial.settings.onboardingCompleted ? 'ready' : 'onboarding-1'),
   );
@@ -54,8 +65,8 @@ function App({ initial }: { initial: AppBootstrapPayload }) {
       );
       return;
     }
-    return subscribeToBridge(window.thorddd, set);
-  }, []);
+    return subscribeToBridge(window.thorddd, set, logStore.update);
+  }, [logStore]);
   // Only a new approval request should advance setup after the user goes Back.
   useEffect(() => {
     if (!demo && snapshot.state === 'Unauthorized')
@@ -83,12 +94,13 @@ function App({ initial }: { initial: AppBootstrapPayload }) {
     ...data,
     board,
     go: (next) => {
-      if (demo && !next.startsWith('settings') && next !== 'diagnostics')
+      if (demo && !next.startsWith('settings') && next !== 'diagnostics') {
         set((d) => ({
           ...d,
           snapshot: fixture(next, d.resolvedTheme, d.settings).snapshot,
           demoState: next,
         }));
+      }
       if (!demo && next.startsWith('onboarding') && !setup) {
         safeCall(() => window.thorddd?.reopenOnboarding());
       }
@@ -148,36 +160,38 @@ function App({ initial }: { initial: AppBootstrapPayload }) {
   const tray = board.startsWith('tray-');
   return (
     <Theme.Provider value={data.resolvedTheme}>
-      <div data-theme={data.resolvedTheme} data-board={board} className={tray ? 'tray' : 'window'}>
-        {tray ? (
-          <TrayPreview active={board === 'tray-active'} />
-        ) : (
-          <>
-            <TitleBar
-              section={section}
-              disabled={busy}
-              onChange={(value) =>
-                ui.go(
-                  value === 'Preferences'
-                    ? 'settings'
-                    : value === 'Diagnostics'
-                      ? 'diagnostics'
-                      : companionBoard(snapshot),
-                )
-              }
-            />
-            {setup ? (
-              <Setup ui={ui} />
-            ) : preferences ? (
-              <Preferences ui={ui} />
-            ) : board === 'diagnostics' ? (
-              <Diagnostics ui={ui} />
-            ) : (
-              <Companion ui={ui} />
-            )}
-          </>
-        )}
-      </div>
+      <LogsContext.Provider value={demo ? null : logStore}>
+        <div data-theme={data.resolvedTheme} data-board={board} className={tray ? 'tray' : 'window'}>
+          {tray ? (
+            <TrayPreview active={board === 'tray-active'} />
+          ) : (
+            <>
+              <TitleBar
+                section={section}
+                disabled={busy}
+                onChange={(value) =>
+                  ui.go(
+                    value === 'Preferences'
+                      ? 'settings'
+                      : value === 'Diagnostics'
+                        ? 'diagnostics'
+                        : companionBoard(snapshot),
+                  )
+                }
+              />
+              {setup ? (
+                <Setup ui={ui} />
+              ) : preferences ? (
+                <Preferences ui={ui} />
+              ) : board === 'diagnostics' ? (
+                <Diagnostics ui={ui} />
+              ) : (
+                <Companion ui={ui} />
+              )}
+            </>
+          )}
+        </div>
+      </LogsContext.Provider>
     </Theme.Provider>
   );
 }

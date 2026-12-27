@@ -2,21 +2,27 @@ import type {
   AppBootstrapPayload,
   Arrangement,
   AudioCodec,
+  DeviceInfo,
   EngineSnapshot,
-  ThorSettings,
   LogEntry,
   PresetId,
   PresetStream,
   ProfileId,
   SessionJournal,
   ThemePreference,
-  WindowsMonitorInfo,
+  ThorSettings,
   ToolHealthReport,
-  DeviceInfo,
   UserProfile,
+  WindowsMonitorInfo,
 } from '../core/types';
 import { currentAssignment, resolveMonitorLayout } from '../core/monitor-layout';
-import { applyPresetToSettings, arrangementOf, presetChoices, QUALITY_PRESETS, resolvePresetLabel } from '../core/presets';
+import {
+  applyPresetToSettings,
+  arrangementOf,
+  presetChoices,
+  QUALITY_PRESETS,
+  resolvePresetLabel,
+} from '../core/presets';
 import type { Board, Bridge, Patch } from '../shared';
 
 export const audio = { raw: 'Raw PCM', opus: 'Opus', aac: 'AAC', flac: 'FLAC', none: 'Off' };
@@ -73,10 +79,17 @@ export function resolveMonitorNumber(
   return idx >= 0 ? idx + 1 : fallbackIndex + 1;
 }
 
+const timestampCache = new Map<string, string>();
+
 export function formatLogTimestamp(timestamp: string, isDemoMode: boolean): string {
   if (isDemoMode) return timestamp;
+  const cached = timestampCache.get(timestamp);
+  if (cached !== undefined) return cached;
   const parsed = Date.parse(timestamp);
-  return Number.isFinite(parsed) ? new Date(parsed).toTimeString().slice(0, 8) : timestamp;
+  const formatted = Number.isFinite(parsed) ? new Date(parsed).toTimeString().slice(0, 8) : timestamp;
+  if (timestampCache.size >= 2048) timestampCache.clear();
+  timestampCache.set(timestamp, formatted);
+  return formatted;
 }
 
 export function recoveryBannerKey(
@@ -101,8 +114,30 @@ export function mergeLogEntries(
   incoming: readonly LogEntry[],
   limit = 1000,
 ): LogEntry[] {
-  if (incoming.length === 0) return base.slice(-limit);
-  const seen = new Set(base.map((entry) => entry.id));
+  if (incoming.length === 0) return base.length <= limit ? (base as LogEntry[]) : base.slice(-limit);
+  // Fast path: incoming IDs are strictly newer than base and monotonic (normal streaming).
+  let prevId = base.length > 0 ? base[base.length - 1]!.id : -Infinity;
+  let monotonic = true;
+  for (let i = 0; i < incoming.length; i += 1) {
+    const id = incoming[i]!.id;
+    if (id <= prevId) {
+      monotonic = false;
+      break;
+    }
+    prevId = id;
+  }
+  if (monotonic) {
+    if (incoming.length >= limit) return incoming.slice(-limit);
+    const keep = Math.max(0, limit - incoming.length);
+    const start = Math.max(0, base.length - keep);
+    const merged = new Array<LogEntry>(base.length - start + incoming.length);
+    let idx = 0;
+    for (let i = start; i < base.length; i += 1) merged[idx++] = base[i]!;
+    for (let i = 0; i < incoming.length; i += 1) merged[idx++] = incoming[i]!;
+    return merged;
+  }
+  const seen = new Set<number>();
+  for (let i = 0; i < base.length; i += 1) seen.add(base[i]!.id);
   const merged = base.slice();
   for (const entry of incoming) {
     if (!seen.has(entry.id)) {
@@ -110,12 +145,39 @@ export function mergeLogEntries(
       merged.push(entry);
     }
   }
-  return merged.slice(-limit);
+  return merged.length > limit ? merged.slice(-limit) : merged;
+}
+
+export interface LogStore {
+  get: () => LogEntry[];
+  subscribe: (listener: () => void) => () => void;
+  update: (updater: (prev: LogEntry[]) => LogEntry[]) => void;
+}
+
+export function createLogStore(initial: LogEntry[]): LogStore {
+  let entries = initial;
+  const listeners = new Set<() => void>();
+  return {
+    get: () => entries,
+    subscribe: (listener) => {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    update: (updater) => {
+      const next = updater(entries);
+      if (next === entries) return;
+      entries = next;
+      for (const listener of listeners) listener();
+    },
+  };
 }
 
 export function subscribeToBridge(
   api: Bridge | undefined,
   set: (updater: (prev: AppBootstrapPayload) => AppBootstrapPayload) => void,
+  onLogs?: (updater: (prev: LogEntry[]) => LogEntry[]) => void,
 ): () => void {
   if (!api) return () => {};
   let cancelled = false;
@@ -144,9 +206,10 @@ export function subscribeToBridge(
       set((d) => ({ ...d, monitors }));
     }),
     api.onLogsAppend((logs) => {
-      if (cancelled) return;
+      if (cancelled || logs.length === 0) return;
       if (reconciling) bufferedLogs.push(...logs);
-      set((d) => ({ ...d, recentLogs: mergeLogEntries(d.recentLogs, logs) }));
+      if (onLogs) onLogs((prev) => mergeLogEntries(prev, logs));
+      else set((d) => ({ ...d, recentLogs: mergeLogEntries(d.recentLogs, logs) }));
     }),
   ];
   // Reconcile any events between bootstrap and subscription without clobbering newer live IPC events.
@@ -156,6 +219,8 @@ export function subscribeToBridge(
       reconciling = false;
       if (cancelled) return;
       const pendingLogs = bufferedLogs.splice(0);
+      const mergedLogs = mergeLogEntries(reconciled.recentLogs, pendingLogs);
+      if (onLogs) onLogs(() => mergedLogs);
       set((current) => ({
         ...reconciled,
         snapshot: liveFields.has('snapshot') ? current.snapshot : reconciled.snapshot,
@@ -164,7 +229,7 @@ export function subscribeToBridge(
           ? current.resolvedTheme
           : reconciled.resolvedTheme,
         monitors: liveFields.has('monitors') ? current.monitors : reconciled.monitors,
-        recentLogs: mergeLogEntries(reconciled.recentLogs, pendingLogs),
+        recentLogs: onLogs ? current.recentLogs : mergedLogs,
       }));
     })
     .catch(() => {
@@ -314,9 +379,10 @@ export function fixture(
     general: { ...defaults.general, autoDockOnConnect: true },
   };
   const active = demoState === 'active' || demoState === 'tray-active';
-  const settings = active && !defaults.profiles.length
-    ? applyPresetToSettings(base, 'profile:night-racing')
-    : base;
+  const settings =
+    active && !defaults.profiles.length
+      ? applyPresetToSettings(base, 'profile:night-racing')
+      : base;
   const monitors = [
     { x: 0, y: 0, width: 2560, height: 1440 },
     { x: 0, y: 1440, width: 1920, height: 1080 },
@@ -350,7 +416,13 @@ export function fixture(
     corruptFiles: [],
     warnings: [],
     virtualDesktopAvailable: true,
-    paths: { adbPath: '', scrcpyPath: '', scrcpyServerPath: '', virtualDesktopPath: '', binDir: '' },
+    paths: {
+      adbPath: '',
+      scrcpyPath: '',
+      scrcpyServerPath: '',
+      virtualDesktopPath: '',
+      binDir: '',
+    },
   };
   const device: DeviceInfo = { serial: 'THOR-01A9F2', status: 'device', isLikelyThor: true };
   let snapshot: EngineSnapshot = { state: 'Connecting', device, devices: [device], toolHealth };
