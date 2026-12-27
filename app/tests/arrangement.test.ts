@@ -248,6 +248,19 @@ describe('arrangement canvas', () => {
     expect(render()).not.toMatch(/inert=""|Locked/);
   });
 
+  it('says on every pane when an edit takes effect, and still names the preset in a session', () => {
+    const { snapshot, settings } = fixture('active', 'light', createDefaultSettings());
+    expect(render({ snapshot })).not.toContain('Drag a screen');
+    for (const board of ['settings', 'settings-video', 'settings-profiles'] as const) {
+      expect(render({ board })).toContain('Changes apply the next time you dock.');
+      expect(render({ board, snapshot, settings })).toContain('Locked until the session ends.');
+    }
+    expect(render({ board: 'settings-general', snapshot })).toContain('Changes apply right away.');
+    expect(render({ board: 'settings-video', snapshot, settings })).toContain(
+      'Profile “Night racing”. Top 80 Mbps, bottom 24 Mbps, H.265 at 120 Hz.',
+    );
+  });
+
   it('keeps showing a session on a monitor that was just unplugged', () => {
     const { snapshot, monitors } = fixture('active', 'light', createDefaultSettings());
     const [top, bottom] = screens(render({ snapshot, monitors: monitors.slice(0, 1) }));

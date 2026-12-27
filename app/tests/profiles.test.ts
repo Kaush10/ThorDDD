@@ -1,3 +1,5 @@
+import { pathToFileURL } from 'node:url';
+import type { BrowserWindow } from 'electron';
 import { describe, expect, it, vi } from 'vitest';
 import {
   FakeClock,
@@ -8,6 +10,12 @@ import {
   ThorEngine,
 } from '../src/core';
 import { commands } from '../src/main/commands';
+import { registerIPC } from '../src/main/ipc';
+
+const ipc = vi.hoisted(() => new Map<string, (event: unknown, ...args: unknown[]) => unknown>());
+vi.mock('electron', () => ({
+  ipcMain: { handle: ipc.set.bind(ipc), removeHandler: ipc.delete.bind(ipc) },
+}));
 
 async function openApp(fs: InMemoryFileSystem) {
   const engine = new ThorEngine({
@@ -198,5 +206,29 @@ describe('diagnostics commands', () => {
     expect(await api.exportDiagnostics()).toBeNull();
     saveReport.mockRejectedValueOnce(new Error('EACCES'));
     await expect(api.exportDiagnostics()).rejects.toThrow('EACCES');
+  });
+
+  it('writes a report only for the app’s own page, and never to a place the page names', async () => {
+    const { api, saveReport, copy } = await openApp(new InMemoryFileSystem());
+    const url = pathToFileURL('index.html').href;
+    const mainFrame = { url };
+    const page = { mainFrame, isDestroyed: () => false, once: vi.fn() };
+    const win = { webContents: page, isDestroyed: () => false } as unknown as BrowserWindow;
+    registerIPC(win, 'index.html', api);
+
+    for (const channel of ['thor:copyDiagnostics', 'thor:exportDiagnostics']) {
+      const call = ipc.get(channel)!;
+      expect(() => call({ sender: {}, senderFrame: mainFrame })).toThrow('Invalid request');
+      expect(() => call({ sender: page, senderFrame: { url } })).toThrow('Invalid request');
+      expect(() => call({ sender: page, senderFrame: null })).toThrow('Invalid request');
+      expect(() => call({ sender: page, senderFrame: mainFrame }, 'C:/evil.json')).toThrow(
+        'Invalid request',
+      );
+    }
+    expect(copy).not.toHaveBeenCalled();
+    expect(saveReport).not.toHaveBeenCalled();
+
+    await ipc.get('thor:copyDiagnostics')!({ sender: page, senderFrame: mainFrame });
+    expect(copy).toHaveBeenCalledOnce();
   });
 });

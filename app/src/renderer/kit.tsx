@@ -161,6 +161,7 @@ export function Button({
   minWidth = 0,
   leading,
   name,
+  pressed,
   autoFocus,
   onClick,
   style,
@@ -173,6 +174,7 @@ export function Button({
   leading?: React.ReactNode;
   /** The accessible name, when the label alone does not say what the button acts on. */
   name?: string;
+  pressed?: boolean;
   autoFocus?: boolean;
 } & { onClick: () => void; style?: React.CSSProperties }) {
   const dark = useContext(Theme) === 'dark';
@@ -182,6 +184,7 @@ export function Button({
   return (
     <button
       aria-label={name}
+      aria-pressed={pressed}
       autoFocus={autoFocus}
       disabled={disabled}
       onClick={onClick}
@@ -517,7 +520,7 @@ export function PrefRow({
   style,
 }: {
   label?: React.ReactNode;
-  subtitle?: string;
+  subtitle?: React.ReactNode;
   divider?: boolean;
   disabled?: boolean;
   trailing?: React.ReactNode;
@@ -578,6 +581,8 @@ export function PrefRow({
               fontWeight: 400,
               color: c.text2,
               whiteSpace: 'nowrap',
+              overflow: 'hidden',
+              textOverflow: 'ellipsis',
             }}
           >
             {subtitle}

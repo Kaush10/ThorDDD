@@ -425,6 +425,17 @@ footer i[aria-current='true'] {
   padding: 0 12px 0 16px;
   gap: 2px;
 }
+/* Level with the bottom of the pane, clear of the list. */
+.prefs nav p {
+  margin: auto 0 24px;
+  padding-inline: 8px;
+  font: 12px/16px var(--font-ui);
+  text-wrap: balance;
+}
+.prefs:has(> [inert]) nav p {
+  color: var(--text-primary);
+  font-weight: 500;
+}
 nav button {
   height: 36px;
   gap: 10px;
@@ -453,7 +464,8 @@ nav button[aria-pressed='true'] span {
 .groups {
   gap: 8px;
 }
-.groups[inert] :is(.control, button) {
+/* A button with a dot is the profile in use, which a session makes more relevant, not less. */
+.groups[inert] :is(.control, button:not(:has(> i))) {
   opacity: var(--opacity-disabled);
 }
 .groups h2:not(:first-child) {

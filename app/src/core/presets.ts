@@ -38,7 +38,7 @@ export const QUALITY_PRESETS: readonly QualityPresetDefinition[] = [
   {
     id: 'balanced',
     label: 'Balanced',
-    subtitle: 'Lower USB & CPU load, ideal for laptops',
+    subtitle: 'Lower USB and CPU load',
     stream: {
       topBitrateMbps: 48,
       bottomBitrateMbps: 24,
@@ -51,7 +51,7 @@ export const QUALITY_PRESETS: readonly QualityPresetDefinition[] = [
   {
     id: 'competitive-120',
     label: 'Competitive 120Hz',
-    subtitle: 'Ultra-low latency 120 Hz with lean bitrate',
+    subtitle: 'Low latency at 120 Hz',
     stream: {
       topBitrateMbps: 64,
       bottomBitrateMbps: 32,
@@ -64,7 +64,7 @@ export const QUALITY_PRESETS: readonly QualityPresetDefinition[] = [
   {
     id: 'maximum-99m',
     label: 'Maximum 99M',
-    subtitle: 'Full ThorDock.bat fidelity & uncompressed audio',
+    subtitle: 'Highest fidelity over USB 3',
     stream: {
       topBitrateMbps: 99,
       bottomBitrateMbps: 48,
@@ -77,7 +77,7 @@ export const QUALITY_PRESETS: readonly QualityPresetDefinition[] = [
   {
     id: 'custom',
     label: 'Custom',
-    subtitle: 'Fine-tune bitrates, codec, audio & display overrides',
+    subtitle: 'Your own values',
   },
 ];
 
@@ -100,6 +100,14 @@ export function resolvePresetLabel(
   profiles: readonly UserProfile[] = [],
 ): string {
   return presetChoices(profiles).find(({ id }) => id === preset)?.label ?? 'Balanced';
+}
+
+export const codecLabel = ({ videoCodec }: Pick<PresetStream, 'videoCodec'>) =>
+  videoCodec === 'h264' ? 'H.264' : 'H.265';
+
+export function describeStream(stream: PresetStream): string {
+  const { topBitrateMbps, bottomBitrateMbps, operatingRateFps } = stream;
+  return `Top ${topBitrateMbps} Mbps, bottom ${bottomBitrateMbps} Mbps, ${codecLabel(stream)} at ${operatingRateFps} Hz`;
 }
 
 export function applyPresetToSettings(
