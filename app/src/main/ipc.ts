@@ -70,6 +70,7 @@ export function registerIPC(win: BrowserWindow, renderer: string, handlers: Comm
       if (win.isDestroyed()) return;
       const frame = event.senderFrame;
       if (
+        event.sender !== win.webContents ||
         win.webContents.isDestroyed() ||
         !frame ||
         frame !== win.webContents.mainFrame ||

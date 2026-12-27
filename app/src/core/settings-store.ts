@@ -288,11 +288,11 @@ export class SettingsStore {
       };
     }
 
+    const raw = await this.fs.readFile(this.filePath);
     try {
-      const raw = await this.fs.readFile(this.filePath);
-      const parsed: unknown = JSON.parse(raw);
+      const parsed: unknown = JSON.parse(raw.replace(/^\uFEFF/, ''));
       if (!isRecord(parsed)) {
-        return await this.quarantineCorruptFile('Settings root must be a JSON object');
+        return this.quarantineCorruptFile('Settings root must be a JSON object');
       }
       return {
         settings: sanitizeSettings(parsed),
@@ -308,11 +308,7 @@ export class SettingsStore {
     const stamp = this.clock.isoNow().replace(/[:.]/g, '-');
     const nonce = crypto.randomBytes(4).toString('hex');
     const backupPath = path.join(this.dataDir, `settings.corrupt.${stamp}.${nonce}.json`);
-    try {
-      await this.fs.rename(this.filePath, backupPath);
-    } catch {
-      // Ignore rename failure and fall back to defaults safely
-    }
+    await this.fs.rename(this.filePath, backupPath);
     this.logger?.warn(
       'settings',
       `Backed up corrupt settings.json (${reason}) and restored defaults.`,
@@ -357,6 +353,7 @@ export class SettingsStore {
   }
 
   applyPreset(current: ThorSettings, presetId: PresetId): Promise<ThorSettings> {
+    if (!isKnownPreset(presetId, current.profiles)) throw Error('Unknown preset');
     return this.save(applyPresetToSettings(current, presetId));
   }
 }

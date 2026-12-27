@@ -320,6 +320,22 @@ describe('Settings Store, Quality Presets & Legacy config/settings.txt Migration
     expect(parseBitrateToMbps('1G', 4, 150)).toBeNull();
   });
 
+  it('retries an empty migration and infers quality from all stream settings', async () => {
+    const fs = new InMemoryFileSystem();
+    const settings = createDefaultSettings();
+    settings.stream.videoCodec = 'h265';
+    const migrate = () => importLegacySettingsOnce({
+      fs, settings, clock: new FakeClock(), searchPaths: ['settings.txt'],
+    });
+    fs.seedFile('settings.txt', '\uFEFFBOTTOM_DISPLAY_ID=0\r\nTOP_BITRATE=bad\r\n');
+    expect((await migrate()).imported).toBe(false);
+    fs.seedFile('settings.txt', '\uFEFFTOP_BITRATE=99M\r\nBOTTOM_HEIGHT=1600\r\n');
+    expect(await migrate()).toMatchObject({
+      imported: true,
+      settings: { preset: 'custom', stream: { videoCodec: 'h265' }, display: { bottomHeight: 1600 } },
+    });
+  });
+
   it('performs real NTFS atomic write + overwrite via NodeFileSystemPort without leaving temp files', async () => {
     const tempDir = await fsPromises.mkdtemp(path.join(os.tmpdir(), 'thorddd-atomic-test-'));
     try {

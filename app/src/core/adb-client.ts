@@ -23,7 +23,10 @@ const STATUS_RANK: Readonly<Record<AdbDeviceStatus, number>> = {
 };
 
 const THOR_SIGNATURE_PATTERN = /thor|ayn/i;
-const ADB_SERIAL_PATTERN = /^[A-Za-z0-9._:@-]+$/;
+export function isAdbSerial(serial: string): boolean {
+  return /^(?!-)[A-Za-z0-9._:@-]+$/.test(serial) && !serial.endsWith(':');
+}
+
 const ADB_METADATA_TOKEN_PATTERN = /^[A-Za-z0-9_]+:.+/;
 const DEVICE_UNREACHABLE_PATTERN =
   /device\s+['"]?[^'"]+['"]?\s+not\s+found|no\s+devices\/emulators\s+found|device\s+offline|device\s+unauthorized|cannot\s+connect|closed/i;
@@ -37,6 +40,8 @@ export class AdbServerError extends Error {
     this.details = details;
   }
 }
+
+export class AdbDeviceDisconnectedError extends Error {}
 
 export class AdbSerialRequiredError extends Error {
   constructor() {
@@ -80,20 +85,15 @@ export function parseAdbDevicesOutput(stdout: string): DeviceInfo[] {
     const tokens = line.split(/\s+/);
     const serial = tokens[0];
     const rawStatus = tokens[1];
-    if (!serial || !rawStatus || !ADB_SERIAL_PATTERN.test(serial) || serial.endsWith(':')) {
+    if (!serial || !rawStatus || !isAdbSerial(serial)) {
       continue;
     }
 
     const normalizedStatus = rawStatus.toLowerCase() as AdbDeviceStatus;
     const isKnownStatus = KNOWN_STATUSES.has(normalizedStatus);
-    if (!isKnownStatus) {
-      const hasTabDelimiter = line.includes('\t');
-      const hasOnlyMetadataTail =
-        tokens.length > 2 && tokens.slice(2).every((token) => ADB_METADATA_TOKEN_PATTERN.test(token));
-      if (!hasTabDelimiter && !hasOnlyMetadataTail) {
-        continue;
-      }
-    }
+    const metadata = tokens.slice(2);
+    if (!metadata.every((token) => ADB_METADATA_TOKEN_PATTERN.test(token))) continue;
+    if (!isKnownStatus && !line.includes('\t') && !metadata.length) continue;
 
     const status: AdbDeviceStatus = isKnownStatus ? normalizedStatus : 'unknown';
 
@@ -176,6 +176,12 @@ function isDeviceUnreachableResult(result: ExecResult): boolean {
   return DEVICE_UNREACHABLE_PATTERN.test(combined);
 }
 
+function checkConnection(result: ExecResult): void {
+  if (result.exitCode !== 0 && isDeviceUnreachableResult(result)) {
+    throw new AdbDeviceDisconnectedError(result.stderr.trim() || 'Device disconnected');
+  }
+}
+
 export class AdbClient {
   private readonly runner: CommandRunner;
   private readonly tools: BundledToolPaths;
@@ -211,8 +217,9 @@ export class AdbClient {
     deviceArgs: string[],
     options?: { timeoutMs?: number; signal?: AbortSignal },
   ): Promise<ExecResult> {
+    options?.signal?.throwIfAborted();
     const pinnedSerial = serial.trim();
-    if (!pinnedSerial) throw new AdbSerialRequiredError();
+    if (!isAdbSerial(pinnedSerial)) throw new AdbSerialRequiredError();
     return this.execAdb(['-s', pinnedSerial, ...deviceArgs], options);
   }
 
@@ -227,7 +234,14 @@ export class AdbClient {
         res.stderr || res.stdout,
       );
     }
-    return parseAdbDevicesOutput(res.stdout);
+    const header = /^List of devices attached[ \t]*\r?\n/m.exec(res.stdout);
+    if (!header || !res.stdout.endsWith('\n')) throw new AdbServerError('Incomplete ADB device list');
+    const rows = res.stdout.slice(header.index + header[0].length);
+    const devices = parseAdbDevicesOutput(rows);
+    if (devices.length !== rows.split(/\r?\n/).filter((row) => row.trim()).length) {
+      throw new AdbServerError('Malformed ADB device list');
+    }
+    return devices;
   }
 
   async getStayOnWhilePluggedIn(serial: string, signal?: AbortSignal): Promise<number> {
@@ -236,6 +250,7 @@ export class AdbClient {
       ['shell', 'settings', 'get', 'global', 'stay_on_while_plugged_in'],
       { timeoutMs: 5_000, signal },
     );
+    checkConnection(res);
     if (res.exitCode !== 0 || res.timedOut) {
       return 0;
     }
@@ -260,12 +275,13 @@ export class AdbClient {
     signal?: AbortSignal,
   ): Promise<void> {
     for (const setting of ['size', 'density']) {
-      await this.execDevice(serial, ['shell', 'wm', setting, 'reset', '-d', String(bottomDisplayId)], {
+      const result = await this.execDevice(serial, ['shell', 'wm', setting, 'reset', '-d', String(bottomDisplayId)], {
         timeoutMs: 5_000,
         signal,
       });
+      checkConnection(result);
     }
-    await this.setStayOnWhilePluggedIn(serial, 0, signal);
+    checkConnection(await this.setStayOnWhilePluggedIn(serial, 0, signal));
   }
 
   async wakeAndDismissKeyguard(
@@ -376,10 +392,12 @@ export class AdbClient {
   }
 
   async refreshInput(serial: string, signal?: AbortSignal): Promise<ExecResult> {
-    return this.execDevice(serial, ['shell', 'input', 'keyevent', '224'], {
+    const result = await this.execDevice(serial, ['shell', 'input', 'keyevent', '224'], {
       timeoutMs: 5_000,
       signal,
     });
+    checkConnection(result);
+    return result;
   }
 
   async restoreDeviceDefaults(
@@ -393,39 +411,36 @@ export class AdbClient {
     const errors: string[] = [];
 
     let deviceUnreachable = false;
-    const recordFailure = (label: string, result: ExecResult) => {
-      if (result.exitCode === 0 && !result.timedOut) return;
-      errors.push(`${label} failed: ${result.stderr.trim() || String(result.exitCode)}`);
-      deviceUnreachable ||= isDeviceUnreachableResult(result);
+    const attempt = async (label: string, args: string[]) => {
+      try {
+        const result = await this.execDevice(serial, ['shell', ...args], { timeoutMs: 5_000, signal });
+        if (result.exitCode === 0 && !result.timedOut) return;
+        errors.push(`${label} failed: ${result.stderr.trim() || String(result.exitCode)}`);
+        deviceUnreachable ||= isDeviceUnreachableResult(result);
+      } catch (err) {
+        errors.push(`${label} failed: ${String(err)}`);
+      }
     };
 
     for (const setting of ['size', 'density']) {
-      const res = await this.execDevice(serial, ['shell', 'wm', setting, 'reset', '-d', displayArg], {
-        timeoutMs: 5_000,
-        signal,
-      });
-      recordFailure(`wm ${setting} reset`, res);
+      await attempt(`wm ${setting} reset`, ['wm', setting, 'reset', '-d', displayArg]);
     }
-    const stayRes = await this.setStayOnWhilePluggedIn(serial, safeStayOn, signal);
-    recordFailure('stay_on_while_plugged_in reset', stayRes);
+    await attempt('stay_on_while_plugged_in reset', [
+      'settings', 'put', 'global', 'stay_on_while_plugged_in', String(safeStayOn),
+    ]);
 
-    // Sleep is best effort and does not determine whether the journal stays dirty.
     const allCriticalSucceeded = errors.length === 0;
-    const sleepRes = await this.execDevice(serial, ['shell', 'input', 'keyevent', '223'], {
-      timeoutMs: 5_000,
-      signal,
-    });
-    if (sleepRes.exitCode !== 0 || sleepRes.timedOut) {
-      errors.push(`keyevent 223 failed: ${sleepRes.stderr.trim() || String(sleepRes.exitCode)}`);
-    }
-
+    await attempt('keyevent 223', ['input', 'keyevent', '223']);
     return { allCriticalSucceeded, deviceUnreachable, errors };
   }
 
   async dumpsysDisplay(serial: string, signal?: AbortSignal): Promise<ExecResult> {
-    return this.execDevice(serial, ['shell', 'dumpsys', 'display'], {
+    const result = await this.execDevice(serial, ['shell', 'dumpsys', 'display'], {
       timeoutMs: 8_000,
       signal,
     });
+    if (signal?.aborted) throw new SleepAbortedError('Display discovery aborted');
+    checkConnection(result);
+    return result;
   }
 }

@@ -21,6 +21,7 @@ const options = {
     isPackaged: app.isPackaged,
     resourcesPath: process.resourcesPath,
     env: {},
+    strictSha256: true,
   },
   legacyConfigSearchPaths: [join(resources, 'config', 'settings.txt')],
 };

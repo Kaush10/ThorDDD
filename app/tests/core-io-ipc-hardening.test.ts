@@ -97,6 +97,7 @@ describe('Core I/O, Parsers, Journal, LogBuffer, IPC & Self-Test Hardening', () 
       );
       expect(alwaysEacces).toHaveBeenCalledTimes(4);
       alwaysEacces.mockRestore();
+      expect(await fsPromises.readFile(targetFile, 'utf8')).toBe('{"ok":true}\n');
       expect((await fsPromises.readdir(tempDir)).filter((f) => f.includes('.tmp.'))).toEqual([]);
 
       // 3. handle.close() throwing must still unlink temp file
@@ -125,6 +126,9 @@ describe('Core I/O, Parsers, Journal, LogBuffer, IPC & Self-Test Hardening', () 
     expect(isValidSessionJournal(makeValidJournal({ dirty: false, deviceSerial: '' }))).toBe(true);
 
     const invalidCases: unknown[] = [
+      makeValidJournal({ bottomDisplayId: 0 }),
+      makeValidJournal({ deviceSerial: '--help' }),
+      makeValidJournal({ virtualDesktop: { enabled: true, createdName: 'Work' } }),
       makeValidJournal({ bottomDisplayId: -1 }),
       makeValidJournal({ bottomDisplayId: 1.5 }),
       makeValidJournal({ originalStayOnValue: Number.NaN }),
@@ -347,11 +351,16 @@ describe('Core I/O, Parsers, Journal, LogBuffer, IPC & Self-Test Hardening', () 
       expect(handler).toBeDefined();
 
       // Valid request works
-      expect(handler!({ senderFrame: mainFrame }, 'ok')).toBe('pong:ok');
+      expect(handler!({ sender: page, senderFrame: mainFrame }, 'ok')).toBe('pong:ok');
       expect(ping).toHaveBeenCalledWith('ok');
 
+      expect(() => handler!({ sender: {}, senderFrame: mainFrame }, 'ok')).toThrow('Invalid request');
+      expect(() => handler!({ sender: page, senderFrame: { url: rendererUrl } }, 'ok')).toThrow('Invalid request');
+      expect(() => handler!({ sender: page, senderFrame: mainFrame }, 'ok', 1)).toThrow('Invalid request');
+      expect(ping).toHaveBeenCalledTimes(1);
+
       mainFrame.url = rendererUrl + '?demo=ready';
-      expect(() => handler!({ senderFrame: mainFrame }, 'ok')).toThrow('Invalid request');
+      expect(() => handler!({ sender: page, senderFrame: mainFrame }, 'ok')).toThrow('Invalid request');
       mainFrame.url = rendererUrl;
 
       // win.destroy() emits 'closed' while the page can still send. That request is dropped quietly:
@@ -361,14 +370,14 @@ describe('Core I/O, Parsers, Journal, LogBuffer, IPC & Self-Test Hardening', () 
       winDestroyed = true;
       (mockWin as unknown as EventEmitter).emit('closed');
       expect(registered.has('thor:ping')).toBe(true);
-      expect(handler!({ senderFrame: mainFrame }, 'ok')).toBeUndefined();
+      expect(handler!({ sender: page, senderFrame: mainFrame }, 'ok')).toBeUndefined();
       expect(ping).not.toHaveBeenCalled();
       expect(mainFrameGetter).not.toHaveBeenCalled();
 
       // Destroyed webContents throws 'Invalid request' without touching mainFrame
       winDestroyed = false;
       wcDestroyed = true;
-      expect(() => handler!({ senderFrame: mainFrame }, 'ok')).toThrow('Invalid request');
+      expect(() => handler!({ sender: page, senderFrame: mainFrame }, 'ok')).toThrow('Invalid request');
       expect(mainFrameGetter).not.toHaveBeenCalled();
 
       page.emit('destroyed');

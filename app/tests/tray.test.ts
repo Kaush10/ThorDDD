@@ -232,6 +232,20 @@ async function trayOnReadyEngine() {
   return { engine, fs, dispose, presetMenu, checked, pick };
 }
 
+it('ignores queued tray actions after shutdown and releases resources once', async () => {
+  const { engine, dispose, pick } = await trayOnReadyEngine();
+  const template = vi.mocked(Menu.buildFromTemplate).mock.lastCall![0] as MenuItem[];
+  dispose();
+  dispose();
+  template.find((i) => i.label === 'Start Dual-Screen')!.click!();
+  template.find((i) => i.label === 'Restore Thor Display Defaults')!.click!();
+  pick('Balanced');
+  await engine.updateSettings({});
+  expect(engine.getSnapshot().state).toBe('Connecting');
+  expect(engine.getSettings().preset).toBe('maximum-99m');
+  expect(traySpies.destroy).toHaveBeenCalledOnce();
+});
+
 it('lists built-in presets and saved profiles as one radio group and applies a pick', async () => {
   const { engine, dispose, presetMenu, checked, pick } = await trayOnReadyEngine();
   try {

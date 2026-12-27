@@ -233,7 +233,7 @@ export class ToolResolver {
 
       let sha256Match: boolean | undefined;
       let readError: string | undefined;
-      if (exists && sizeBytes > 0 && options?.verifySha256) {
+      if (exists && sizeBytes > 0 && (options?.verifySha256 || options?.strictSha256)) {
         try {
           const digest = (await this.fs.computeSha256(filePath)).toUpperCase();
           sha256Match = digest === entry.expectedSha256.toUpperCase();

@@ -374,7 +374,7 @@ export class FakeCommandRunner implements CommandRunner {
     if (rule?.once) this.execRules.splice(this.execRules.indexOf(rule), 1);
     const partial = rule ? await rule.handler(call) : {};
     return {
-      exitCode: partial.exitCode ?? 0,
+      exitCode: partial.exitCode === undefined ? 0 : partial.exitCode,
       stdout: partial.stdout ?? '',
       stderr: partial.stderr ?? '',
       timedOut: partial.timedOut ?? false,

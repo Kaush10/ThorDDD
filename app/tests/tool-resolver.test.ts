@@ -113,7 +113,6 @@ describe('Bundled ToolResolver & Path-With-Spaces Isolation', () => {
 
     const strictReport = await resolver.verify({
       binDirOverride: binDir,
-      verifySha256: true,
       strictSha256: true,
     });
     expect(strictReport.ok).toBe(false);
@@ -154,6 +153,7 @@ describe('Bundled ToolResolver & Path-With-Spaces Isolation', () => {
     const adb = new AdbClient({ runner, tools: report.paths, clock });
     const supervisor = new ScrcpySupervisor({ runner, tools: report.paths, clock });
 
+    runner.onExec((c) => c.args[0] === 'devices', () => ({ stdout: 'List of devices attached\n' }));
     await adb.listDevices();
     const { topArgs } = buildDualScrcpyArgs({
       serial: 'THOR2026A01',

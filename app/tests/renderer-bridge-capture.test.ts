@@ -104,6 +104,9 @@ describe('preload createBridge()', () => {
     dispose();
     dispose();
     expect(removeListener).toHaveBeenCalledTimes(1);
+    // EventEmitter snapshots its listeners before dispatch.
+    on.mock.calls[0]![1]({}, 'light');
+    expect(listener).not.toHaveBeenCalled();
   });
 });
 

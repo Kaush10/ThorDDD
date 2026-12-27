@@ -8,7 +8,9 @@ export function createBridge(ipc: Pick<IpcRenderer, 'invoke' | 'on' | 'removeLis
     return (listener: (value: Events[K]) => void) => {
       if (typeof listener !== 'function') return () => {};
       let active = true;
-      const receive = (_: unknown, value: Events[K]) => listener(value);
+      const receive = (_: unknown, value: Events[K]) => {
+        if (active) listener(value);
+      };
       ipc.on('thor:' + key, receive);
       return () => {
         if (!active) return;

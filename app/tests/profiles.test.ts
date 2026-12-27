@@ -40,6 +40,15 @@ async function openApp(fs: InMemoryFileSystem) {
 }
 
 describe('named profiles through the renderer commands', () => {
+  it('rejects a queued preset pick when a preceding edit deleted that profile', async () => {
+    const { api, engine } = await openApp(new InMemoryFileSystem());
+    const { profiles } = await api.saveProfile('Racing');
+    const id = profiles[0]!.id;
+    const removed = api.deleteProfile(id);
+    await expect(api.applyPreset(id)).rejects.toThrow('Unknown preset');
+    expect(engine.getSettings()).toEqual(await removed);
+  });
+
   it('saves, activates, renames and deletes, and survives a restart', async () => {
     const fs = new InMemoryFileSystem();
     const first = await openApp(fs);

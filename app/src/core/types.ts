@@ -166,6 +166,7 @@ export interface SessionJournal {
 }
 
 export type ErrorCode =
+  | 'STORAGE_FAILED'
   | 'TOOLS_MISSING'
   | 'TOOLS_CORRUPT'
   | 'ADB_SERVER_FAILED'

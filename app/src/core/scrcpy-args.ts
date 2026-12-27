@@ -1,3 +1,4 @@
+import { isAdbSerial } from './adb-client';
 import type { AudioCodec, ScreenRole, ThorSettings, VideoCodec } from './types';
 
 interface ScrcpyScreenArgsInput {
@@ -30,7 +31,7 @@ export function buildScrcpyArgs(input: ScrcpyScreenArgsInput): string[] {
     throw new Error('Invariant violation: scrcpy requires a non-empty --serial value');
   }
   const serial = input.serial;
-  if (serial.length === 0 || /[\s\x00-\x1f\x7f]/.test(serial) || serial.startsWith('-')) {
+  if (!isAdbSerial(serial)) {
     throw new Error(
       'Invariant violation: scrcpy --serial must be non-empty, contain no whitespace or control characters, and must not start with "-"',
     );
