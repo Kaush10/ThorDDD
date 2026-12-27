@@ -23,7 +23,6 @@ import { createDefaultSettings, SettingsStore } from './settings-store';
 import {
   createCoreError,
   InvalidTransitionError,
-  locksSettings,
   type StateMachineEvent,
   transitionSnapshot,
 } from './state-machine';
@@ -89,7 +88,6 @@ interface InternalCleanupOptions {
   reason: CleanupReason;
   postCleanupError?: CoreError;
   suppressAutoDock?: boolean;
-  targetSerial?: string;
 }
 
 interface ActiveRuntimeSession {
@@ -302,10 +300,12 @@ export class ThorEngine {
   }
 
   private async runPreflight(trigger: 'APP_START' | 'RECHECK_TOOLS'): Promise<EngineSnapshot> {
+    const starting = this.snapshot.state === 'Idle';
     this.stopPolling();
     this.commit({ type: trigger });
 
     try {
+      if (starting) await this.history.load();
       return await this.loadAndVerify();
     } catch (err) {
       if (this.snapshot.state !== 'CheckingTools') throw err;
@@ -319,7 +319,6 @@ export class ThorEngine {
     await this.settingsWrites;
     // 1. Load settings + run one-time legacy config/settings.txt import
     this.settings = await this.settingsStore.load();
-    await this.history.load();
 
     if (this.legacyConfigSearchPaths.length > 0) {
       const migrated = await importLegacySettingsOnce({
@@ -357,7 +356,14 @@ export class ThorEngine {
     });
 
     // 3. Inspect crash-recovery journal & clean local stale host artifacts immediately
-    if (journal?.dirty) await this.cleanStaleLocalArtifactsFromJournal(journal);
+    if (journal?.dirty) {
+      await this.cleanStaleLocalArtifactsFromJournal(journal);
+    } else if (journal) {
+      const run = this.history.sessions.find((s) => s.sessionId === journal.sessionId);
+      if (run?.durationMs === null && run.outcome === 'Error') {
+        await this.history.markRecovered(journal.sessionId);
+      }
+    }
 
     this.commit({
       type: 'TOOLS_OK',
@@ -496,7 +502,7 @@ export class ThorEngine {
       return this.snapshot;
     }
 
-    this.releaseAutoDockHolds(devices);
+    this.reconcileDevices(devices);
 
     // ActiveSession USB presence check
     if (this.snapshot.state === 'ActiveSession') {
@@ -513,9 +519,7 @@ export class ThorEngine {
     const restoreTarget = pending?.pendingAndroidRestore
       ? devices.find((d) => d.serial === pending.deviceSerial && d.status === 'device')
       : undefined;
-    const selection = selectPreferredDevice(devices, this.selectedSerial);
-    const preferred = selection?.status === 'device' ? selection : restoreTarget ?? selection;
-    this.selectedSerial = preferred?.serial ?? null;
+    const preferred = selectPreferredDevice(devices, this.selectedSerial);
     if (!preferred || !['device', 'unauthorized', 'authorizing'].includes(preferred.status)) {
       return this.commit({
         type: this.snapshot.state === 'WaitingForDevice' ? 'DEVICES_UPDATED' : 'DEVICE_LOST',
@@ -528,12 +532,13 @@ export class ThorEngine {
     if (preferred.status === 'device' && !this.isShutdown && this.snapshot.state === 'Connecting') {
       // A deferred Android restore targets the journaled device, whichever device is selected.
       if (restoreTarget) {
-        return this.runCleanup({ reason: 'crash-recovery', targetSerial: restoreTarget.serial });
+        return this.runCleanup({ reason: 'crash-recovery' });
       }
 
       // Check opt-in auto-dock with anti-bounce latch (Invariant #7)
       if (
         this.settings.general.autoDockOnConnect &&
+        preferred.serial === this.selectedSerial &&
         !this.pendingRecovery?.pendingAndroidRestore &&
         !this.pendingRecovery?.scrcpyPids.top &&
         !this.pendingRecovery?.scrcpyPids.bottom &&
@@ -546,7 +551,10 @@ export class ThorEngine {
     return this.snapshot;
   }
 
-  private releaseAutoDockHolds(attached: readonly DeviceInfo[]): void {
+  private reconcileDevices(attached: readonly DeviceInfo[]): void {
+    if (!attached.some((d) => d.serial === this.selectedSerial)) {
+      this.selectedSerial = attached[0]?.serial ?? null;
+    }
     for (const serial of this.autoDockHolds) {
       if (!attached.some((d) => d.serial === serial)) this.autoDockHolds.delete(serial);
     }
@@ -595,16 +603,14 @@ export class ThorEngine {
   async selectDevice(serial: string): Promise<EngineSnapshot> {
     if (!this.seenSerials.has(serial)) throw Error('Unknown device');
     // A queued selection can outlive the USB connection or the device picker.
-    if (this.isShutdown || !('devices' in this.snapshot) || locksSettings(this.snapshot.state)) {
+    if (this.isShutdown || this.snapshot.state !== 'Connecting') {
       return this.snapshot;
     }
     const { devices } = this.snapshot;
     const match = devices.find((d) => d.serial === serial);
-    if (!match || !['device', 'unauthorized', 'authorizing'].includes(match.status)) {
-      return this.snapshot;
-    }
+    if (match?.status !== 'device') return this.snapshot;
     this.selectedSerial = serial;
-    if (this.settings.general.autoDockOnConnect) this.autoDockHolds.add(serial);
+    this.autoDockHolds.add(serial);
     return this.commitSelection(match, devices);
   }
 
@@ -671,6 +677,7 @@ export class ThorEngine {
     const launch = currentPreset(settings);
     this.commit({ type: 'START_DOCK', launch, step: 'writing-journal', progressPct: 5 });
     const serial = device.serial;
+    this.selectedSerial = serial;
     const sessionId = crypto.randomUUID();
     // A missing optional helper must not block docking or lose the desktop to return to.
     const deferredDesktop = this.pendingRecovery?.pendingDesktopCleanup
@@ -717,6 +724,7 @@ export class ThorEngine {
         virtualDesktopEnabled: useDesktop,
         deferredDesktop,
       });
+      ensureNotAborted();
       await this.history.begin(this.sessionRecord(runtime));
       ensureNotAborted();
 
@@ -1101,7 +1109,11 @@ export class ThorEngine {
     }
 
     this.recordSessionEnd(options);
-    const promise = Promise.resolve().then(() => this.executeCleanupPipeline(options));
+    const targetSerial = this.pendingRecovery?.pendingAndroidRestore
+      ? this.pendingRecovery.deviceSerial
+      : this.runtimeSession?.device.serial ??
+        ('device' in this.snapshot ? this.snapshot.device?.serial : undefined);
+    const promise = Promise.resolve().then(() => this.executeCleanupPipeline(options, targetSerial));
     this.activeCleanupPromise = promise;
 
     // Transition synchronously into CleaningUp before any await (Invariant #5)
@@ -1109,7 +1121,7 @@ export class ThorEngine {
       this.commit({
         type: 'STOP_SESSION',
         reason: options.reason,
-        deviceSerial: options.targetSerial,
+        deviceSerial: targetSerial,
         toolHealth: this.toolHealth ?? undefined,
       });
     }
@@ -1147,16 +1159,13 @@ export class ThorEngine {
     };
   }
 
-  private async executeCleanupPipeline(options: InternalCleanupOptions): Promise<EngineSnapshot> {
+  private async executeCleanupPipeline(
+    options: InternalCleanupOptions,
+    targetSerial?: string,
+  ): Promise<EngineSnapshot> {
     const endedAtMs = this.clock.now();
     const runtime = this.runtimeSession;
     let journal = runtime?.journal ?? this.pendingRecovery;
-    const targetSerial =
-      options.targetSerial ??
-      runtime?.device.serial ??
-      (journal?.pendingAndroidRestore ? journal.deviceSerial : undefined) ??
-      this.selectedSerial ??
-      undefined;
 
     const bottomDisplayId =
       runtime?.bottomDisplayId ??
@@ -1177,16 +1186,11 @@ export class ThorEngine {
 
     let emergency = this.emergencyRequested;
     let effectiveSerial = targetSerial;
-    if (!effectiveSerial && emergency && this.adb) {
-      try {
-        const live = await this.listDevices(this.adb);
-        const ready = live.find((d) => d.status === 'device');
-        if (ready) {
-          effectiveSerial = ready.serial;
-        }
-      } catch {
-        // Ignore listDevices failure during emergency restore
-      }
+    if (emergency && !runtime && !journal?.pendingAndroidRestore && this.adb) {
+      const live = await this.listDevices(this.adb).catch(() => []);
+      effectiveSerial = live.find(
+        (d) => d.status === 'device' && (!targetSerial || d.serial === targetSerial),
+      )?.serial;
     }
 
     let androidRestoreSucceeded = false;
@@ -1262,21 +1266,16 @@ export class ThorEngine {
 
     if (journal) journal = await this.journalStore.finishHostCleanup(journal);
 
-    let liveDevices: DeviceInfo[] = [];
-    if (this.adb && !this.isShutdown) {
-      try {
-        liveDevices = await this.listDevices(this.adb);
-      } catch {
-        liveDevices = [];
-      }
-    }
+    const listed = this.adb && !this.isShutdown
+      ? await this.listDevices(this.adb).catch(() => null)
+      : null;
 
     const recordOutcome = async () => {
       if (runtime) {
         const failed = options.postCleanupError || options.reason === 'usb-disconnected';
         await this.history.finish({
           ...this.sessionRecord(runtime),
-          durationMs: endedAtMs - runtime.startedAtMs,
+          durationMs: Math.max(0, endedAtMs - runtime.startedAtMs),
           outcome: failed || journal?.dirty ? 'Error' : emergency ? 'Recovered' : 'Clean exit',
         });
       } else if (journal && !journal.dirty) {
@@ -1324,6 +1323,8 @@ export class ThorEngine {
       }
     }
 
+    if (listed) this.reconcileDevices(listed);
+    const liveDevices = listed ?? [];
     const preferred = selectPreferredDevice(liveDevices, this.selectedSerial);
 
     // If a stream exited ONLY because USB was unplugged (ADB unreachable & device gone),
@@ -1367,8 +1368,6 @@ export class ThorEngine {
       });
     }
 
-    this.releaseAutoDockHolds(liveDevices);
-
     return this.commit({
       type: 'CLEANUP_COMPLETE',
       target: {
@@ -1388,16 +1387,11 @@ export class ThorEngine {
     }
 
     const dismissed = this.snapshot;
-    let devices: DeviceInfo[] = [];
-    if (this.adb) {
-      try {
-        devices = await this.listDevices(this.adb);
-      } catch {
-        devices = [];
-      }
-    }
+    const listed = this.adb ? await this.listDevices(this.adb).catch(() => null) : null;
 
     if (this.isShutdown || this.snapshot !== dismissed) return this.snapshot;
+    if (listed) this.reconcileDevices(listed);
+    const devices = listed ?? [];
     const preferred = selectPreferredDevice(devices, this.selectedSerial);
     if (preferred?.status === 'device') {
       return this.commit({

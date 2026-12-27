@@ -323,7 +323,7 @@ export function dockChoice(
   switchingTo: string | null,
 ): {
   options: { serial: string; name: string }[];
-  selected: string | undefined;
+  selected: string;
   locked: boolean;
 } | null {
   const { state } = snapshot;
@@ -336,6 +336,7 @@ export function dockChoice(
     }));
   if (options.length < 2) return null;
   const docked = state === 'CleaningUp' ? snapshot.deviceSerial : snapshot.device.serial;
+  if (!docked || !options.some((o) => o.serial === docked)) return null;
   const locked = locksSettings(state);
   const picked = locked ? undefined : options.find((o) => o.serial === switchingTo);
   return { options, selected: picked?.serial ?? docked, locked };

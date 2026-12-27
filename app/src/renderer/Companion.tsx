@@ -74,6 +74,11 @@ export function Companion({ ui }: { ui: UI }) {
   const deviceCheck = checkDevice(s);
   const blocked = ready && deviceCheck.level === 'blocked';
   const choice = dockChoice(s, switchingTo);
+  useEffect(() => {
+    if (switchingTo && (choice?.locked || choice?.selected !== switchingTo)) {
+      setSwitchingTo(null);
+    }
+  }, [switchingTo, choice?.locked, choice?.selected]);
   const retry = () => {
     if (demo) {
       go('ready');
