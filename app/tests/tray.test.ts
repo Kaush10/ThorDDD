@@ -242,6 +242,7 @@ async function trayOnReadyEngine(attached = ['THOR-TEST-1'], model = 'Ayn_Thor')
     deviceMenu()!.submenu!.find((i) => i.label === label)!.click!();
   return {
     engine,
+    menu,
     fs,
     usb,
     runner,
@@ -442,6 +443,23 @@ it('offers the device choice only while two or more authorized devices are conne
   }
 });
 
+it('ignores Start from a menu opened for another handheld with the same name', async () => {
+  const { engine, usb, dispose, menu } = await trayOnReadyEngine([A]);
+  const start = () => menu().find((item) => item.label === 'Start Dual-Screen')!;
+  try {
+    const startA = start();
+    usb.attached = [B];
+    await engine.pollDevicesOnce();
+    startA.click!();
+    expect(engine.getSnapshot().state).toBe('Connecting');
+    start().click!();
+    expect(engine.getSnapshot()).toMatchObject({ state: 'Docking', device: { serial: B } });
+    await engine.stopSession();
+  } finally {
+    dispose();
+  }
+});
+
 it('switches to the picked device and its preset, then waits for Start', async () => {
   const { engine, dispose, header, presetMenu, deviceMenu, radios, pickDevice } =
     await trayOnReadyEngine([A, B]);
@@ -509,17 +527,23 @@ it('puts the check mark back when a device pick fails, and ignores picks after s
   expect(select).toHaveBeenCalledOnce();
 });
 
-it('does not call a connected device disconnected while another one still needs cleanup', async () => {
-  const { engine, usb, runner, dispose, header } = await trayOnReadyEngine([A, B]);
+it('names the unplugged handheld during cleanup and the connected one while cleanup is pending', async () => {
+  const { engine, usb, runner, dispose, header, tooltip } =
+    await trayOnReadyEngine([A, B], 'AYN_Thor_Max');
   try {
     await engine.updateDevice(B, { nickname: 'Backup Handheld' });
     await engine.startDock();
+    let restoring;
+    engine.onStateChange((s) => {
+      if (s.state === 'CleaningUp') restoring = [header(), tooltip()];
+    });
     usb.attached = [B];
     runner.onExecOnce(
       (c) => c.args.includes('size'),
       () => ({ exitCode: 1, stderr: 'device offline' }),
     );
     await engine.pollDevicesOnce();
+    expect(restoring).toEqual(['AYN Thor Max · Restoring…', 'ThorDDD · AYN Thor Max · Restoring…']);
     expect(header()).toBe('Backup Handheld · Cleanup pending');
   } finally {
     dispose();

@@ -105,7 +105,7 @@ export function companion(engine: ThorEngine, assets: string, open: () => void, 
 
     const menuKey = JSON.stringify([
       live,
-      ready,
+      ready ? s.device.serial : null,
       menuStatus,
       locked,
       label,
@@ -132,6 +132,7 @@ export function companion(engine: ThorEngine, assets: string, open: () => void, 
               else if (
                 ready &&
                 current.state === 'Connecting' &&
+                current.device.serial === s.device.serial &&
                 !current.pendingRecovery?.pendingAndroidRestore
               )
                 void engine.startDock();

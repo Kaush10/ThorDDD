@@ -89,6 +89,7 @@ interface ThorEngineOptions {
 
 interface InternalCleanupOptions {
   reason: CleanupReason;
+  devices?: DeviceInfo[];
   postCleanupError?: CoreError;
   suppressAutoDock?: boolean;
 }
@@ -563,7 +564,7 @@ export class ThorEngine {
       const stillPresent = devices.find((d) => d.serial === activeSerial && d.status === 'device');
       if (!stillPresent) {
         this.logger.warn('adb', `Active device ${activeSerial} disconnected over USB`);
-        return this.stopSession('usb-disconnected');
+        return this.runCleanup({ reason: 'usb-disconnected', devices });
       }
       return this.snapshot;
     }
@@ -1182,6 +1183,7 @@ export class ThorEngine {
       this.commit({
         type: 'STOP_SESSION',
         reason: options.reason,
+        devices: options.devices,
         deviceSerial: targetSerial,
         toolHealth: this.toolHealth ?? undefined,
       });
