@@ -72,6 +72,7 @@ async function smoke() {
   const renderer = resolve('dist-renderer/index.html');
   let copied = '';
   let saved = '';
+  let saveResult: Promise<string | null> = Promise.resolve('report.json');
   const base = commands(engine, {
     theme: () => 'light',
     version: 'test',
@@ -87,7 +88,7 @@ async function smoke() {
     },
     saveReport: async (text) => {
       saved = text;
-      return 'report.json';
+      return saveResult;
     },
     help: async () => {},
   });
@@ -119,6 +120,8 @@ async function smoke() {
   );
   await win.loadFile(renderer);
   const run = (script: string) => page.executeJavaScript(script);
+  const afterPaint = () =>
+    run('new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))');
   const waitFor = (expr: string) =>
     run(
       `(async()=>{for(let i=0;i<100;i++){if(${expr})return;await new Promise(r=>setTimeout(r,20))}throw Error('Timed out: '+document.body.innerText)})()`,
@@ -257,6 +260,19 @@ async function smoke() {
   await waitFor(`${use}.textContent==='In use'`);
   assert.equal(await focused(), 'Use Couch');
 
+  // A tray start can lock Preferences while the keyboard is still on Use.
+  await engine.startDock();
+  await waitFor("document.querySelector('.prefs nav p').textContent.includes('Locked')");
+  await engine.applyPreset('maximum-99m');
+  await afterPaint();
+  assert.equal(await run(`${use}.textContent`), 'In use');
+  assert.equal(await run(`document.activeElement===${use}`), true);
+  await run(`${use}.click()`);
+  assert.equal((await run('window.thorddd.getInitialState()')).settings.preset, 'maximum-99m');
+  await engine.stopSession();
+  await waitFor(`${use}.textContent==='Use'`);
+  assert.equal(await focused(), 'Use Couch');
+
   // A number out of range becomes the closest allowed one.
   await click('Video & Audio');
   await board('settings-video');
@@ -287,6 +303,22 @@ async function smoke() {
   await reported('Copied to the clipboard');
   await click('Save…');
   await reported('Saved report.json');
+  saveResult = Promise.resolve(null);
+  await click('Save…');
+  await reported('Serials, names and addresses removed');
+
+  // A late save must not replace feedback for the newer clipboard action.
+  let finishSave!: (file: string) => void;
+  saveResult = new Promise((resolve) => {
+    finishSave = resolve;
+  });
+  await click('Save…');
+  await click('Copy');
+  await reported('Copied to the clipboard');
+  finishSave('late.json');
+  await run('window.thorddd.getInitialState()');
+  await afterPaint();
+  assert.equal(await run("document.body.innerText.includes('Copied to the clipboard')"), true);
 
   // Emergency Restore reports what the Thor answered, not that the button was pressed.
   const outcome = "document.querySelector('.status')?.textContent";

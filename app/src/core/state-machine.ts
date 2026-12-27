@@ -9,6 +9,7 @@ import type {
   ErrorCode,
   SessionHealth,
   SessionJournal,
+  SessionPreset,
   ToolHealthReport,
 } from './types';
 
@@ -27,6 +28,14 @@ const ALLOWED_TRANSITIONS: Readonly<Record<EngineStateName, readonly EngineState
 /** While true, Preferences and the tray hold quality and arrangement still under the live streams. */
 export function locksSettings(state: EngineStateName): boolean {
   return state === 'Docking' || state === 'ActiveSession' || state === 'CleaningUp';
+}
+
+export function sessionPreset(snapshot: EngineSnapshot): SessionPreset | undefined {
+  if (snapshot.state === 'ActiveSession') {
+    const { preset, presetLabel, stream } = snapshot.session;
+    return { preset, presetLabel, stream };
+  }
+  if (snapshot.state === 'Docking' || snapshot.state === 'CleaningUp') return snapshot.launch;
 }
 
 export class InvalidTransitionError extends Error {
@@ -140,7 +149,7 @@ export type StateMachineEvent =
       device?: DeviceInfo;
       pendingRecovery?: SessionJournal;
     }
-  | { type: 'START_DOCK'; step?: DockingStep; progressPct?: number }
+  | { type: 'START_DOCK'; launch: SessionPreset; step?: DockingStep; progressPct?: number }
   | { type: 'DOCK_STEP_PROGRESS'; step: DockingStep; progressPct: number }
   | { type: 'DOCK_READY'; session: ActiveSessionContext; journalDirty: boolean }
   | { type: 'SESSION_HEALTH'; health: SessionHealth }
@@ -298,6 +307,7 @@ export function transitionSnapshot(
           : 0;
       return {
         state: 'Docking',
+        launch: event.launch,
         toolHealth: current.toolHealth,
         device: current.device,
         step: event.step ?? 'writing-journal',
@@ -364,6 +374,7 @@ export function transitionSnapshot(
       const deviceSerial = event.deviceSerial ?? device?.serial;
       return {
         state: 'CleaningUp',
+        launch: sessionPreset(current),
         toolHealth: requireToolHealth(current, event.toolHealth),
         reason,
         ...(deviceSerial ? { deviceSerial } : {}),

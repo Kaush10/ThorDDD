@@ -188,6 +188,7 @@ export function Diagnostics({ ui }: { ui: UI }) {
   );
   const [filter, setFilter] = useState('All');
   const [reported, setReported] = useState('');
+  const reportRequest = useRef(0);
   const [restored, setRestored] = useState<boolean | null>(null);
   const [windowStart, setWindowStart] = useState<number | null>(null);
   const log = useRef<HTMLDivElement>(null);
@@ -216,22 +217,24 @@ export function Diagnostics({ ui }: { ui: UI }) {
     const id = setTimeout(() => setReported(''), 6000);
     return () => clearTimeout(id);
   }, [reported]);
-  const copy = async () => {
-    try {
-      if (!isDemoMode) await window.thorddd.copyDiagnostics();
-      setReported('Copied to the clipboard');
-    } catch {
-      setReported('Couldn’t copy. Try again.');
-    }
-  };
-  const save = async () => {
+  const report = async (action: 'copy' | 'save') => {
     if (isDemoMode) return;
+    const request = ++reportRequest.current;
+    setReported('');
+    let feedback: string;
     try {
-      const file = await window.thorddd.exportDiagnostics();
-      if (file) setReported(`Saved ${file}`);
+      if (action === 'copy') {
+        await window.thorddd.copyDiagnostics();
+        feedback = 'Copied to the clipboard';
+      } else {
+        const file = await window.thorddd.exportDiagnostics();
+        if (!file) return;
+        feedback = `Saved ${file}`;
+      }
     } catch {
-      setReported('Couldn’t save. Try another folder.');
+      feedback = action === 'copy' ? 'Couldn’t copy. Try again.' : 'Couldn’t save. Try another folder.';
     }
+    if (request === reportRequest.current) setReported(feedback);
   };
   const restoring = snapshot.state === 'CleaningUp';
   const restore = async () => {
@@ -338,14 +341,14 @@ export function Diagnostics({ ui }: { ui: UI }) {
                   name="Copy Diagnostics"
                   variant="secondary"
                   size="regular"
-                  onClick={() => void copy()}
+                  onClick={() => void report('copy')}
                 />
                 <Button
                   label="Save…"
                   name="Save Diagnostics…"
                   variant="secondary"
                   size="regular"
-                  onClick={() => void save()}
+                  onClick={() => void report('save')}
                 />
               </>
             }

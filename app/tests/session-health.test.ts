@@ -11,6 +11,7 @@ import {
   type EngineSnapshot,
 } from '../src/core';
 import { Companion } from '../src/renderer/Companion';
+import { Preferences } from '../src/renderer/Preferences';
 import { fixture, type UI } from '../src/renderer/model';
 
 const SERIAL = 'THOR-TEST-1';
@@ -51,6 +52,17 @@ async function readyEngine() {
   await engine.start();
   await engine.pollDevicesOnce();
   return { engine, runner, usb, unplug };
+}
+
+function sessionUi(board: 'active' | 'settings-video'): UI {
+  return {
+    ...fixture(board, 'light', createDefaultSettings()),
+    board,
+    go: vi.fn(),
+    update: vi.fn(),
+    preset: vi.fn(),
+    profile: { save: vi.fn(), rename: vi.fn(), remove: vi.fn() },
+  };
 }
 
 function sessionOf(snapshot: EngineSnapshot) {
@@ -146,8 +158,11 @@ describe('live session health', () => {
     await engine.applyPreset('balanced');
     await engine.saveProfile('Couch RPG');
     let changed: Promise<unknown> | undefined;
+    const locked = new Map<string, EngineSnapshot>();
     engine.onStateChange((s) => {
       if (s.state === 'Docking' && !changed) changed = engine.applyPreset('maximum-99m');
+      if (s.state === 'Docking' || s.state === 'ActiveSession' || s.state === 'CleaningUp')
+        locked.set(s.state, s);
     });
     await engine.startDock();
     await changed;
@@ -155,23 +170,33 @@ describe('live session health', () => {
 
     const session = sessionOf(engine.getSnapshot());
     expect(session.presetLabel).toBe('Couch RPG');
+    const report = await engine.formatDiagnostics({
+      appVersion: '1',
+      platform: 'win32',
+      release: '10',
+      arch: 'x64',
+      hostname: '',
+      usernames: [],
+    });
+    expect(JSON.parse(report).preset).toMatch(/^Saved profile: Top 48 Mbps/);
+    expect(report).not.toContain('Couch RPG');
     expect(session.stream).toMatchObject({ topBitrateMbps: 48, operatingRateFps: 60 });
     const args = runner.calls.filter((c) => c.kind === 'spawn').map((c) => c.args);
     expect(args[0]).toContain('--video-bit-rate=48M');
     expect(args[1]).toContain('--video-bit-rate=24M');
+    await engine.stopSession();
+    for (const snapshot of locked.values()) {
+      const ui = { ...sessionUi('settings-video'), settings: engine.getSettings(), snapshot };
+      const pane = renderToStaticMarkup(createElement(Preferences, { ui }));
+      expect(pane).toContain('Locked until the session ends.');
+      expect(pane).toContain('Profile “Couch RPG”. Top 48 Mbps');
+    }
   });
 });
 
 describe('Companion during a session', () => {
   it('shows the session record and real counts, not the settings for the next session', () => {
-    const ui: UI = {
-      ...fixture('active', 'light', createDefaultSettings()),
-      board: 'active',
-      go: vi.fn(),
-      update: vi.fn(),
-      preset: vi.fn(),
-      profile: { save: vi.fn(), rename: vi.fn(), remove: vi.fn() },
-    };
+    const ui = sessionUi('active');
     const session = sessionOf(ui.snapshot);
     session.presetLabel = 'Night racing';
     session.stream = { ...session.stream, topBitrateMbps: 80, bottomBitrateMbps: 24, videoCodec: 'h265' };

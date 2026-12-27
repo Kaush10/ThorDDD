@@ -118,8 +118,9 @@ export class NodeFileSystemPort implements FileSystemPort {
         isDirectory: s.isDirectory(),
         sizeBytes: s.size,
       };
-    } catch {
-      return null;
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT') return null;
+      throw err;
     }
   }
 

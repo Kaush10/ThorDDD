@@ -19,6 +19,7 @@ import { currentAssignment, resolveMonitorLayout } from '../core/monitor-layout'
 import {
   applyPresetToSettings,
   arrangementOf,
+  currentPreset,
   presetChoices,
   QUALITY_PRESETS,
   resolvePresetLabel,
@@ -448,8 +449,7 @@ export function fixture(
         bottomAlive: true,
         virtualDesktopActive: true,
         monitorAssignment: resolveMonitorLayout(monitors, settings),
-        presetLabel: resolvePresetLabel(settings.preset, settings.profiles),
-        stream: settings.stream,
+        ...currentPreset(settings),
         health: {
           top: { warnings: 0, errors: 0 },
           bottom: { warnings: 0, errors: 0 },

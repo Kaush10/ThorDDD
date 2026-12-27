@@ -198,7 +198,14 @@ export interface SessionHealth {
   reconnects: number;
 }
 
-export interface ActiveSessionContext {
+/** Captured before docking so a pending settings write cannot relabel the session. */
+export interface SessionPreset {
+  preset: PresetId;
+  presetLabel: string;
+  stream: ThorSettings['stream'];
+}
+
+export interface ActiveSessionContext extends SessionPreset {
   sessionId: string;
   device: DeviceInfo;
   bottomDisplayId: number;
@@ -209,9 +216,6 @@ export interface ActiveSessionContext {
   bottomAlive: boolean;
   virtualDesktopActive: boolean;
   monitorAssignment: MonitorAssignment;
-  /** Preset name and stream values the running scrcpy processes were launched with. */
-  presetLabel: string;
-  stream: ThorSettings['stream'];
   health: SessionHealth;
 }
 
@@ -222,6 +226,7 @@ export interface ToolFileCheck {
   required: boolean;
   exists: boolean;
   sizeBytes: number;
+  readError?: string;
   sha256Match?: boolean;
 }
 
@@ -319,6 +324,7 @@ export type EngineSnapshot =
     }
   | {
       state: 'Docking';
+      launch: SessionPreset;
       toolHealth: ToolHealthReport;
       device: DeviceInfo;
       step: DockingStep;
@@ -331,6 +337,7 @@ export type EngineSnapshot =
     }
   | {
       state: 'CleaningUp';
+      launch?: SessionPreset;
       toolHealth: ToolHealthReport;
       reason: CleanupReason;
       deviceSerial?: string;

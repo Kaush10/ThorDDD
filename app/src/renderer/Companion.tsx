@@ -3,14 +3,13 @@ import { elapsed } from '../shared';
 import { Button, PrefRow, Status, Surface, Toggle, ValueControl } from './kit';
 import { ThorPlate } from './ThorPlate';
 import { Checklist, HealthStrip } from './Screens';
-import { codecLabel, presetChoices } from '../core/presets';
+import { codecLabel, currentPreset, presetChoices } from '../core/presets';
 import { checkDevice, checkReadiness } from '../core/readiness';
 import {
   dockChoice,
   recoveryBannerKey,
   resolution,
   resolveAudioLabel,
-  resolvePresetLabel,
   runCompanionRetry,
   safeCall,
   targets,
@@ -38,7 +37,7 @@ export function Companion({ ui }: { ui: UI }) {
   const {
     board,
     snapshot: s,
-    settings: { stream, display: d, general, preset, profiles },
+    settings: { display: d, general, preset, profiles },
     go,
     isDemoMode: demo,
   } = ui;
@@ -61,10 +60,9 @@ export function Companion({ ui }: { ui: UI }) {
   const busyTitle =
     s.state === 'Docking' ? 'Starting dual-screen mode' : 'Restoring display settings';
   // During a session this is what the streams launched with, not what the next one will use.
-  const v = session?.stream ?? stream;
+  const { stream: v, presetLabel: quality } = currentPreset(ui.settings, s);
   const sound = v.audioCodec === 'none' ? 'Audio off' : resolveAudioLabel(v.audioCodec) + ' audio';
   const desktop = session?.virtualDesktopActive ?? v.useVirtualDesktop;
-  const quality = resolvePresetLabel(preset, profiles);
   const details = session
     ? [v.topBitrateMbps, v.bottomBitrateMbps].map(
         (rate) => `${v.operatingRateFps} Hz · ${rate} Mbps · ${codecLabel(v)}`,

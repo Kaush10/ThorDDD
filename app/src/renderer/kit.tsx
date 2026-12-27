@@ -162,6 +162,7 @@ export function Button({
   leading,
   name,
   pressed,
+  ariaDisabled,
   autoFocus,
   onClick,
   style,
@@ -175,6 +176,7 @@ export function Button({
   /** The accessible name, when the label alone does not say what the button acts on. */
   name?: string;
   pressed?: boolean;
+  ariaDisabled?: boolean;
   autoFocus?: boolean;
 } & { onClick: () => void; style?: React.CSSProperties }) {
   const dark = useContext(Theme) === 'dark';
@@ -185,9 +187,10 @@ export function Button({
     <button
       aria-label={name}
       aria-pressed={pressed}
+      aria-disabled={ariaDisabled}
       autoFocus={autoFocus}
       disabled={disabled}
-      onClick={onClick}
+      onClick={ariaDisabled ? undefined : onClick}
       style={{
         display: 'flex',
         alignItems: 'center',

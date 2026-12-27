@@ -1,4 +1,4 @@
-import { describeStream, QUALITY_PRESETS } from './presets';
+import { currentPreset, describeStream, QUALITY_PRESETS } from './presets';
 import type {
   DeviceInfo,
   EngineSnapshot,
@@ -71,7 +71,7 @@ const TOKEN_START = String.raw`(?<=^|\s|\\[nrt])`;
 const PRINTED_SERIALS = [
   /(?<=--serial[= ]|(?:^|\s)-s )[^\s"'`<>,;\\]+/giu,
   /(?<=\bserial[\\"']*\s*[:=]\s*[\\"']*)[^\s"'`<>,;}\\]+/giu,
-  /(?<=\bdevice ')[^'<>]+(?=')/giu,
+  /(?<=\bdevice \\?['"])[^'"<>\\]+(?=\\?['"])/giu,
   /\badb-[\w-]+\._adb-tls-\w+\._tcp\b/giu,
   // scrcpy's device list, then `adb devices` with and without -l
   new RegExp(String.raw`(?<=\((?:usb|tcpip)\)\s+)[^\s<>\\]+(?=\s+${ADB_STATUS}\b)`, 'giu'),
@@ -121,7 +121,11 @@ export function createRedactor(known: KnownIdentifiers): (text: string) => strin
   const usernames = anyOf(known.usernames, WORD_START, WORD_END);
 
   return (text) => {
-    let out = text;
+    // Tool errors can echo the environment, including key directories outside the home folder.
+    let out = text.replace(
+      /\b(ANDROID_SERIAL|ADB_VENDOR_KEYS|ADB|SCRCPY_SERVER_PATH|THORDDD_BIN_DIR|USERPROFILE|USERNAME|COMPUTERNAME)\s*=[^\r\n]*/giu,
+      '$1=<redacted>',
+    );
     if (serials) out = out.replace(serials, standIn('serial'));
     for (const pattern of PRINTED_SERIALS) out = out.replace(pattern, standIn('serial'));
     out = out.replace(HOME_FOLDER, '$1<user>');
@@ -167,10 +171,11 @@ function describeState(snapshot: EngineSnapshot) {
   }
 }
 
-/** Keeps a pasted report well under GitHub's 65,536-character limit for one comment. */
 const LOG_TAIL = 200;
+const COMMENT_LIMIT = 65_536;
 
-function checksum({ exists, sha256Match }: ToolFileCheck): string {
+function checksum({ exists, sha256Match, readError }: ToolFileCheck): string {
+  if (readError) return 'unreadable';
   if (!exists) return 'missing';
   if (sha256Match === undefined) return 'not checked';
   return sha256Match ? 'match' : 'mismatch';
@@ -180,7 +185,8 @@ function checksum({ exists, sha256Match }: ToolFileCheck): string {
 export function formatDiagnostics(input: DiagnosticsInput): string {
   const { host, settings, monitors, journal, toolHealth } = input;
   const devices = devicesIn(input.snapshot);
-  const builtIn = QUALITY_PRESETS.find(({ id }) => id === settings.preset);
+  const { preset, stream } = currentPreset(settings, input.snapshot);
+  const builtIn = QUALITY_PRESETS.find(({ id }) => id === preset);
   // Windows monitor IDs identify this PC, so the report numbers them.
   const monitorRef = (id: string | null) => {
     const index = monitors.findIndex((m) => m.id === id);
@@ -194,13 +200,34 @@ export function formatDiagnostics(input: DiagnosticsInput): string {
     bottomMonitorId: monitorRef(layout.bottomMonitorId),
   });
 
+  const redact = createRedactor({
+    serials: [
+      ...new Set([
+        ...devices.map((d) => d.serial),
+        ...(journal ? [journal.deviceSerial] : []),
+        ...input.serials,
+      ]),
+    ],
+    hostnames: [host.hostname],
+    usernames: host.usernames,
+  });
+  const binDir = toolHealth?.paths.binDir;
+  const install = binDir && /[\\/]/.test(binDir) ? anyOf([binDir, binDir.replaceAll('\\', '/')]) : null;
+  // Reject whole fields before matching identifiers. Cutting a raw line can expose half a serial.
+  function replace(_key: string, value: unknown) {
+    if (typeof value !== 'string') return value;
+    if (value.length > 4096) return '<long output omitted>';
+    if (/[\0\uFFFD]/u.test(value)) return '<binary output omitted>';
+    return redact(install ? value.replace(install, '<bin>') : value);
+  }
+
   const report = {
     report: 'ThorDDD diagnostics',
     generatedAt: input.generatedAt,
     app: { version: host.appVersion, os: `${host.platform} ${host.release}`, arch: host.arch },
     state: describeState(input.snapshot),
     // A profile's name is the user's own words, so the report leaves it out.
-    preset: `${builtIn?.label ?? 'Saved profile'}: ${describeStream(settings.stream)}`,
+    preset: `${builtIn?.label ?? 'Saved profile'}: ${describeStream(stream)}`,
     tools: toolHealth && {
       ok: toolHealth.ok,
       sha256Verified: `${toolHealth.files.filter((f) => f.sha256Match).length} of ${toolHealth.files.length}`,
@@ -235,27 +262,21 @@ export function formatDiagnostics(input: DiagnosticsInput): string {
     },
     journal,
     earlierLogLines: Math.max(0, input.logs.length - LOG_TAIL),
-    logs: input.logs.slice(-LOG_TAIL).map(
-      ({ timestamp, level, scope, message, meta }) =>
-        `${timestamp} ${level.toUpperCase()} [${scope}] ${message}${meta ? ` ${JSON.stringify(meta)}` : ''}`,
-    ),
+    logs: input.logs.slice(-LOG_TAIL).map(({ timestamp, level, scope, message, meta }) => {
+      const details = meta ? ' ' + JSON.stringify(meta, replace) : '';
+      return `${timestamp} ${level.toUpperCase()} [${scope}] ${message}${details}`;
+    }),
   };
 
-  const redact = createRedactor({
-    serials: [
-      ...new Set([
-        ...devices.map((d) => d.serial),
-        ...(journal ? [journal.deviceSerial] : []),
-        ...input.serials,
-      ]),
-    ],
-    hostnames: [host.hostname],
-    usernames: host.usernames,
-  });
-  // The replacer sees each string before JSON escapes it, so the patterns read the original text.
-  return JSON.stringify(
-    report,
-    (_key, value: unknown) => (typeof value === 'string' ? redact(value) : value),
-    2,
-  );
+  const text = JSON.stringify(report, replace, 2);
+  if (text.length < COMMENT_LIMIT) return text;
+
+  // Count escaped characters after redaction. Drop oldest entries first and leave room for the count.
+  const smaller: typeof report = JSON.parse(text);
+  let length = text.length;
+  while (length >= COMMENT_LIMIT - 10 && smaller.logs.length) {
+    length -= JSON.stringify(smaller.logs.shift()).length + 6;
+    smaller.earlierLogLines++;
+  }
+  return JSON.stringify(smaller, null, 2);
 }
