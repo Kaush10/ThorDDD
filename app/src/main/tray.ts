@@ -3,11 +3,11 @@ import { join } from 'node:path';
 import type { ThorEngine } from '../core';
 import { currentDeviceName, dockChoice } from '../core/devices';
 import { currentPreset, presetChoices } from '../core/presets';
+import { shortcutLabel, shortcutTaken } from '../core/shortcut';
 import { locksSettings } from '../core/state-machine';
 import { elapsed } from '../shared';
 
 export function companion(engine: ThorEngine, assets: string, open: () => void, quit: () => void) {
-  const shortcut = 'Ctrl+Shift+Q';
   const escapeMenuLabel = (label: string) => label.replaceAll('&', '&&');
   const themeBucket = () =>
     nativeTheme.shouldUseDarkColorsForSystemIntegratedUI ? 'dark' : 'light';
@@ -27,13 +27,27 @@ export function companion(engine: ThorEngine, assets: string, open: () => void, 
   const tray = new Tray(icon());
   tray.on('click', open);
   let active = false;
-  let shortcutRegistered = false;
+  let wantedShortcut: string | null = null;
+  let heldShortcut: string | null = null;
   let disposed = false;
   let timer: ReturnType<typeof setInterval> | undefined;
-  function unregisterShortcut() {
-    if (!shortcutRegistered) return;
-    globalShortcut.unregister(shortcut);
-    shortcutRegistered = false;
+  /** Holds the saved shortcut during a session and none outside it. Each one is tried once. */
+  function syncShortcut() {
+    const s = engine.getSnapshot();
+    const session = !disposed && s.state === 'ActiveSession' ? s.session : null;
+    const wanted = session && shortcutLabel(engine.getSettings().general.globalStopShortcut);
+    if (wantedShortcut === wanted) return;
+    wantedShortcut = wanted;
+    if (heldShortcut) globalShortcut.unregister(heldShortcut);
+    heldShortcut = null;
+    if (!session || !wanted) return;
+    const registered = globalShortcut.register(wanted, () => {
+      if (!disposed && engine.getSnapshot().state === 'ActiveSession')
+        void engine.stopSession('hotkey-stop');
+    });
+    if (registered) heldShortcut = wanted;
+    if (registered === Boolean(session.stopShortcutUnavailable))
+      engine.reportStopShortcut(!registered);
   }
   /** Windows moves a radio check on click. After a failed pick, show what is saved again. */
   function rebuildMenu() {
@@ -42,6 +56,8 @@ export function companion(engine: ThorEngine, assets: string, open: () => void, 
   }
   function refresh() {
     if (disposed) return;
+    // This can publish a newer snapshot, so read the snapshot after it.
+    syncShortcut();
     const s = engine.getSnapshot();
     const live = s.state === 'ActiveSession';
     const ready = s.state === 'Connecting' && !s.pendingRecovery?.pendingAndroidRestore;
@@ -49,13 +65,8 @@ export function companion(engine: ThorEngine, assets: string, open: () => void, 
     if (active !== live) {
       active = live;
       if (live) {
-        shortcutRegistered = globalShortcut.register(shortcut, () => {
-          if (!disposed && engine.getSnapshot().state === 'ActiveSession') void engine.stopSession('hotkey-stop');
-        });
-        if (!shortcutRegistered) console.warn('Stop shortcut unavailable');
         timer = setInterval(refresh, 1000);
       } else {
-        unregisterShortcut();
         clearInterval(timer);
         timer = undefined;
       }
@@ -87,9 +98,18 @@ export function companion(engine: ThorEngine, assets: string, open: () => void, 
     }
 
     const settings = engine.getSettings();
-    const { profiles, devices } = settings;
+    const { profiles, devices, general } = settings;
+    const shortcut = shortcutLabel(general.globalStopShortcut);
+    const shortcutUnavailable = live && Boolean(s.session.stopShortcutUnavailable);
     const deviceName = currentDeviceName(s, devices);
-    const tooltip = ['ThorDDD', deviceName, tooltipStatus].filter(Boolean).join(' · ');
+    const tooltip = [
+      'ThorDDD',
+      deviceName,
+      tooltipStatus,
+      shortcutUnavailable && `${shortcut} unavailable`,
+    ]
+      .filter(Boolean)
+      .join(' · ');
     if (lastTooltip !== tooltip) {
       lastTooltip = tooltip;
       tray.setToolTip(tooltip);
@@ -104,7 +124,8 @@ export function companion(engine: ThorEngine, assets: string, open: () => void, 
     const dock = dockChoice(s, null, devices);
 
     const menuKey = JSON.stringify([
-      live,
+      live && shortcut,
+      shortcutUnavailable,
       ready ? s.device.serial : null,
       menuStatus,
       locked,
@@ -123,7 +144,7 @@ export function companion(engine: ThorEngine, assets: string, open: () => void, 
           {
             label: live ? 'End Session' : 'Start Dual-Screen',
             enabled: ready || live,
-            accelerator: live ? shortcut : undefined,
+            accelerator: live && !shortcutUnavailable ? shortcut : undefined,
             registerAccelerator: false,
             click: () => {
               if (disposed) return;
@@ -138,6 +159,9 @@ export function companion(engine: ThorEngine, assets: string, open: () => void, 
                 void engine.startDock();
             },
           },
+          ...(shortcutUnavailable
+            ? [{ label: shortcutTaken(general.globalStopShortcut), enabled: false }]
+            : []),
           ...(dock
             ? [
                 {
@@ -192,7 +216,7 @@ export function companion(engine: ThorEngine, assets: string, open: () => void, 
     nativeTheme.off('updated', refresh);
     clearInterval(timer);
     timer = undefined;
-    unregisterShortcut();
+    syncShortcut();
     tray.destroy();
   };
 }

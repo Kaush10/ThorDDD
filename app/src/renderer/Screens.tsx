@@ -10,6 +10,7 @@ import {
 } from 'react';
 import { currentDeviceName, dockChoice } from '../core/devices';
 import { currentPreset } from '../core/presets';
+import { shortcutLabel, shortcutTaken } from '../core/shortcut';
 import { checkReadiness, type ReadinessCheck } from '../core/readiness';
 import type { ActiveSessionContext, LogEntry } from '../core/types';
 import { AppIcon, Button, LogsContext, PrefRow, Segmented, Status, Surface } from './kit';
@@ -430,6 +431,8 @@ export function HealthStrip({
 export function TrayPreview({ ui: { snapshot, settings } }: { ui: UI }) {
   const active = snapshot.state === 'ActiveSession';
   const name = currentDeviceName(snapshot, settings.devices);
+  const { globalStopShortcut } = settings.general;
+  const shortcutUnavailable = active && snapshot.session.stopShortcutUnavailable;
   return (
     <div className="column menu">
       <div className="row">
@@ -446,8 +449,11 @@ export function TrayPreview({ ui: { snapshot, settings } }: { ui: UI }) {
       <hr />
       <div className="row">
         {active ? 'End Session' : 'Start Dual-Screen'}
-        {active && <span>Ctrl+Shift+Q</span>}
+        {active && !shortcutUnavailable && <span>{shortcutLabel(globalStopShortcut)}</span>}
       </div>
+      {shortcutUnavailable && (
+        <div style={{ opacity: 0.4 }}>{shortcutTaken(globalStopShortcut)}</div>
+      )}
       {dockChoice(snapshot, null, settings.devices) && (
         <div>
           Device · {name}

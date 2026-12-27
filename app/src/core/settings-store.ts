@@ -18,6 +18,7 @@ import {
   parseProfileName,
   presetStreamOf,
 } from './presets';
+import { checkShortcut, DEFAULT_STOP_SHORTCUT } from './shortcut';
 import {
   AUDIO_CODECS,
   type AudioCodec,
@@ -92,7 +93,7 @@ export function createDefaultSettings(): ThorSettings {
       minimizeToTrayOnClose: true,
       launchAtLogin: false,
       theme: 'system',
-      globalStopShortcut: 'CommandOrControl+Shift+Q',
+      globalStopShortcut: DEFAULT_STOP_SHORTCUT,
     },
     migration: {
       legacyConfigImported: false,
@@ -222,12 +223,6 @@ export function sanitizeSettings(raw: unknown): ThorSettings {
       ? (rawGeneral.theme as ThemePreference)
       : defaults.general.theme;
 
-  const globalStopShortcut =
-    typeof rawGeneral.globalStopShortcut === 'string' &&
-    rawGeneral.globalStopShortcut.trim().length > 0
-      ? rawGeneral.globalStopShortcut.trim()
-      : defaults.general.globalStopShortcut;
-
   const display = sanitizeDisplay(raw.display);
   const stream = sanitizeStream(raw.stream);
   const profiles = sanitizeProfiles(raw.profiles);
@@ -257,7 +252,8 @@ export function sanitizeSettings(raw: unknown): ThorSettings {
       ),
       launchAtLogin: asBool(rawGeneral.launchAtLogin, defaults.general.launchAtLogin),
       theme,
-      globalStopShortcut,
+      globalStopShortcut:
+        checkShortcut(rawGeneral.globalStopShortcut).shortcut ?? DEFAULT_STOP_SHORTCUT,
     },
     migration: {
       legacyConfigImported: asBool(

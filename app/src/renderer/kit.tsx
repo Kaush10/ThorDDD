@@ -164,6 +164,7 @@ export function Button({
   pressed,
   ariaDisabled,
   autoFocus,
+  ref,
   onClick,
   style,
 }: {
@@ -178,6 +179,7 @@ export function Button({
   pressed?: boolean;
   ariaDisabled?: boolean;
   autoFocus?: boolean;
+  ref?: React.Ref<HTMLButtonElement>;
 } & { onClick: () => void; style?: React.CSSProperties }) {
   const dark = useContext(Theme) === 'dark';
   const large = size === 'large';
@@ -185,6 +187,7 @@ export function Button({
   const fills = dark ? BUTTON_FILLS_DARK : BUTTON_FILLS_LIGHT;
   return (
     <button
+      ref={ref}
       aria-label={name}
       aria-pressed={pressed}
       aria-disabled={ariaDisabled}

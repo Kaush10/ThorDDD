@@ -147,29 +147,18 @@ it('updates tooltip at 1 Hz during ActiveSession without reloading tray icons or
   expect(Tray).toBeDefined();
 });
 
-it('tracks shortcutRegistered before unregistering and escapes ampersands in Win32 menu labels', () => {
-  vi.mocked(globalShortcut.register).mockReturnValue(false);
-  const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
-
+it('escapes ampersands in Win32 menu labels', () => {
   const errorSnap = fixture('error', 'light', createDefaultSettings()).snapshot;
   if (errorSnap.state !== 'Error') throw Error('Invalid fixture');
   const errorWithAmpersand = {
     ...errorSnap,
     error: { ...errorSnap.error, title: 'ADB & USB Error' },
   };
-  let snapshot: typeof errorWithAmpersand | ReturnType<typeof fixture>['snapshot'] =
-    errorWithAmpersand;
-  let refresh = () => {};
-
   const engine = {
-    getSnapshot: () => snapshot,
+    getSnapshot: () => errorWithAmpersand,
     getSettings: createDefaultSettings,
     onSettingsChange: () => () => {},
-    onStateChange: (cb: () => void) => {
-      refresh = cb;
-      return () => {};
-    },
-    stopSession: vi.fn(),
+    onStateChange: () => () => {},
   };
 
   const dispose = companion(engine as unknown as ThorEngine, 'assets', vi.fn(), vi.fn());
@@ -178,27 +167,16 @@ it('tracks shortcutRegistered before unregistering and escapes ampersands in Win
       label?: string;
     }>;
     expect(firstTemplate[0]?.label).toBe('Ayn Thor · ADB && USB Error');
-
-    // Enter ActiveSession when shortcut registration fails -> must never call unregister
-    snapshot = fixture('active', 'dark', createDefaultSettings()).snapshot;
-    refresh();
-    expect(globalShortcut.register).toHaveBeenCalledTimes(1);
-    expect(warnSpy).toHaveBeenCalled();
-
-    snapshot = errorWithAmpersand;
-    refresh();
-    expect(globalShortcut.unregister).not.toHaveBeenCalled();
   } finally {
     dispose();
-    warnSpy.mockRestore();
   }
-  expect(globalShortcut.unregister).not.toHaveBeenCalled();
 });
 
 interface MenuItem {
   label?: string;
   enabled?: boolean;
   type?: string;
+  accelerator?: string;
   checked?: boolean;
   click?: () => void;
   submenu?: MenuItem[];
@@ -545,6 +523,73 @@ it('names the unplugged handheld during cleanup and the connected one while clea
     await engine.pollDevicesOnce();
     expect(restoring).toEqual(['AYN Thor Max · Restoring…', 'ThorDDD · AYN Thor Max · Restoring…']);
     expect(header()).toBe('Backup Handheld · Cleanup pending');
+  } finally {
+    dispose();
+  }
+});
+
+const registered = () => vi.mocked(globalShortcut.register).mock.calls.map(([key]) => key);
+const released = () => vi.mocked(globalShortcut.unregister).mock.calls.map(([key]) => key);
+
+it('registers the saved shortcut for the session, shows it, and releases exactly that one', async () => {
+  const { engine, dispose, menu } = await trayOnReadyEngine();
+  const end = () => menu().find((item) => item.label === 'End Session')!;
+  try {
+    await engine.updateSettings({ general: { globalStopShortcut: 'Ctrl+Alt+F9' } });
+    expect(registered()).toEqual([]);
+    await engine.startDock();
+    expect(registered()).toEqual(['Ctrl+Alt+F9']);
+    expect(end().accelerator).toBe('Ctrl+Alt+F9');
+
+    // A write that was already on its way can land after the session starts.
+    await engine.updateSettings({ general: { globalStopShortcut: 'Alt+7' } });
+    expect(released()).toEqual(['Ctrl+Alt+F9']);
+    expect(registered()).toEqual(['Ctrl+Alt+F9', 'Alt+7']);
+    expect(end().accelerator).toBe('Alt+7');
+
+    vi.mocked(globalShortcut.register).mock.lastCall![1]();
+    expect(engine.getSnapshot()).toMatchObject({ state: 'CleaningUp', reason: 'hotkey-stop' });
+    expect(released()).toEqual(['Ctrl+Alt+F9', 'Alt+7']);
+    await engine.stopSession();
+    await engine.startDock();
+  } finally {
+    dispose();
+  }
+  // Quitting during a session releases it too.
+  expect(released()).toEqual(['Ctrl+Alt+F9', 'Alt+7', 'Alt+7']);
+  await engine.stopSession();
+});
+
+it('says so everywhere when another app holds the shortcut, and recovers with the next one', async () => {
+  vi.mocked(globalShortcut.register).mockReturnValue(false);
+  const { engine, dispose, menu, header, tooltip } = await trayOnReadyEngine();
+  const labels = () => menu().map((item) => item.label);
+  const taken = 'Another app is using Ctrl+Shift+Q';
+  const later: (boolean | undefined)[] = [];
+  engine.onStateChange((s) => {
+    if (s.state === 'ActiveSession') later.push(s.session.stopShortcutUnavailable);
+  });
+  try {
+    await engine.startDock();
+    expect(engine.getSnapshot()).toMatchObject({ session: { stopShortcutUnavailable: true } });
+    // The tray reports from inside a state change. Listeners after it must not end on the old state.
+    expect(later.at(-1)).toBe(true);
+    expect(header()).toBe('Ayn Thor · Dual-Screen Active');
+    expect(tooltip()).toMatch(/Dual-Screen Active {2}[\d:]+ · Ctrl\+Shift\+Q unavailable$/);
+    expect(menu().find((item) => item.label === taken)).toMatchObject({ enabled: false });
+    expect(menu().find((item) => item.label === 'End Session')!.accelerator).toBeUndefined();
+    expect(engine.getLogs('warn').map((l) => l.message)).toContain(`${taken}.`);
+    await engine.pollDevicesOnce();
+    expect(registered()).toHaveLength(1);
+
+    vi.mocked(globalShortcut.register).mockReturnValue(true);
+    await engine.updateSettings({ general: { globalStopShortcut: 'Alt+7' } });
+    expect(engine.getSnapshot()).toMatchObject({ session: { stopShortcutUnavailable: false } });
+    expect(labels().filter((l) => l?.startsWith('Another app'))).toEqual([]);
+    expect(tooltip()).not.toContain('unavailable');
+    await engine.stopSession();
+    // The refused one was never held, so it must not be released.
+    expect(released()).toEqual(['Alt+7']);
   } finally {
     dispose();
   }

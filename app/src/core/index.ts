@@ -18,5 +18,6 @@ export * from './devices';
 export * from './diagnostics';
 export * from './legacy-importer';
 export * from './settings-store';
+export * from './shortcut';
 export * from './engine';
 export * from './testing';

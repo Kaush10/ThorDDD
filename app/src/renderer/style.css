@@ -428,6 +428,7 @@ footer i[aria-current='true'] {
   align-items: stretch;
 }
 .prefs nav {
+  flex: none;
   width: 196px;
   padding: 0 12px 0 16px;
   gap: 2px;
@@ -485,6 +486,22 @@ nav button[aria-pressed='true'] span {
 .save-profile {
   gap: 10px;
   padding: 10px 12px;
+}
+.shortcut {
+  gap: 4px;
+}
+.shortcut button {
+  margin-left: 8px;
+}
+.listening {
+  display: flex;
+  align-items: center;
+  height: 26px;
+  padding-inline: 10px;
+  border-radius: var(--radius-input);
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  font: 13px/18px var(--font-ui);
 }
 .profiles {
   overflow-y: auto;

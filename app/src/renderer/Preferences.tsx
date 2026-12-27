@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useState } from 'react';
+import { Fragment, useEffect, useRef, useState } from 'react';
 import {
   codecLabel,
   currentPreset,
@@ -12,6 +12,12 @@ import {
   savedDevice,
 } from '../core/presets';
 import { currentAssignment, moveScreen } from '../core/monitor-layout';
+import {
+  checkShortcut,
+  DEFAULT_STOP_SHORTCUT,
+  pressedShortcut,
+  SHORTCUT_HINT,
+} from '../core/shortcut';
 import { locksSettings } from '../core/state-machine';
 import type { ScreenRole, ThemePreference, UserProfile, WindowsMonitorInfo } from '../core/types';
 import { Keys } from './Companion';
@@ -762,11 +768,8 @@ function General({ ui }: { ui: UI }) {
       </Surface>
       <h2>Shortcuts &amp; setup</h2>
       <Surface>
-        <PrefRow
-          label="Emergency stop shortcut"
-          subtitle="Active only during a dual-screen session"
-          trailing={<Keys />}
-        />
+        {/* A new row when the lock changes, so a recording cannot outlive the start of a session. */}
+        <StopShortcut key={String(locksSettings(ui.snapshot.state))} ui={ui} />
         <PrefRow
           label="Setup guide"
           divider
@@ -781,5 +784,83 @@ function General({ ui }: { ui: UI }) {
         />
       </Surface>
     </>
+  );
+}
+
+function StopShortcut({ ui: { settings, snapshot, update } }: { ui: UI }) {
+  const saved = settings.general.globalStopShortcut;
+  const locked = locksSettings(snapshot.state);
+  const unavailable =
+    snapshot.state === 'ActiveSession' && snapshot.session.stopShortcutUnavailable;
+  // What to press next while recording, or null when not recording.
+  const [prompt, setPrompt] = useState<string | null>(null);
+  const recording = prompt !== null;
+  const change = useRef<HTMLButtonElement>(null);
+  const save = (globalStopShortcut: string) => {
+    if (globalStopShortcut !== saved) update({ general: { globalStopShortcut } });
+    setPrompt(null);
+  };
+  const record = (e: React.KeyboardEvent) => {
+    if (!recording || e.key === 'Tab') return;
+    e.preventDefault();
+    // Holding Enter on Change keeps sending it.
+    if (e.repeat) return;
+    if (e.key === 'Escape') return setPrompt(null);
+    const { shortcut, reason } = checkShortcut(pressedShortcut(e));
+    if (shortcut) save(shortcut);
+    else setPrompt(reason);
+  };
+  return (
+    <PrefRow
+      label="Emergency stop shortcut"
+      subtitle={
+        <span
+          role="status"
+          className={unavailable || (recording && prompt !== SHORTCUT_HINT) ? 'warn' : undefined}
+        >
+          {prompt ??
+            (unavailable
+              ? 'Another app is using this shortcut'
+              : locked
+                ? 'Locked until the session ends'
+                : 'Active only during a dual-screen session')}
+        </span>
+      }
+      trailing={
+        <div className="row shortcut" onKeyDown={record} onBlur={() => setPrompt(null)}>
+          {recording ? (
+            // Clicking the prompt keeps the focus that recording depends on.
+            <span className="listening" onMouseDown={(e) => e.preventDefault()}>
+              Press keys…
+            </span>
+          ) : (
+            <Keys shortcut={saved} />
+          )}
+          {!recording && saved !== DEFAULT_STOP_SHORTCUT && (
+            <Button
+              label="Reset"
+              name="Reset emergency stop shortcut"
+              variant="plain"
+              disabled={locked}
+              onClick={() => {
+                save(DEFAULT_STOP_SHORTCUT);
+                change.current?.focus();
+              }}
+            />
+          )}
+          {/* One button for both, so keyboard focus stays put and every key press lands here. */}
+          <Button
+            ref={change}
+            label={recording ? 'Cancel' : 'Change'}
+            name={recording ? 'Cancel recording' : 'Change emergency stop shortcut'}
+            size="regular"
+            variant="secondary"
+            minWidth={72}
+            disabled={locked}
+            onClick={() => setPrompt(recording ? null : SHORTCUT_HINT)}
+          />
+        </div>
+      }
+    />
   );
 }

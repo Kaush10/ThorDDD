@@ -1,10 +1,11 @@
 import { EventEmitter, getEventListeners } from 'node:events';
 import { describe, expect, it, vi } from 'vitest';
-import { createElement } from 'react';
+import { createElement, type ComponentType } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { IpcRenderer } from 'electron';
 import {
   createDefaultSettings,
+  DEFAULT_STOP_SHORTCUT,
   FakeCommandRunner,
   FakeDisplayProvider,
   InMemoryFileSystem,
@@ -12,8 +13,8 @@ import {
 } from '../src/core';
 import { commands, validatePatch } from '../src/main/commands';
 import { createBridge } from '../src/preload/bridge';
-import { elapsed, parseBoard, states } from '../src/shared';
-import { fixture, companionBoard } from '../src/renderer/model';
+import { elapsed, parseBoard, states, type Board } from '../src/shared';
+import { fixture, companionBoard, type UI } from '../src/renderer/model';
 import { Companion } from '../src/renderer/Companion';
 import { Preferences } from '../src/renderer/Preferences';
 import { Setup, Diagnostics, TrayPreview } from '../src/renderer/Screens';
@@ -134,6 +135,48 @@ describe('renderer', () => {
       }
       if (board === 'diagnostics') expect(markup.match(/<div class="warn"/g)).toHaveLength(1);
     }
+  });
+});
+
+describe('stop shortcut', () => {
+  const render = (board: Board, saved: string, unavailable = false) => {
+    const defaults = createDefaultSettings();
+    defaults.general.globalStopShortcut = saved;
+    const data = fixture(board, 'light', defaults);
+    if (data.snapshot.state === 'ActiveSession')
+      data.snapshot.session.stopShortcutUnavailable = unavailable;
+    return (page: ComponentType<{ ui: UI }>, shown = board) =>
+      renderToStaticMarkup(createElement(page, { ui: { ...data, board: shown } as UI }));
+  };
+  const caps = (markup: string) => [...markup.matchAll(/>([^<>]+)<\/span><\/div>/g)].map((m) => m[1]);
+
+  it('shows the saved keys in Preferences, the Companion and the tray preview', () => {
+    const active = render('active', 'CommandOrControl+Alt+F9');
+    expect(caps(active(Companion))).toEqual(expect.arrayContaining(['Ctrl', 'Alt', 'F9']));
+    expect(active(TrayPreview)).toContain('<span>Ctrl+Alt+F9</span>');
+    const general = render('settings-general', 'CommandOrControl+Alt+F9')(Preferences);
+    expect(caps(general)).toEqual(expect.arrayContaining(['Ctrl', 'Alt', 'F9']));
+    expect(general).toContain('Reset emergency stop shortcut');
+    expect(render('settings-general', DEFAULT_STOP_SHORTCUT)(Preferences)).not.toContain(
+      'Reset emergency stop shortcut',
+    );
+  });
+
+  it('locks during a session and says when another app holds the shortcut', () => {
+    const locked = render('active', 'Alt+7')(Preferences, 'settings-general');
+    expect(locked).toContain('Locked until the session ends');
+    expect(locked).toMatch(/aria-label="Change emergency stop shortcut"[^>]* disabled=""/);
+    expect(locked).toMatch(/aria-label="Reset emergency stop shortcut"[^>]* disabled=""/);
+
+    const refused = render('active', 'Alt+7', true);
+    const taken = 'Another app is using Alt+7';
+    expect(refused(Preferences, 'settings-general')).toContain(
+      'Another app is using this shortcut',
+    );
+    expect(refused(Companion)).toContain(taken);
+    expect(refused(Companion)).not.toContain('Stop with');
+    expect(refused(TrayPreview)).toContain(taken);
+    expect(refused(TrayPreview)).not.toContain('<span>Alt+7</span>');
   });
 });
 

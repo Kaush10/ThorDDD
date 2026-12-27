@@ -8,6 +8,7 @@ import {
   parseProfileName,
 } from '../core/presets';
 import { sanitizeSettings } from '../core/settings-store';
+import { checkShortcut } from '../core/shortcut';
 import type { DevicePreference, DiagnosticsHost, ProfileId, ThorEngine, UserProfile } from '../core';
 
 type PatchGroup = keyof Patch;
@@ -40,15 +41,17 @@ export function validatePatch(value: unknown): Patch {
   >) {
     const allowed: Record<string, unknown> = clean[group];
     for (const [key, v] of Object.entries(fields)) {
+      if (key === 'globalStopShortcut') {
+        const { shortcut, reason } = checkShortcut(v);
+        if (reason !== null) throw Error(reason);
+        fields[key] = shortcut;
+        continue;
+      }
       const comparable =
         typeof v === 'string' && (key === 'topMonitorId' || key === 'bottomMonitorId')
           ? v.trim()
           : v;
-      if (
-        key === 'globalStopShortcut' ||
-        !Object.hasOwn(allowed, key) ||
-        !Object.is(comparable, allowed[key])
-      )
+      if (!Object.hasOwn(allowed, key) || !Object.is(comparable, allowed[key]))
         throw Error('Invalid setting');
       fields[key] = allowed[key];
     }

@@ -238,6 +238,8 @@ export interface ActiveSessionContext extends SessionPreset {
   virtualDesktopActive: boolean;
   monitorAssignment: MonitorAssignment;
   health: SessionHealth;
+  /** Windows refused the global stop shortcut, usually because another app holds it. */
+  stopShortcutUnavailable?: boolean;
 }
 
 export interface ToolFileCheck {
