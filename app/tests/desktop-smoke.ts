@@ -95,7 +95,7 @@ async function smoke() {
       return base.selectDevice(serial);
     },
   };
-  registerIPC(win, renderer, handlers, () => false);
+  registerIPC(win, renderer, handlers);
   engine.onStateChange((s) => page.send('thor:onStateChange', s));
   engine.onSettingsChange((s) => page.send('thor:onSettingsChange', s));
   await win.loadFile(renderer);

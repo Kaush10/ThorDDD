@@ -159,6 +159,7 @@ describe('main lifecycle & command-runner resource hygiene', () => {
     });
     const webContentsSend = vi.fn();
     const loadFile = vi.fn(async () => {});
+    const destroyWindow = vi.fn();
 
     class MockBrowserWindow extends EventEmitter {
       webContents = {
@@ -178,6 +179,7 @@ describe('main lifecycle & command-runner resource hygiene', () => {
       focus = vi.fn();
       hide = vi.fn();
       loadFile = loadFile;
+      destroy = destroyWindow;
     }
 
     const appMock = Object.assign(appEmitter, {
@@ -278,6 +280,11 @@ describe('main lifecycle & command-runner resource hygiene', () => {
         expect(shutdown).toHaveBeenCalledTimes(1);
       });
 
+      // The window goes at once instead of sitting frozen while the Thor is restored.
+      expect(destroyWindow).toHaveBeenCalledTimes(1);
+      expect(destroyWindow.mock.invocationCallOrder[0]).toBeLessThan(
+        shutdown.mock.invocationCallOrder[0]!,
+      );
       expect(disposeTray).toHaveBeenCalledTimes(1);
       expect(nativeThemeEmitter.listenerCount('updated')).toBe(0);
       expect(screenEmitter.listenerCount('display-added')).toBe(0);
