@@ -33,6 +33,7 @@ export function createBridge(ipc: Pick<IpcRenderer, 'invoke' | 'on' | 'removeLis
     saveProfile: command('saveProfile'),
     renameProfile: command('renameProfile'),
     deleteProfile: command('deleteProfile'),
+    updateDevice: command('updateDevice'),
     completeOnboarding: command('completeOnboarding'),
     reopenOnboarding: command('reopenOnboarding'),
     copyDiagnostics: command('copyDiagnostics'),

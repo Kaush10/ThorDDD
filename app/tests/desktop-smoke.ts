@@ -322,6 +322,33 @@ async function smoke() {
   await waitFor(`${use}.textContent==='Use'`);
   assert.equal(await focused(), 'Use Couch');
 
+  // Name the connected Thor and give it a preset, which is selected at once because it is ready.
+  await click('Devices');
+  await board('settings-devices');
+  await click('Rename');
+  assert.equal(await focused(), 'Nickname for Ayn Thor');
+  await page.insertText('Backup Handheld');
+  page.sendInputEvent({ type: 'keyDown', keyCode: 'Return' });
+  page.sendInputEvent({ type: 'keyUp', keyCode: 'Return' });
+  const ownPreset = `document.querySelector('select[aria-label="Preset for Backup Handheld"]')`;
+  await waitFor(ownPreset);
+  assert.equal(await focused(), 'Rename Backup Handheld');
+  await run(
+    `${ownPreset}.value='Balanced';${ownPreset}.dispatchEvent(new Event('change',{bubbles:true}))`,
+  );
+  await waitFor(`${ownPreset}.value==='Balanced'`);
+  assert.deepEqual(engine.getSettings().devices, {
+    [second]: { nickname: 'Backup Handheld', preset: 'balanced' },
+  });
+  await click('Companion');
+  await waitFor("document.querySelector('h1')?.textContent==='Backup Handheld is ready'");
+  assert.equal(engine.getSettings().preset, 'balanced');
+  await click('Preferences');
+  await click('Devices');
+  await click('Clear');
+  await waitFor(`${ownPreset}===null`);
+  assert.deepEqual(engine.getSettings().devices, {});
+
   // A number out of range becomes the closest allowed one.
   await click('Video & Audio');
   await board('settings-video');
@@ -529,7 +556,7 @@ async function smoke() {
   }
   await engine.shutdown();
   console.log(
-    'Sandboxed Electron smoke & stress gauntlet passed: onboarding, preset, dock, device choice, session history, log flood, poll storm, hot-plug churn, hidden demo cycle, teardown, diagnostics. No renderer errors.',
+    'Sandboxed Electron smoke & stress gauntlet passed: onboarding, preset, dock, device choice, device nicknames and presets, session history, log flood, poll storm, hot-plug churn, hidden demo cycle, teardown, diagnostics. No renderer errors.',
   );
 }
 app.on('window-all-closed', () => {});

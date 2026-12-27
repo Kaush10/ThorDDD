@@ -47,6 +47,7 @@ function makeUi(board: UI['board'], overrides: Partial<UI> = {}): UI {
     update: vi.fn(),
     preset: vi.fn(),
     profile: { save: vi.fn(), rename: vi.fn(), remove: vi.fn() },
+    device: vi.fn(),
     ...overrides,
   };
 }
@@ -251,7 +252,7 @@ describe('dock choice', () => {
   });
 
   it('is offered only for two or more authorized devices', () => {
-    expect(dockChoice(connected(thorA, thorB, phone), null)).toEqual({
+    expect(dockChoice(connected(thorA, thorB, phone), null, {})).toEqual({
       options: [
         { serial: 'THOR-A', name: 'Ayn Thor' },
         { serial: 'THOR-B', name: 'Ayn Thor' },
@@ -260,12 +261,12 @@ describe('dock choice', () => {
       selected: 'THOR-A',
       locked: false,
     });
-    expect(dockChoice(connected(thorA, { ...thorB, status: 'unauthorized' }), null)).toBeNull();
+    expect(dockChoice(connected(thorA, { ...thorB, status: 'unauthorized' }), null, {})).toBeNull();
   });
 
   it('shows a pending pick only while that device is still connected', () => {
-    expect(dockChoice(connected(thorA, thorB, phone), 'THOR-B')?.selected).toBe('THOR-B');
-    expect(dockChoice(connected(thorA, phone), 'THOR-B')?.selected).toBe('THOR-A');
+    expect(dockChoice(connected(thorA, thorB, phone), 'THOR-B', {})?.selected).toBe('THOR-B');
+    expect(dockChoice(connected(thorA, phone), 'THOR-B', {})?.selected).toBe('THOR-A');
   });
 });
 

@@ -105,6 +105,7 @@ describe('renderer', () => {
         update: vi.fn(),
         preset: vi.fn(),
         profile: { save: vi.fn(), rename: vi.fn(), remove: vi.fn() },
+        device: vi.fn(),
       };
       const screen = board.startsWith('tray')
         ? createElement(TrayPreview, { active: board === 'tray-active' })

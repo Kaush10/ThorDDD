@@ -7,6 +7,7 @@ import {
   inferMatchingPreset,
   renameProfile,
   saveProfile,
+  updateDevice,
 } from '../core/presets';
 import { parseBoard, type Board } from '../shared';
 import {
@@ -156,6 +157,11 @@ function App({ initial }: { initial: AppBootstrapPayload }) {
           () => window.thorddd?.deleteProfile(id),
         ),
     },
+    device: (serial, patch) =>
+      change(
+        (s) => updateDevice(s, serial, patch),
+        () => window.thorddd?.updateDevice(serial, patch),
+      ),
   };
   const tray = board.startsWith('tray-');
   return (

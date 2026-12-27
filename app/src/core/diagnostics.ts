@@ -1,4 +1,4 @@
-import { currentPreset, describeStream, isProfileId, QUALITY_PRESETS } from './presets';
+import { currentPreset, describeStream, devicePreset, isProfileId, QUALITY_PRESETS } from './presets';
 import type {
   DeviceInfo,
   EngineSnapshot,
@@ -190,14 +190,16 @@ function checksum({ exists, sha256Match, readError }: ToolFileCheck): string {
 
 /** One report for both Copy and Save. The same input always gives the same text. */
 export function formatDiagnostics(input: DiagnosticsInput): string {
-  const { host, settings, monitors, journal, toolHealth } = input;
+  const { host, monitors, journal, toolHealth } = input;
+  const { devices: savedDevices, ...settings } = input.settings;
   const devices = devicesIn(input.snapshot);
-  const { preset, presetLabel, stream } = currentPreset(settings, input.snapshot);
-  const profileNames = anyOf(
+  const { preset, presetLabel, stream } = currentPreset(input.settings, input.snapshot);
+  const givenNames = anyOf(
     [
       ...settings.profiles.map((p) => p.name),
       ...input.sessions.filter((s) => isProfileId(s.preset)).map((s) => s.presetLabel),
       ...(isProfileId(preset) ? [presetLabel] : []),
+      ...Object.values(savedDevices).flatMap(({ nickname }) => nickname ?? []),
     ],
     WORD_START,
     WORD_END,
@@ -224,6 +226,7 @@ export function formatDiagnostics(input: DiagnosticsInput): string {
           : []),
         ...(journal ? [journal.deviceSerial] : []),
         ...input.serials,
+        ...Object.keys(savedDevices),
       ]),
     ],
     hostnames: [host.hostname],
@@ -237,7 +240,7 @@ export function formatDiagnostics(input: DiagnosticsInput): string {
     if (value.length > 4096) return '<long output omitted>';
     if (/[\0\uFFFD]/u.test(value)) return '<binary output omitted>';
     const clean = redact(install ? value.replace(install, '<bin>') : value);
-    return profileNames ? clean.replace(profileNames, '<profile>') : clean;
+    return givenNames ? clean.replace(givenNames, '<name>') : clean;
   }
 
   const report = {
@@ -255,12 +258,10 @@ export function formatDiagnostics(input: DiagnosticsInput): string {
       corruptFiles: toolHealth.corruptFiles,
       warnings: toolHealth.warnings,
     },
-    devices: devices.map(({ serial, status, model, isLikelyThor }) => ({
-      serial,
-      status,
-      model,
-      isLikelyThor,
-    })),
+    devices: devices.map(({ serial, status, model, isLikelyThor }) => {
+      const own = devicePreset(input.settings, serial);
+      return { serial, status, model, isLikelyThor, ownPreset: own && presetName(own) };
+    }),
     monitors: monitors.map(({ id, label, isPrimary, scaleFactor, physicalBounds }) => ({
       id: monitorRef(id),
       label,
@@ -270,6 +271,8 @@ export function formatDiagnostics(input: DiagnosticsInput): string {
     })),
     settings: {
       ...settings,
+      // The keys are serials and the values hold nicknames, so the report gives only a count.
+      savedDevices: Object.keys(savedDevices).length,
       display: withMonitorRefs(settings.display),
       // Names are the user's own words. The IDs are enough to follow the active one.
       profiles: settings.profiles.map(({ id, stream, arrangement }) => ({
