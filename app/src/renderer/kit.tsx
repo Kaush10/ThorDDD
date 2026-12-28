@@ -726,8 +726,8 @@ export function ValueControl({
             defaultValue={label}
             onBlur={(e) => {
               const input = e.currentTarget;
-              // Making a focused field inert also blurs it. Discard that edit.
-              if (input.value !== label && /^\d+$/.test(input.value) && !input.closest('[inert]')) {
+              // Locking a focused field also blurs it. Discard that edit.
+              if (input.value !== label && /^\d+$/.test(input.value) && !input.closest('[inert], :disabled')) {
                 onChange?.(input.value);
               }
               input.value = label;

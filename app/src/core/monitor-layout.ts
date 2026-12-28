@@ -1,3 +1,4 @@
+import { sessionPreset } from './state-machine';
 import type {
   EngineSnapshot,
   MonitorAssignment,
@@ -137,12 +138,18 @@ function centerOf(bounds: RectBounds): Point {
   };
 }
 
-function hasHorizontalOverlap(a: RectBounds, b: RectBounds): boolean {
-  const safeA = sanitizeBounds(a);
-  const safeB = sanitizeBounds(b);
-  const left = Math.max(safeA.x, safeB.x);
-  const right = Math.min(safeA.x + safeA.width, safeB.x + safeB.width);
-  return right > left;
+function horizontalOverlap(a: RectBounds, b: RectBounds): number {
+  return Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x);
+}
+
+/** Compare facing edges, since the center of an ultrawide can be far off to one side. */
+function stacked(a: RectBounds, b: RectBounds): boolean {
+  const across = horizontalOverlap(a, b);
+  const down = Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y);
+  if (across > 1 || down > 1) return across > down;
+  const ca = centerOf(a);
+  const cb = centerOf(b);
+  return Math.abs(ca.y - cb.y) >= Math.abs(ca.x - cb.x);
 }
 
 function fallbackPrimaryMonitor(): WindowsMonitorInfo {
@@ -185,7 +192,7 @@ function fullscreen(
 /** The automatic layout, with the user's window mode over it. */
 export function resolveMonitorLayout(
   monitors: readonly WindowsMonitorInfo[],
-  settings: ThorSettings,
+  settings: Pick<ThorSettings, 'display'>,
 ): MonitorAssignment {
   const layout = autoLayout(monitors, settings);
   const { windowMode } = settings.display;
@@ -197,16 +204,13 @@ export function resolveMonitorLayout(
       warning: 'Both screens fill the same monitor. The bottom screen opens in front.',
     };
   }
-  if (topMonitor.id === bottomMonitor.id) {
-    return windowed(topMonitor, 'One monitor detected. Windows will open side by side.');
-  }
-  // The fullscreen origins sit inside each monitor, so both title bars stay in reach.
-  return { ...fullscreen(topMonitor, bottomMonitor, layout.mode), fullscreen: false };
+  // Fixed coordinates are ignored in windowed mode, so these origins are inside each monitor.
+  return { ...layout, fullscreen: false };
 }
 
 function autoLayout(
   monitors: readonly WindowsMonitorInfo[],
-  settings: ThorSettings,
+  settings: Pick<ThorSettings, 'display'>,
 ): MonitorAssignment {
   if (monitors.length === 0) {
     return windowed(
@@ -218,20 +222,21 @@ function autoLayout(
   const primary = monitors.find((m) => m.isPrimary) ?? monitors[0]!;
 
   // Manual coordinate compatibility mode (e.g., legacy BOTTOM_WIN_Y)
-  if (settings.display.useManualCoordinates) {
-    const secondary = monitors.find((m) => m.id !== primary.id) ?? primary;
+  if (settings.display.useManualCoordinates && settings.display.windowMode !== 'windowed') {
+    const bottomWindowOrigin = { x: 0, y: settings.display.manualBottomWindowY };
     return {
       mode: 'dual-manual',
       topMonitor: primary,
-      bottomMonitor: secondary,
+      bottomMonitor: monitorNearest(monitors, bottomWindowOrigin),
       topWindowOrigin: { x: 0, y: 0 },
-      bottomWindowOrigin: { x: 0, y: finiteOr(settings.display.manualBottomWindowY, 1080) },
+      bottomWindowOrigin,
       fullscreen: true,
     };
   }
 
   // Single monitor: side by side, so neither window hides the other
-  if (monitors.length === 1) {
+  const candidates = monitors.filter((m) => m.id !== primary.id);
+  if (!candidates.length) {
     return windowed(primary, 'One monitor detected. Windows will open side by side.');
   }
 
@@ -259,12 +264,7 @@ function autoLayout(
   if (monitors.length === 2) {
     const a = monitors[0]!;
     const b = monitors[1]!;
-    const centerA = centerOf(a.physicalBounds);
-    const centerB = centerOf(b.physicalBounds);
-    const dx = Math.abs(centerA.x - centerB.x);
-    const dy = Math.abs(centerA.y - centerB.y);
-
-    if (dy >= dx) {
+    if (stacked(a.physicalBounds, b.physicalBounds)) {
       if (a.physicalBounds.y === b.physicalBounds.y) {
         const top = a.isPrimary ? a : b;
         return fullscreen(top, top.id === a.id ? b : a, 'dual-auto');
@@ -281,20 +281,12 @@ function autoLayout(
   // 3+ monitors: Primary -> Top; prefer monitor directly below Primary, else nearest secondary
   const topMonitor = primary;
   const topCenter = centerOf(topMonitor.physicalBounds);
-  const candidates = monitors.filter((m) => m.id !== topMonitor.id);
-
-  if (candidates.length === 0) {
-    return windowed(
-      topMonitor,
-      'No distinct secondary monitor detected. Windows will open side by side.',
-    );
-  }
-
   const bottomMonitor =
     closest(
-      candidates.filter((m) => {
-        const c = centerOf(m.physicalBounds);
-        return c.y > topCenter.y && hasHorizontalOverlap(topMonitor.physicalBounds, m.physicalBounds);
+      candidates.filter(({ physicalBounds: b }) => {
+        const a = topMonitor.physicalBounds;
+        // Mixed-DPI edges can overlap by a pixel on either axis.
+        return b.y >= a.y + a.height - 1 && horizontalOverlap(a, b) > 1;
       }),
       (m) => centerOf(m.physicalBounds).y - topCenter.y,
     ) ?? closest(candidates, (m) => distance(centerOf(m.physicalBounds), topCenter))!;
@@ -312,14 +304,31 @@ export function currentAssignment({
   monitors: readonly WindowsMonitorInfo[];
   settings: ThorSettings;
 }): MonitorAssignment {
-  if (snapshot.state !== 'ActiveSession') return resolveMonitorLayout(monitors, settings);
-  const assigned = snapshot.session.monitorAssignment;
-  // Keep the launch targets, but use live Windows geometry until a display is unplugged.
-  const current = (target: WindowsMonitorInfo) => monitors.find((m) => m.id === target.id) ?? target;
+  const launch = sessionPreset(snapshot);
+  const assigned = launch?.monitorAssignment;
+  if (!assigned) return resolveMonitorLayout(monitors, launch ?? settings);
+  // Windows can rebase the desktop when the primary is removed. Keep a missing target
+  // in the same relative position as at launch, even if the survivor moved to (0, 0).
+  const current = (target: WindowsMonitorInfo, other: WindowsMonitorInfo) => {
+    const live = monitors.find((m) => m.id === target.id);
+    if (live) return live;
+    const anchor = monitors.find((m) => m.id === other.id);
+    if (!anchor) return target;
+    const b = target.physicalBounds;
+    const from = other.physicalBounds;
+    const to = anchor.physicalBounds;
+    // Preserve the gap from the facing edge if the survivor also changed resolution.
+    const dx = b.x >= from.x + from.width - 1 ? to.width - from.width : 0;
+    const dy = b.y >= from.y + from.height - 1 ? to.height - from.height : 0;
+    return {
+      ...target,
+      physicalBounds: { ...b, x: b.x + to.x - from.x + dx, y: b.y + to.y - from.y + dy },
+    };
+  };
   return {
     ...assigned,
-    topMonitor: current(assigned.topMonitor),
-    bottomMonitor: current(assigned.bottomMonitor),
+    topMonitor: current(assigned.topMonitor, assigned.bottomMonitor),
+    bottomMonitor: current(assigned.bottomMonitor, assigned.topMonitor),
   };
 }
 

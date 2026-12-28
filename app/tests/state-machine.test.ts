@@ -48,6 +48,7 @@ const launch = {
   preset: 'maximum-99m' as const,
   presetLabel: 'Maximum 99M',
   stream: createDefaultSettings().stream,
+  display: createDefaultSettings().display,
 };
 
 function makeSession(overrides?: Partial<ActiveSessionContext>): ActiveSessionContext {

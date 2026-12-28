@@ -51,6 +51,9 @@ describe('diagnostics redaction', () => {
     ['unlisted serial in scrcpy list', '--> (usb)  FAKESERIAL9   device  Phone', 'FAKESERIAL9'],
     ['serial argument', 'scrcpy --serial=FAKESERIAL9 --display-id=4', 'FAKESERIAL9'],
     ['adb -s argument', 'adb -s FAKESERIAL9 shell', 'FAKESERIAL9'],
+    ['quoted adb argument', 'adb -s "FAKESERIAL9" shell', 'FAKESERIAL9'],
+    ['single-quoted adb argument', "adb -s 'FAKESERIAL9' shell", 'FAKESERIAL9'],
+    ['serial sharing a known prefix', `--serial=${SERIAL}PRIVATE`, 'PRIVATE'],
     ['quoted adb device', 'error: device "FAKESERIAL9" not found', 'FAKESERIAL9'],
     ['serial from the environment', 'ANDROID_SERIAL=FAKESERIAL9', 'FAKESERIAL9'],
     ['ADB key search path', 'ADB_VENDOR_KEYS=D:\\Private Keys\\adbkey', 'Private Keys'],
@@ -63,6 +66,7 @@ describe('diagnostics redaction', () => {
     ['Windows home, percent encoded', 'C:%5CUsers%5Csam%5Cx', 'sam'],
     ['Windows home on another drive', String.raw`\\?\D:\Users\sam\x`, 'sam'],
     ['home folder with a space', String.raw`C:\Users\Sam Rivera\AppData`, 'Rivera'],
+    ['home folder with punctuation', 'file:%2FUsers%2FExample, Second; Third%2Fdata', 'Second'],
     ['home folder with an apostrophe', String.raw`C:\Users\Sam O'Hara\AppData`, 'Hara'],
     ['home folder ending the line', String.raw`cwd C:\Users\Sam Rivera`, 'Rivera'],
     ['this user and a longer folder name', String.raw`C:\Users\Jordan Q Vale\x`, 'Vale'],
@@ -291,6 +295,15 @@ describe('diagnostics report', () => {
       'SDL3.dll': 'missing',
     });
     expect(text).not.toContain('Private Build');
+  });
+
+  it('can copy diagnostics with an oversized device key in saved settings', () => {
+    const input = reportInput();
+    const key = 'DEVICE'.repeat(60_000);
+    input.settings.devices[key] = { nickname: null, preset: 'balanced' };
+    const text = formatDiagnostics(input);
+    expect(text.length).toBeLessThan(65_536);
+    expect(JSON.parse(text).settings.savedDevices).toBe(1);
   });
 
   it('keeps the newest diagnostics within one comment even with long or binary output', () => {

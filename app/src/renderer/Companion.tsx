@@ -219,7 +219,9 @@ export function Companion({ ui }: { ui: UI }) {
                     <strong>{label}</strong>
                     <span>{details[i]}</span>
                   </div>
-                  <code>{resolution(monitor)}</code>
+                  <code>
+                    {ui.monitors.some((m) => m.id === monitor.id) ? resolution(monitor) : 'Disconnected'}
+                  </code>
                 </div>
               ))}
             </div>

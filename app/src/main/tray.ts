@@ -4,7 +4,7 @@ import type { ThorEngine } from '../core';
 import { currentDeviceName, dockChoice } from '../core/devices';
 import { currentPreset, presetChoices } from '../core/presets';
 import { shortcutLabel, shortcutWarning } from '../core/shortcut';
-import { locksSettings } from '../core/state-machine';
+import { blocksDocking, locksSettings } from '../core/state-machine';
 import { elapsed } from '../shared';
 
 export function companion(engine: ThorEngine, assets: string, open: () => void, quit: () => void) {
@@ -75,7 +75,7 @@ export function companion(engine: ThorEngine, assets: string, open: () => void, 
     if (disposed) return;
     const s = engine.getSnapshot();
     const live = s.state === 'ActiveSession';
-    const ready = s.state === 'Connecting' && !s.pendingRecovery?.pendingAndroidRestore;
+    const ready = s.state === 'Connecting' && !blocksDocking(s.pendingRecovery);
     const attention = s.state === 'Unauthorized' || s.state === 'Error';
     if (active !== live) {
       active = live;
@@ -163,7 +163,7 @@ export function companion(engine: ThorEngine, assets: string, open: () => void, 
                 ready &&
                 current.state === 'Connecting' &&
                 current.device.serial === s.device.serial &&
-                !current.pendingRecovery?.pendingAndroidRestore
+                !blocksDocking(current.pendingRecovery)
               )
                 void engine.startDock();
             },

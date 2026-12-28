@@ -3,18 +3,21 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import {
   createDefaultSettings,
+  currentAssignment,
   currentPreset,
   FakeClock,
   FakeCommandRunner,
   FakeDisplayProvider,
   InMemoryFileSystem,
   SETTINGS_FILENAME,
+  SESSION_JOURNAL_FILENAME,
   ThorEngine,
   updateDevice,
   type DevicePreference,
   type EngineSnapshot,
 } from '../src/core';
 import { commands } from '../src/main/commands';
+import { parseBackup, serializeBackup } from '../src/core/settings-backup';
 import { createBridge } from '../src/preload/bridge';
 import { Companion } from '../src/renderer/Companion';
 import { Preferences } from '../src/renderer/Preferences';
@@ -298,13 +301,13 @@ describe('selecting a device’s own preset', () => {
   });
 
   it('never changes the preset while a session starts, runs or is put back', async () => {
-    const { engine, api, usb, preset } = await pair();
+    const { engine, usb, preset } = await pair();
     const seen: string[] = [];
     const edits: Promise<unknown>[] = [];
     engine.onStateChange((s) => {
       if (seen.at(-1) !== s.state) {
         seen.push(s.state);
-        if (s.state !== 'Connecting') edits.push(api.updateDevice(A, { preset: 'maximum-99m' }));
+        if (s.state !== 'Connecting') edits.push(engine.updateDevice(A, { preset: 'maximum-99m' }));
       }
       if (s.state === 'Docking' || s.state === 'CleaningUp') expect(s.launch?.preset).toBe('balanced');
       if (s.state === 'ActiveSession') expect(s.session.preset).toBe('balanced');
@@ -391,18 +394,164 @@ describe('device preferences in the report', () => {
 });
 
 describe('the window mode and screen-off choice during a session', () => {
+  it('applies a restored device profile even if only its name matches the current settings', async () => {
+    const { engine, api, usb, runner } = await launch([]);
+    await api.updateSettings({ display: { windowMode: 'windowed' } });
+    const desk = await api.saveProfile('Desk');
+    const profile = desk.profiles[0]!.id;
+    const file = updateDevice(desk, A, { preset: profile });
+    const backup = parseBackup(serializeBackup({
+      ...file, preset: profile,
+      display: { ...file.display, windowMode: 'fullscreen' },
+      stream: { ...file.stream, turnScreenOff: true },
+    }));
+    if ('error' in backup) throw Error(backup.error);
+    await engine.replaceSettings(backup.settings);
+    usb.attached = [A];
+    await engine.pollDevicesOnce();
+    await engine.startDock();
+    const args = runner.calls.filter((c) => c.kind === 'spawn').map((c) => c.args);
+    expect(args).toHaveLength(2);
+    expect(args.flat()).not.toContain('--turn-screen-off');
+    expect(args.flat()).not.toContain('--fullscreen');
+  });
+
+  it('rejects a queued device pick if its profile has just been deleted', async () => {
+    const { engine, api } = await launch([A, B]);
+    await api.updateDevice(B, { preset: 'balanced' });
+    const profile = (await api.saveProfile('Desk')).profiles[0]!.id;
+    const deleted = api.deleteProfile(profile);
+    await expect(api.updateDevice(B, { preset: profile })).rejects.toThrow(/Unknown preset/);
+    await deleted;
+    expect(engine.getSettings().devices[B]?.preset).toBe('balanced');
+  });
+
+  it.each([SETTINGS_FILENAME, SESSION_JOURNAL_FILENAME])('keeps malformed %s content out of copied diagnostics', async (file) => {
+    const fs = new InMemoryFileSystem();
+    fs.seedFile(`data/${file}`, '{"devices":{"THOR-X":oops}}');
+    const { api, copy } = await launch([], fs);
+    await api.copyDiagnostics();
+    expect(copy.mock.calls[0]![0]).not.toContain('THOR-X');
+  });
+
+  it('finishes a pending edit before Start takes the launch snapshot', async () => {
+    const { engine, api, fs, runner } = await launch([A]);
+    const release = holdNextWrite(fs);
+    const edit = api.updateSettings({
+      stream: { turnScreenOff: true }, display: { windowMode: 'windowed' },
+    });
+    await Promise.resolve();
+    const start = engine.startDock();
+    release();
+    await edit;
+    expect(await start).toMatchObject({
+      state: 'ActiveSession',
+      session: { stream: { turnScreenOff: true }, monitorAssignment: { fullscreen: false } },
+    });
+    const streams = runner.calls.filter((c) => c.kind === 'spawn');
+    expect(streams.map((c) => c.args.includes('--turn-screen-off'))).toEqual([true, false]);
+    expect(streams.flatMap((c) => c.args)).not.toContain('--fullscreen');
+  });
+
+  it('records the selected profile when Start follows Save Profile immediately', async () => {
+    const { api, engine, fs } = await launch([A]);
+    const release = holdNextWrite(fs);
+    const edit = api.saveProfile('Desk');
+    const start = engine.startDock();
+    release();
+    const { preset } = await edit;
+    expect(await start).toMatchObject({ session: { preset, presetLabel: 'Desk' } });
+  });
+
+  it('reports an incomplete emergency restore to the renderer until both streams close', async () => {
+    const { api, runner } = await launch([A]);
+    await api.startDock();
+    const top = runner.spawned[0]!;
+    top.ignoreSigterm = true;
+    runner.onExecOnce((c) => c.basename === 'tasklist', () => ({ exitCode: 1 }));
+    expect(await api.emergencyRestore()).toBe(false);
+    top.closeCleanly();
+    expect(await api.emergencyRestore()).toBe(true);
+  });
+
+  it('keeps launch targets through cleanup when another monitor is plugged in', async () => {
+    const { engine, api } = await launch([A]);
+    const monitors = await engine.getMonitors();
+    const extra = { ...monitors[0]!, id: '3', isPrimary: false };
+    const pairs = new Set<string>();
+    engine.onStateChange((snapshot) => {
+      if (snapshot.state !== 'CleaningUp' &&
+          !(snapshot.state === 'Docking' && snapshot.step === 'launching-top-screen')) return;
+      const layout = currentAssignment({
+        snapshot, monitors: [monitors[0]!, extra], settings: engine.getSettings(),
+      });
+      pairs.add(`${snapshot.state} ${layout.bottomMonitor.id}`);
+    });
+    await api.startDock();
+    await api.stopSession();
+    expect([...pairs]).toEqual(['Docking 2', 'CleaningUp 2']);
+  });
+
+  it('rejects locked renderer writes at arrival, including mixed patches and profile selection', async () => {
+    const { engine, api, fs } = await launch([A]);
+    const profile = (await api.saveProfile('Desk')).profiles[0]!.id;
+    const before = engine.getSettings();
+    const seen = new Set<string>();
+    const edits: Promise<unknown>[] = [];
+    engine.onStateChange(({ state }) => {
+      if (state === 'Connecting' || seen.has(state)) return;
+      seen.add(state);
+      for (const change of [
+        () => api.updateSettings({ stream: { turnScreenOff: true } }),
+        () => api.updateSettings({ display: { windowMode: 'fullscreen' } }),
+        () => api.updateSettings({ display: { windowMode: 'windowed' }, general: { theme: 'dark' } }),
+        () => api.applyPreset(profile),
+        () => api.applyPreset('balanced'),
+        () => api.updateDevice(A, { preset: profile }),
+        () => api.saveProfile('New'),
+        () => api.renameProfile(profile, 'Changed'),
+        () => api.deleteProfile(profile),
+      ]) {
+        edits.push(expect((async () => change())()).rejects.toThrow(/locked during a session/));
+      }
+    });
+    await engine.startDock();
+    await engine.stopSession();
+    expect([...seen]).toEqual(['Docking', 'ActiveSession', 'CleaningUp']);
+    await Promise.all(edits);
+    expect(engine.getSettings()).toBe(before);
+    expect(JSON.parse(await fs.readFile(FILE))).toEqual(before);
+  });
+
+  it('does not issue another wake command after asking the top stream to turn the panels off', async () => {
+    const { engine, api, runner } = await launch([A]);
+    await api.updateSettings({ stream: { turnScreenOff: true } });
+    await engine.startDock();
+    const top = runner.calls.findIndex((c) => c.args.includes('--turn-screen-off'));
+    expect(top).toBeGreaterThan(0);
+    expect(runner.calls.slice(0, top).some((c) => c.args.includes('224'))).toBe(true);
+    expect(runner.calls.slice(top).some((c) => c.args.includes('224'))).toBe(false);
+    await engine.stopSession();
+    expect(runner.calls.some((c) => c.args.includes('223'))).toBe(true);
+  });
+
   it('stay as they were at Start until cleanup ends, and an edit waits for the next dock', async () => {
     const { engine, api, runner } = await launch([A]);
     await api.updateSettings({ stream: { turnScreenOff: true }, display: { windowMode: 'windowed' } });
     const seen = new Set<string>();
+    const monitors = await engine.getMonitors();
+    const layouts = new Set<string>();
     engine.onStateChange((s) => {
+      const settings = engine.getSettings();
+      const layout = currentAssignment({ snapshot: s, monitors, settings });
+      layouts.add(`${s.state} ${layout.fullscreen}`);
       seen.add(`${s.state} ${currentPreset(engine.getSettings(), s).stream.turnScreenOff}`);
     });
     // The write lands while docking, before either stream has launched.
     runner.onExecOnce(
       (c) => c.args.includes('dumpsys'),
       async () => {
-        await api.updateSettings({ stream: { turnScreenOff: false }, display: { windowMode: 'auto' } });
+        await engine.updateSettings({ stream: { turnScreenOff: false }, display: { windowMode: 'auto' } });
         return {};
       },
     );
@@ -416,6 +565,9 @@ describe('the window mode and screen-off choice during a session', () => {
     expect(streams().flat()).not.toContain('--fullscreen');
 
     await engine.stopSession();
+    expect([...layouts]).toEqual([
+      'Docking false', 'ActiveSession false', 'CleaningUp false', 'Connecting true',
+    ]);
     expect([...seen]).toEqual([
       'Docking true',
       'ActiveSession true',

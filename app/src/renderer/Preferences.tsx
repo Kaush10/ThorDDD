@@ -146,6 +146,12 @@ const panes = [
 ] as const;
 export function Preferences({ ui }: { ui: UI }) {
   const locked = ui.board !== 'settings-general' && locksSettings(ui.snapshot.state);
+  const [failed, setFailed] = useState<UI['board'] | null>(null);
+  const update: UI['update'] = async (patch) => {
+    const saved = await ui.update(patch);
+    setFailed(saved ? null : ui.board);
+    return saved;
+  };
   return (
     <div className="grow row prefs">
       <nav className="column">
@@ -160,17 +166,25 @@ export function Preferences({ ui }: { ui: UI }) {
             {['Displays', 'Video & Audio', 'Profiles', 'Devices', 'General'][i]}
           </button>
         ))}
-        <p role="status">{settingsTiming(ui.board, ui.snapshot.state)}</p>
+        <p role="status">
+          {!locked && failed === ui.board
+            ? 'Could not save this change. Try again.'
+            : settingsTiming(ui.board, ui.snapshot.state)}
+        </p>
       </nav>
       <section
         className="column grow groups"
-        inert={locked && ui.board !== 'settings-profiles'}
+        inert={locked && ui.board === 'settings-devices'}
         aria-disabled={locked}
       >
-        {ui.board === 'settings' ? (
-          <Displays ui={ui} />
-        ) : ui.board === 'settings-video' ? (
-          <Video ui={ui} />
+        {ui.board === 'settings' || ui.board === 'settings-video' ? (
+          <fieldset disabled={locked} style={{ display: 'contents' }}>
+            {ui.board === 'settings' ? (
+              <Displays ui={{ ...ui, update }} />
+            ) : (
+              <Video ui={{ ...ui, update }} />
+            )}
+          </fieldset>
         ) : ui.board === 'settings-profiles' ? (
           <Profiles ui={ui} locked={locked} />
         ) : ui.board === 'settings-devices' ? (
@@ -184,18 +198,21 @@ export function Preferences({ ui }: { ui: UI }) {
 }
 
 function Displays({ ui }: { ui: UI }) {
-  const {
-    settings: { display: d },
-    update,
-    monitors,
-  } = ui;
+  const { update, monitors } = ui;
+  const { display: d } = currentPreset(ui.settings, ui.snapshot);
   const assignment = currentAssignment(ui);
   const { fullscreen } = assignment;
   const shared = assignment.topMonitor.id === assignment.bottomMonitor.id;
+  const missing = [assignment.topMonitor, assignment.bottomMonitor].some(
+    (target) => !monitors.some((m) => m.id === target.id),
+  );
   const locked = locksSettings(ui.snapshot.state);
   const move = (role: ScreenRole, target: WindowsMonitorInfo) =>
     update({ display: moveScreen(assignment, role, target) });
   const auto = 'Auto-detect';
+  const autoId = ui.snapshot.state === 'ActiveSession'
+    ? `Auto (${ui.snapshot.session.bottomDisplayId})`
+    : 'Auto';
   const described = describeArrangement(d, monitors);
   const choices = monitors.flatMap((a) =>
     monitors
@@ -223,22 +240,24 @@ function Displays({ ui }: { ui: UI }) {
       <div className="row between">
         <h2>Windows monitor layout</h2>
         <span>
-          {locked
-            ? 'In use by this session'
-            : monitors.length > 1
-              ? 'Drag a screen or use the arrow keys'
-              : fullscreen
-                ? 'One monitor. The bottom screen opens in front.'
-                : 'One monitor. Both screens open side by side.'}
+          {missing
+            ? monitors.length ? 'Monitor not connected' : 'No monitors connected'
+            : locked
+              ? 'In use by this session'
+              : monitors.length > 1
+                ? 'Drag a screen or use the arrow keys'
+                : fullscreen
+                  ? 'One monitor. The bottom screen opens in front.'
+                  : 'One monitor. Both screens open side by side.'}
         </span>
       </div>
       <Surface>
         {/* A drag belongs to the unlocked desktop geometry it started on. */}
         <MonitorCanvas
-          key={JSON.stringify([locked, monitors])}
+          key={JSON.stringify([locked, monitors, d.windowMode])}
           monitors={monitors}
           assignment={assignment}
-          onMove={move}
+          onMove={locked ? undefined : move}
         />
         <PrefRow
           style={{ height: 40 }}
@@ -279,11 +298,13 @@ function Displays({ ui }: { ui: UI }) {
           label="Window mode"
           divider
           subtitle={
-            fullscreen
-              ? shared
-                ? 'Both fill one monitor. Press Alt+Tab to switch.'
-                : 'Each screen fills its monitor'
-              : 'Each screen opens in a window you can move'
+            missing
+              ? 'Connect the missing monitor to see both screens.'
+              : fullscreen
+                ? shared
+                  ? 'Both fill one monitor. Press Alt+Tab to switch.'
+                  : 'Each screen fills its monitor'
+                : 'Each screen opens in a window you can move'
           }
           trailing={
             <Segmented
@@ -321,14 +342,12 @@ function Displays({ ui }: { ui: UI }) {
             <ValueControl
               name="Secondary display ID"
               width={120}
-              label={
-                d.bottomDisplayIdMode === 'auto' ? 'Auto (4)' : String(d.bottomDisplayIdOverride)
-              }
-              options={['Auto (4)', ...Array.from({ length: 64 }, (_, i) => String(i + 1))]}
+              label={d.bottomDisplayIdMode === 'auto' ? autoId : String(d.bottomDisplayIdOverride)}
+              options={[autoId, ...Array.from({ length: 64 }, (_, i) => String(i + 1))]}
               onChange={(v) =>
                 update({
                   display:
-                    v === 'Auto (4)'
+                    v === autoId
                       ? { bottomDisplayIdMode: 'auto' }
                       : { bottomDisplayIdMode: 'manual', bottomDisplayIdOverride: Number(v) },
                 })
@@ -480,11 +499,11 @@ const describePlacement = (arrangement: Arrangement, monitors: readonly WindowsM
 
 function Profiles({ ui, locked }: { ui: UI; locked: boolean }) {
   const {
-    settings: { display, profiles },
+    settings: { profiles },
     monitors,
     profile,
   } = ui;
-  const { preset, stream } = currentPreset(ui.settings, ui.snapshot);
+  const { preset, stream, display } = currentPreset(ui.settings, ui.snapshot);
   const [draft, setDraft] = useState('');
   const name = parseProfileName(draft);
   const replaced = name && findProfileByName(profiles, name);

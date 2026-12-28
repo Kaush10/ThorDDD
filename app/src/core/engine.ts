@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
 import { AdbClient, AdbDeviceDisconnectedError, AdbServerError, selectPreferredDevice } from './adb-client';
 import type { CommandRunner } from './command-runner';
 import { NodeCommandRunner } from './command-runner';
@@ -10,10 +11,12 @@ import { resolveMonitorLayout } from './monitor-layout';
 import type { Clock, FileSystemPort, WindowsDisplayProvider } from './ports';
 import { NodeFileSystemPort, SleepAbortedError, SystemClock } from './ports';
 import {
+  applyPresetToSettings,
   currentPreset,
   deleteProfile,
   duplicatePreset,
   devicePreset,
+  isKnownPreset,
   renameProfile,
   saveProfile,
   updateDevice,
@@ -28,6 +31,7 @@ import { shortcutWarning } from './shortcut';
 import {
   createCoreError,
   InvalidTransitionError,
+  blocksDocking,
   locksSettings,
   type StateMachineEvent,
   transitionSnapshot,
@@ -103,7 +107,6 @@ interface ActiveRuntimeSession {
   startedAtMs: number;
   launch: SessionPreset;
   device: DeviceInfo;
-  bottomDisplayId: number;
   topProc: SupervisedScrcpyProcess | null;
   bottomProc: SupervisedScrcpyProcess | null;
   virtualDesktopName?: string;
@@ -141,7 +144,6 @@ export class ThorEngine {
 
   /** The ready device whose own preset was already selected, so a later manual choice stands. */
   private presetSerial: string | null = null;
-  private presetSwitch: Promise<void> | null = null;
 
   private runtimeSession: ActiveRuntimeSession | null = null;
   private activeDockControl: { abortController: AbortController; deferCleanup: boolean } | null =
@@ -158,7 +160,7 @@ export class ThorEngine {
   /** Unplanned session ends for one device since its last deliberate stop. */
   private drops: { serial: string; count: number } | null = null;
   private readonly seenSerials = new Set<string>();
-  private settingsWrites: Promise<unknown> = Promise.resolve();
+  private settingsWrites: Promise<void> | null = null;
 
   private readonly stateListeners = new Set<SnapshotListener>();
   private readonly settingsListeners = new Set<SettingsListener>();
@@ -271,7 +273,9 @@ export class ThorEngine {
     if (snapshot.state !== 'Connecting' || snapshot.device.serial === this.presetSerial) return;
     const { serial } = snapshot.device;
     this.presetSerial = serial;
-    this.trackPresetSwitch(this.changeSettings((current) => this.saveReadyPreset(current, serial)));
+    void this.changeSettings((current) => this.saveReadyPreset(current, serial)).catch((err) => {
+      this.logger.warn('settings', `Could not switch settings: ${String(err)}`);
+    });
   }
 
   private isReady(serial: string): boolean {
@@ -280,28 +284,16 @@ export class ThorEngine {
 
   private async saveReadyPreset(settings: ThorSettings, serial: string): Promise<ThorSettings> {
     const preset = devicePreset(settings, serial);
-    if (this.isReady(serial) && preset && preset !== settings.preset) {
-      const applied = await this.settingsStore.applyPreset(settings, preset);
+    if (this.isReady(serial) && preset) {
+      const next = applyPresetToSettings(settings, preset);
+      if (isDeepStrictEqual(next, this.settings)) return this.settings;
+      const applied = await this.settingsStore.save(next);
       if (this.isReady(serial)) return applied;
       // The pick changed during the write. Keep the device edit, but restore the prior
       // launch settings before a fallback can inherit the wrong stream or arrangement.
       return this.settingsStore.save(settings);
     }
     return settings === this.settings ? settings : this.settingsStore.save(settings);
-  }
-
-  private trackPresetSwitch(write: Promise<ThorSettings>): void {
-    const run: Promise<void> = write
-      .then(
-        () => undefined,
-        (err) => {
-          this.logger.warn('settings', `Could not switch settings: ${String(err)}`);
-        },
-      )
-      .finally(() => {
-        if (this.presetSwitch === run) this.presetSwitch = null;
-      });
-    this.presetSwitch = run;
   }
 
   private wireToolServices(report: ToolHealthReport): void {
@@ -588,7 +580,7 @@ export class ThorEngine {
     }
 
     this.commitSelection(preferred, devices);
-    await this.presetSwitch;
+    await this.settingsWrites;
     if (preferred.status === 'device' && !this.isShutdown && this.snapshot.state === 'Connecting') {
       // A deferred Android restore targets the journaled device, whichever device is selected.
       if (restoreTarget) {
@@ -599,9 +591,7 @@ export class ThorEngine {
       if (
         this.settings.general.autoDockOnConnect &&
         preferred.serial === this.selectedSerial &&
-        !this.pendingRecovery?.pendingAndroidRestore &&
-        !this.pendingRecovery?.scrcpyPids.top &&
-        !this.pendingRecovery?.scrcpyPids.bottom &&
+        !blocksDocking(this.pendingRecovery) &&
         !this.activeDockPromise &&
         !this.autoDockHolds.has(preferred.serial)
       ) {
@@ -686,14 +676,14 @@ export class ThorEngine {
     this.selectedSerial = serial;
     this.autoDockHolds.add(serial);
     this.commitSelection(match, devices);
-    await this.presetSwitch;
+    await this.settingsWrites;
     return this.snapshot;
   }
 
   async startDock(): Promise<EngineSnapshot> {
-    while (this.presetSwitch && this.snapshot.state === 'Connecting') {
+    while (this.settingsWrites && this.snapshot.state === 'Connecting') {
       const { serial } = this.snapshot.device;
-      await this.presetSwitch;
+      await this.settingsWrites;
       if (!this.isReady(serial)) return this.snapshot;
     }
     if (
@@ -756,7 +746,7 @@ export class ThorEngine {
     // Both screens and the session record use the settings from this moment, whatever is saved later.
     const { settings } = this;
     const launch = currentPreset(settings);
-    this.commit({ type: 'START_DOCK', launch, step: 'writing-journal', progressPct: 5 });
+    this.commit({ type: 'START_DOCK', launch, step: 'discovering-display', progressPct: 5 });
     const serial = device.serial;
     this.selectedSerial = serial;
     const sessionId = crypto.randomUUID();
@@ -766,17 +756,11 @@ export class ThorEngine {
       : undefined;
     const useDesktop =
       settings.stream.useVirtualDesktop && toolHealth.virtualDesktopAvailable && !deferredDesktop;
-    let bottomDisplayId =
-      settings.display.bottomDisplayIdMode === 'manual'
-        ? settings.display.bottomDisplayIdOverride
-        : 4;
-
     const runtime: ActiveRuntimeSession = {
       sessionId,
       startedAtMs: this.clock.now(),
       launch,
       device,
-      bottomDisplayId,
       topProc: null,
       bottomProc: null,
       journal: null,
@@ -791,7 +775,13 @@ export class ThorEngine {
 
     try {
       ensureNotAborted();
-      // Step 1: Query original stay_on (read-only) and flush dirty journal BEFORE any mutation (Invariant #4)
+      // Step 1: Discover the reset target before journaling it or touching any display.
+      const { id: bottomDisplayId } = await displayDiscovery.discoverBottomDisplay(
+        serial, settings, signal,
+      );
+      ensureNotAborted();
+
+      // Step 2: Record the original power setting and target before any mutation.
       this.commit({ type: 'DOCK_STEP_PROGRESS', step: 'writing-journal', progressPct: 10 });
       const originalStayOnValue = await adb.getStayOnWhilePluggedIn(serial, signal);
       ensureNotAborted();
@@ -809,12 +799,12 @@ export class ThorEngine {
       await this.history.begin(this.sessionRecord(runtime));
       ensureNotAborted();
 
-      // Step 2: Pre-flight reset
+      // Step 3: Pre-flight reset
       this.commit({ type: 'DOCK_STEP_PROGRESS', step: 'resetting-preflight', progressPct: 20 });
       await adb.preflightReset(serial, bottomDisplayId, signal);
       ensureNotAborted();
 
-      // Step 3: Wake clamshell & dismiss keyguard
+      // Step 4: Wake clamshell & dismiss keyguard
       this.commit({ type: 'DOCK_STEP_PROGRESS', step: 'waking-device', progressPct: 35 });
       const wakeResult = await adb.wakeAndDismissKeyguard(serial, {
         settleMs: this.timings.wakeSettleMs,
@@ -827,17 +817,6 @@ export class ThorEngine {
           { details: wakeResult.errorMessage },
         );
         return await this.runCleanup({ reason: 'dock-rollback', postCleanupError: err });
-      }
-
-      // Step 4: Discover secondary Android Display ID
-      this.commit({ type: 'DOCK_STEP_PROGRESS', step: 'discovering-display', progressPct: 45 });
-      const discovered = await displayDiscovery.discoverBottomDisplay(serial, settings, signal);
-      ensureNotAborted();
-      if (discovered.id !== bottomDisplayId) {
-        bottomDisplayId = discovered.id;
-        runtime.bottomDisplayId = bottomDisplayId;
-        runtime.journal = await this.journalStore.writeAtomic({ ...runtime.journal, bottomDisplayId });
-        ensureNotAborted();
       }
 
       // Step 5: Apply secondary display overrides with retry loop
@@ -916,14 +895,14 @@ export class ThorEngine {
       const { topArgs, bottomArgs } = buildDualScrcpyArgs({
         serial,
         bottomDisplayId,
-        topWindowOrigin: monitorAssignment.topWindowOrigin,
-        bottomWindowOrigin: monitorAssignment.bottomWindowOrigin,
-        fullscreen: monitorAssignment.fullscreen,
+        ...monitorAssignment,
         settings,
       });
 
       // Step 7: Launch Top screen (Display 0) + 1000ms stagger
-      this.commit({ type: 'DOCK_STEP_PROGRESS', step: 'launching-top-screen', progressPct: 75 });
+      this.commit({
+        type: 'DOCK_STEP_PROGRESS', step: 'launching-top-screen', progressPct: 75, monitorAssignment,
+      });
       const topProc = scrcpySupervisor.spawnScreen('top', topArgs);
       runtime.topProc = topProc;
       if (topProc.pid > 0) {
@@ -976,10 +955,12 @@ export class ThorEngine {
         return await this.runCleanup({ reason: 'dock-rollback', postCleanupError: err });
       }
 
-      // Step 9: Refresh controller input routing
-      this.commit({ type: 'DOCK_STEP_PROGRESS', step: 'refreshing-input', progressPct: 96 });
-      await adb.refreshInput(serial, signal);
-      ensureNotAborted();
+      // The input refresh sends KEYCODE_WAKEUP, which conflicts with --turn-screen-off.
+      if (!settings.stream.turnScreenOff) {
+        this.commit({ type: 'DOCK_STEP_PROGRESS', step: 'refreshing-input', progressPct: 96 });
+        await adb.refreshInput(serial, signal);
+        ensureNotAborted();
+      }
 
       if (!topProc.alive || !bottomProc.alive) {
         const err = createCoreError('SCRCPY_LAUNCH_FAILED', {
@@ -999,8 +980,8 @@ export class ThorEngine {
         topAlive: topProc.alive,
         bottomAlive: bottomProc.alive,
         virtualDesktopActive: Boolean(runtime.virtualDesktopName),
-        monitorAssignment,
         ...launch,
+        monitorAssignment,
         health: {
           top: { warnings: 0, errors: 0 },
           bottom: { warnings: 0, errors: 0 },
@@ -1249,13 +1230,6 @@ export class ThorEngine {
     const runtime = this.runtimeSession;
     let journal = runtime?.journal ?? this.pendingRecovery;
 
-    const bottomDisplayId =
-      runtime?.bottomDisplayId ??
-      (journal?.pendingAndroidRestore ? journal.bottomDisplayId : undefined) ??
-      (this.settings.display.bottomDisplayIdMode === 'manual'
-        ? this.settings.display.bottomDisplayIdOverride
-        : 4);
-
     this.commit({ type: 'CLEANUP_STEP_PROGRESS', step: 'Closing scrcpy windows…' });
     const scrcpyPids = await this.closeStreams(journal, runtime);
     if (journal) journal = await this.journalStore.writeProgress({ ...journal, scrcpyPids });
@@ -1279,33 +1253,40 @@ export class ThorEngine {
     let androidDeviceUnreachable = false;
 
     const restoreAndroid = async (adb: AdbClient, serial: string) => {
-      if (emergency && !journal) {
-        // A standalone restore can also lose USB between size, density and power.
-        journal = await this.journalStore.markDirty({
-          sessionId: crypto.randomUUID(),
-          deviceSerial: serial,
-          bottomDisplayId,
-          originalStayOnValue: 0,
-          appliedOverrides: displayOverrides(this.settings.display),
-          virtualDesktopEnabled: false,
-        }).catch((err) => {
-          this.logger.error('journal', `Could not record emergency restore: ${String(err)}`);
-          return null;
-        });
+      if (emergency && !journal?.pendingAndroidRestore) {
+        // A standalone reset can also lose USB. Record its target before the first mutation.
+        try {
+          if (!this.displayDiscovery) return;
+          const bottomDisplayId =
+            runtime?.journal?.bottomDisplayId ??
+            (await this.displayDiscovery.discoverBottomDisplay(serial, this.settings)).id;
+          journal = journal
+            ? await this.journalStore.writeAtomic({
+                ...journal,
+                deviceSerial: serial,
+                bottomDisplayId,
+                dirty: true,
+                pendingAndroidRestore: true,
+                originalStayOnValue: 0,
+              })
+            : await this.journalStore.markDirty({
+                sessionId: crypto.randomUUID(),
+                deviceSerial: serial,
+                bottomDisplayId,
+                originalStayOnValue: 0,
+                appliedOverrides: displayOverrides(this.settings.display),
+                virtualDesktopEnabled: false,
+              });
+        } catch (err) {
+          this.logger.error('journal', `Could not prepare emergency restore: ${String(err)}`);
+          return;
+        }
       }
-      const restoreStayOn = emergency
-        ? 0
-        : (journal?.originalStayOnValue ?? 0);
-      if (journal && emergency && (journal.originalStayOnValue !== 0 || !journal.pendingAndroidRestore)) {
-        journal = await this.journalStore.writeProgress({
-          ...journal,
-          deviceSerial: serial,
-          bottomDisplayId,
-          dirty: true,
-          pendingAndroidRestore: true,
-          originalStayOnValue: 0,
-        });
+      if (!journal) return;
+      if (emergency && journal.originalStayOnValue !== 0) {
+        journal = await this.journalStore.writeProgress({ ...journal, originalStayOnValue: 0 });
       }
+      const { bottomDisplayId, originalStayOnValue: restoreStayOn } = journal;
       const restoreRes = await adb.restoreDeviceDefaults(serial, bottomDisplayId, restoreStayOn);
       androidRestoreSucceeded = restoreRes.allCriticalSucceeded;
       androidDeviceUnreachable = restoreRes.deviceUnreachable;
@@ -1324,7 +1305,7 @@ export class ThorEngine {
       }
 
       // Invariant #6: Only clear pendingAndroidRestore when ALL 3 restore commands exit 0!
-      if (journal && androidRestoreSucceeded) {
+      if (androidRestoreSucceeded) {
         journal = await this.journalStore.writeProgress({
           ...journal,
           pendingAndroidRestore: false,
@@ -1388,7 +1369,7 @@ export class ThorEngine {
           'USB disconnected during session. Reconnect your Ayn Thor to reset its lower display.',
         timestamp: this.clock.isoNow(),
       };
-    } else {
+    } else if (!journal?.dirty) {
       if (!emergency && options.reason === 'crash-recovery' && androidRestoreSucceeded) {
         this.lastRecoveryNotice = {
           kind: 'restored-after-crash',
@@ -1512,15 +1493,13 @@ export class ThorEngine {
   }
 
   async duplicatePreset(id: PresetId): Promise<ThorSettings> {
-    const write = this.changeSettings((current) => {
+    return this.changeSettings((current) => {
       if (locksSettings(this.snapshot.state)) throw Error('Settings are locked during a session');
       const next = duplicatePreset(current, id, `profile:${crypto.randomUUID()}`);
       return this.settingsStore.save(next).catch(() => {
         throw Error('STORAGE_FAILED');
       });
     });
-    this.trackPresetSwitch(write);
-    return write;
   }
 
   async renameProfile(id: ProfileId, name: string): Promise<ThorSettings> {
@@ -1539,23 +1518,22 @@ export class ThorEngine {
     }
     const selecting = patch.preset !== undefined && this.isReady(serial);
     const deferred = !selecting && patch.preset !== undefined && serial === this.presetSerial;
-    const write = this.changeSettings((current) => {
+    await this.changeSettings((current) => {
+      if (patch.preset && !isKnownPreset(patch.preset, current.profiles)) throw Error('Unknown preset');
       const next = updateDevice(current, serial, patch);
       return selecting ? this.saveReadyPreset(next, serial) : this.settingsStore.save(next);
     });
-    if (selecting) this.trackPresetSwitch(write);
-    await write;
     if (deferred && serial === this.presetSerial) {
       this.presetSerial = null;
       this.followReadyDevice();
-      await this.presetSwitch;
+      await this.settingsWrites;
     }
     return this.settings;
   }
 
   /** Restores a backup or the defaults. Start waits for it, so it never lands during a session. */
   async replaceSettings(next: BackupSettings, expected?: ThorSettings): Promise<ThorSettings> {
-    const write = this.changeSettings(async (current) => {
+    return this.changeSettings(async (current) => {
       if (locksSettings(this.snapshot.state)) throw Error('Settings are locked during a session');
       if (expected && current !== expected) throw Error('Settings changed since import');
       try {
@@ -1564,8 +1542,6 @@ export class ThorEngine {
         throw Error('STORAGE_FAILED');
       }
     });
-    this.trackPresetSwitch(write);
-    return write;
   }
 
   /** Every settings write runs here in turn, so the window and the tray never lose each other's edit. */
@@ -1575,14 +1551,20 @@ export class ThorEngine {
     if (this.isShutdown || this.storageBlocked || this.snapshot.state === 'CheckingTools') {
       return Promise.reject(Error('Settings unavailable'));
     }
-    const run = this.settingsWrites.then(async () => {
+    const run = (this.settingsWrites ?? Promise.resolve()).then(async () => {
       const next = await write(this.settings);
       if (next === this.settings) return next;
       this.settings = next;
       for (const listener of this.settingsListeners) listener(next);
       return next;
     });
-    this.settingsWrites = run.catch(() => undefined);
+    // Start waits for the tail, including edits queued by a settings listener. A failed
+    // write still rejects its caller, but leaves the prior settings available to Start.
+    const settled = () => {
+      if (this.settingsWrites === tail) this.settingsWrites = null;
+    };
+    const tail = run.then(settled, settled);
+    this.settingsWrites = tail;
     return run;
   }
 

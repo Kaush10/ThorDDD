@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
+  checkReadiness,
   FakeClock,
   FakeCommandRunner,
   FakeDisplayProvider,
@@ -19,7 +20,7 @@ const resets = [
   'shell settings put global stay_on_while_plugged_in 0',
 ];
 
-function setup() {
+function setup(displays = 'DisplayInfo{"Lower", displayId 4, type INTERNAL}') {
   const fs = new InMemoryFileSystem();
   fs.seedValidToolBinDir('bin');
   const storage = { fs, dataDir: 'data' };
@@ -37,7 +38,7 @@ function setup() {
   runner.onExec(
     (c) => c.args.includes('dumpsys'),
     () => ({
-      stdout: 'DisplayInfo{"Lower", displayId 4, type INTERNAL}',
+      stdout: displays,
     }),
   );
   const launch = () =>
@@ -96,7 +97,7 @@ describe('device and process boundaries', () => {
     });
     await engine.startDock();
     await Promise.all(requests);
-    expect(android().slice(0, 3)).toEqual(resets);
+    expect(android().slice(0, 4)).toEqual(['shell dumpsys display', ...resets]);
     expect(runner.spawned).toHaveLength(0);
     expect(engine.getSnapshot().state).toBe('WaitingForDevice');
   });
@@ -279,6 +280,46 @@ describe('device and process boundaries', () => {
 });
 
 describe('persistent recovery', () => {
+  it.each(['dock', 'emergency'])('resets only the discovered lower display during %s', async (action) => {
+    const { ready, engine, android } = setup([
+      'DisplayInfo{"External", displayId 4, type EXTERNAL}',
+      'DisplayInfo{"Lower", displayId 7, type INTERNAL}',
+    ].join('\n'));
+    await ready();
+    if (action === 'dock') {
+      expect(await engine.startDock()).toMatchObject({ session: { bottomDisplayId: 7 } });
+      await engine.stopSession();
+    } else {
+      await engine.emergencyRestore();
+    }
+    const changes = android().filter((cmd) => cmd.includes(' -d '));
+    expect(changes).toContain('shell wm density reset -d 7');
+    expect(changes.every((cmd) => cmd.endsWith(' -d 7'))).toBe(true);
+  });
+
+  it('does not report successful recovery with an unconfirmed stream', async () => {
+    const { ready, engine, runner } = setup();
+    await ready();
+    await engine.startDock();
+    const top = runner.spawned[0]!;
+    top.ignoreSigterm = true;
+    runner.onExec((c) => c.basename === 'tasklist', () => ({ exitCode: 1 }));
+    const snapshot = await engine.emergencyRestore();
+    expect(top.alive).toBe(true);
+    expect(engine.getLastRecoveryNotice()?.kind).not.toBe('emergency-restored');
+    const checks = checkReadiness({ snapshot, settings: engine.getSettings(), monitors: [] });
+    expect(checks).toContainEqual(expect.objectContaining({ level: 'blocked', status: 'Cleanup pending' }));
+  });
+
+  it('requires a durable record before a standalone emergency restore', async () => {
+    const { ready, engine, android, fs } = setup();
+    await ready();
+    vi.spyOn(fs, 'writeFileAtomic').mockRejectedValueOnce(Error('disk full'));
+    await engine.emergencyRestore();
+    expect(android().filter((cmd) => cmd.includes(' reset '))).toEqual([]);
+    expect(engine.getLastRecoveryNotice()?.kind).not.toBe('emergency-restored');
+  });
+
   it('retries a standalone emergency restore interrupted between resets', async () => {
     const { ready, engine, runner, journal, android } = setup();
     await ready();
@@ -299,7 +340,7 @@ describe('persistent recovery', () => {
     await ready();
     vi.spyOn(fs, 'writeFileAtomic').mockRejectedValueOnce(Error('disk full'));
     expect((await engine.startDock()).state).toBe('Error');
-    expect(android()).toEqual(['shell settings get global stay_on_while_plugged_in']);
+    expect(android()).toEqual(['shell dumpsys display', 'shell settings get global stay_on_while_plugged_in']);
   });
 
   it('keeps valid settings and dirty journal files in place across read errors and BOMs', async () => {

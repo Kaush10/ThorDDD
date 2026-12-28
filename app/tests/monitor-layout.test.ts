@@ -359,6 +359,62 @@ describe('the window mode', () => {
   const halves = [{ x: 40, y: 40 }, { x: 2816, y: 40 }];
   const fixed = { useManualCoordinates: true, manualBottomWindowY: 1440 };
 
+  it('ignores a one-pixel seam with a side monitor when choosing the one below', () => {
+    const side = monitor('side', 2559, 300);
+    expect(resolveMonitorLayout([main, side, below], settingsFor('auto')).bottomMonitor.id).toBe('below');
+  });
+
+  it('keeps an offset ultrawide above a portrait primary in both modes', () => {
+    const portrait = monitor('portrait', 0, 0, 1080, 1920);
+    const above = monitor('above', 0, -1440, 5120, 1440);
+    for (const mode of ['auto', 'windowed'] as const) {
+      const pair = resolveMonitorLayout([portrait, above], settingsFor(mode));
+      expect([pair.topMonitor.id, pair.bottomMonitor.id]).toEqual(['above', 'portrait']);
+    }
+  });
+
+  it('uses the monitor at the fixed position, independent of enumeration order', () => {
+    for (const mode of ['auto', 'fullscreen', 'windowed'] as const) {
+      const pair = resolveMonitorLayout([main, left, below], settingsFor(mode, fixed));
+      expect(pair.bottomMonitor.id).toBe('below');
+      expect(pair.bottomWindowOrigin.y).toBe(mode === 'windowed' ? 1504 : 1440);
+    }
+  });
+
+  it('treats duplicate display IDs as one monitor even when there are only two entries', () => {
+    const pair = resolveMonitorLayout([main, { ...below, id: main.id }], settingsFor('auto'));
+    expect(pair.mode).toBe('single-windowed');
+    expect(pair.topMonitor).toBe(pair.bottomMonitor);
+  });
+
+  it.each([
+    ['auto', [main], {}],
+    ['windowed', [wide], {}],
+    ['windowed', [main, left], { mappingMode: 'manual', topMonitorId: 'left', bottomMonitorId: 'left' }],
+    ['windowed', [main, { ...monitor('portrait', -1080, -240, 1080, 1920), scaleFactor: 1.5 }], {}],
+  ] as const)('bounds both %s windows in physical pixels on %j', (mode, monitors, display) => {
+    const settings = settingsFor(mode, display);
+    const layout = resolveMonitorLayout(monitors, settings);
+    const { topArgs, bottomArgs } = buildDualScrcpyArgs({
+      ...layout, settings, serial: 'THOR', bottomDisplayId: 4,
+    });
+    const edges = (args: string[], { physicalBounds: b }: WindowsMonitorInfo) => {
+      const value = (key: string) => Number(args.find((a) => a.startsWith('--window-' + key + '='))?.split('=')[1]);
+      const [x, y] = [value('x'), value('y')];
+      const [width, height] = [value('width'), value('height')];
+      expect(width).toBeGreaterThan(0);
+      expect(height).toBeGreaterThan(0);
+      expect(x).toBeGreaterThanOrEqual(b.x);
+      expect(y).toBeGreaterThanOrEqual(b.y);
+      expect(x + width).toBeLessThanOrEqual(b.x + b.width);
+      expect(y + height).toBeLessThanOrEqual(b.y + b.height);
+      return { left: x, right: x + width };
+    };
+    const top = edges(topArgs, layout.topMonitor);
+    const bottom = edges(bottomArgs, layout.bottomMonitor);
+    if (layout.topMonitor.id === layout.bottomMonitor.id) expect(top.right).toBeLessThan(bottom.left);
+  });
+
   it.each([
     ['auto', [main, below], ['dual-auto', true, ...stacked]],
     ['fullscreen', [main, below], ['dual-auto', true, ...stacked]],
@@ -384,7 +440,7 @@ describe('the window mode', () => {
     const exact = ['dual-manual', true, { x: 0, y: 0 }, { x: 0, y: 1440 }];
     expect(place([main, below], 'auto', fixed)).toEqual(exact);
     expect(place([main, below], 'fullscreen', fixed)).toEqual(exact);
-    expect(place([main, below], 'windowed', fixed)).toEqual(['dual-manual', false, ...stacked]);
+    expect(place([main, below], 'windowed', fixed)).toEqual(['dual-auto', false, ...stacked]);
     expect(place([wide], 'windowed', fixed)).toEqual(['single-windowed', false, ...halves]);
   });
 });

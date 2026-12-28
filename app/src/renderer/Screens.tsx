@@ -374,7 +374,9 @@ export function Diagnostics({ ui }: { ui: UI }) {
   const [reported, setReported] = useState('');
   const reportRequest = useRef(0);
   const [restored, setRestored] = useState<boolean | null>(null);
-  const displayId = snapshot.state === 'ActiveSession' ? snapshot.session.bottomDisplayId : 4;
+  const target = snapshot.state === 'ActiveSession'
+    ? `Display ${snapshot.session.bottomDisplayId}`
+    : 'the lower display';
   useEffect(() => {
     if (!reported) return;
     const id = setTimeout(() => setReported(''), 6000);
@@ -429,7 +431,7 @@ export function Diagnostics({ ui }: { ui: UI }) {
             <strong>Stuck resolution or screen won’t sleep?</strong>
             {restored === false
               ? 'ThorDDD couldn’t reset the display. Connect and unlock your Ayn Thor, then try again.'
-              : `Resets Display ${displayId} size and density, turns off stay-awake, and closes both streams.`}
+              : `Resets size and density on ${target}, turns off stay-awake, and closes both streams.`}
           </div>
           <div className="row" style={{ justifyContent: 'space-between' }}>
             <Button

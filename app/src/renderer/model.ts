@@ -55,7 +55,7 @@ export function describeArrangement(
   arrangement: Arrangement,
   monitors: readonly WindowsMonitorInfo[],
 ): string {
-  if (arrangement.useManualCoordinates) return 'Fixed window position';
+  if (arrangement.useManualCoordinates && arrangement.windowMode !== 'windowed') return 'Fixed window position';
   if (arrangement.mappingMode === 'auto') return 'Auto-detect';
   const position = (id: string | null) => monitors.findIndex((m) => m.id === id) + 1;
   const top = position(arrangement.topMonitorId);
@@ -553,8 +553,8 @@ export function fixture(
         topAlive: true,
         bottomAlive: true,
         virtualDesktopActive: true,
-        monitorAssignment: resolveMonitorLayout(monitors, settings),
         ...currentPreset(settings),
+        monitorAssignment: resolveMonitorLayout(monitors, settings),
         health: {
           top: { warnings: 0, errors: 0 },
           bottom: { warnings: 0, errors: 0 },
