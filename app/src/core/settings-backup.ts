@@ -26,7 +26,8 @@ export function backupSettings({
 
 export function serializeBackup(settings: ThorSettings): string {
   const file = { format: FORMAT, version: VERSION, settings: backupSettings(settings) };
-  return `${JSON.stringify(file, null, 2)}\n`;
+  const pretty = `${JSON.stringify(file, null, 2)}\n`;
+  return Buffer.byteLength(pretty) <= MAX_BACKUP_BYTES ? pretty : JSON.stringify(file);
 }
 
 /** The first value that settings.json would drop or change, or null when it would keep them all. */

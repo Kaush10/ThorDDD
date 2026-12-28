@@ -61,8 +61,8 @@ export type Commands = {
   copyDiagnostics: () => Promise<string>;
   /** Resolves to the saved file's name, or null when the user cancels. */
   exportDiagnostics: () => Promise<string | null>;
-  /** Resolves to the saved file's name, or null when the user cancels. */
-  exportSettings: () => Promise<string | null>;
+  /** The saved file's name, a size error, or null when the user cancels. */
+  exportSettings: () => Promise<string | { error: string } | null>;
   /** Asks for a backup and checks it. Nothing changes until `restoreSettings`. */
   importSettings: () => Promise<BackupPreview | { error: string } | null>;
   /** Applies the backup from the last `importSettings`, once. */

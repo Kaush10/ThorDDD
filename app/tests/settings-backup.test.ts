@@ -103,6 +103,9 @@ describe('backup file', () => {
     ['stream.videoCodec', (s) => (s.stream.videoCodec = 'av1')],
     ['display.bottomDisplayIdOverride', (s) => (s.display.bottomDisplayIdOverride = 0)],
     ['display', (s) => (s.display = [])],
+    ['general', (s) => (s.general = null)],
+    ['profiles.2', (s) => s.profiles.push(null)],
+    ['profiles.0', (s) => s.profiles.unshift(null)],
     ['general.theme', (s) => (s.general.theme = 'sepia')],
     ['general.globalStopShortcut', (s) => (s.general.globalStopShortcut = 'CommandOrControl+C')],
     ['general.telemetry', (s) => (s.general.telemetry = true)],
@@ -114,6 +117,22 @@ describe('backup file', () => {
     ['devices.-s', (s) => (s.devices['-s'] = { nickname: 'Flag', preset: null })],
   ])('names the value it refuses: %s', (path, edit) => {
     expect(errorOf(edited(({ settings }) => edit(settings)))).toContain(`“settings.${path}”`);
+  });
+
+  it('accepts prototype names only as device serials, never as settings fields', () => {
+    for (const key of ['__proto__', 'constructor', 'prototype']) {
+      const entry = { nickname: 'Travel', preset: null };
+      const text = edited(({ settings }) => {
+        settings.devices = { [key]: entry };
+      });
+      const result = parseBackup(text);
+      if ('error' in result) throw Error(result.error);
+      expect(Object.entries(result.settings.devices)).toEqual([[key, entry]]);
+      const invalid = edited(({ settings }) => {
+        settings.general = { [key]: entry };
+      });
+      expect(errorOf(invalid)).toContain(`settings.general.${key}`);
+    }
   });
 
   it('describes only what a restore would change', () => {
@@ -201,6 +220,62 @@ describe('restore and reset', () => {
     await expect(api.restoreSettings()).rejects.toThrow('No backup to restore');
   });
 
+  it('never restores a matching file or a preview superseded by a reset', async () => {
+    const { api, choose, engine } = await openApp();
+    await choose(serializeBackup(engine.getSettings()));
+    expect(await api.importSettings()).toMatchObject({ summary: '' });
+    await api.saveProfile('Desk');
+    await expect(api.restoreSettings()).rejects.toThrow('No backup to restore');
+    await choose(serializeBackup(personal()));
+    await api.importSettings();
+    await api.resetSettings();
+    await expect(api.restoreSettings()).rejects.toThrow('No backup to restore');
+  });
+
+  it('keeps an edit queued between preview and confirmation', async () => {
+    const { api, choose, store } = await openApp();
+    await choose(serializeBackup(personal()));
+    await api.importSettings();
+    const edit = api.saveProfile('Desk');
+    await expect(api.restoreSettings()).rejects.toThrow('Settings changed since import');
+    expect(await store.load()).toEqual(await edit);
+  });
+
+  it('blocks overlapping dialogs and replacements, then allows a retry', async () => {
+    const { api, chooseBackup, saveBackup, choose, fs } = await openApp();
+    let cancel = () => {};
+    saveBackup.mockImplementationOnce(() => new Promise((resolve) => (cancel = () => resolve(null))));
+    const saving = api.exportSettings();
+    const actions = [api.exportSettings, api.importSettings, api.resetSettings, api.restoreSettings];
+    for (const action of actions)
+      await expect(action()).rejects.toThrow('in progress');
+    expect(saveBackup).toHaveBeenCalledOnce();
+    expect(chooseBackup).not.toHaveBeenCalled();
+    cancel();
+    await saving;
+
+    await choose(serializeBackup(personal()));
+    const choosing = api.importSettings();
+    await expect(api.importSettings()).rejects.toThrow('in progress');
+    await choosing;
+    expect(chooseBackup).toHaveBeenCalledOnce();
+    vi.spyOn(fs, 'writeFileAtomic').mockRejectedValueOnce(Error('disk full'));
+    const restoring = api.restoreSettings();
+    await expect(api.resetSettings()).rejects.toThrow('in progress');
+    await expect(restoring).rejects.toThrow('STORAGE_FAILED');
+    await api.resetSettings();
+  });
+
+  it('keeps dialog and settings file paths out of errors and logs', async () => {
+    const { api, chooseBackup, engine, fs } = await openApp();
+    const denied = Error("Access denied: 'D:/Private Folder/settings.json'");
+    chooseBackup.mockRejectedValueOnce(denied);
+    await expect(api.importSettings()).rejects.toThrow(/^Could not open the backup dialog$/);
+    vi.spyOn(fs, 'writeFileAtomic').mockRejectedValueOnce(denied);
+    await expect(api.resetSettings()).rejects.toThrow(/^STORAGE_FAILED$/);
+    expect(JSON.stringify(engine.getLogs())).not.toContain('Private Folder');
+  });
+
   it('forgets an earlier backup when the next file is refused', async () => {
     const { engine, api, choose } = await openApp();
     await choose(serializeBackup(personal()));
@@ -217,13 +292,60 @@ describe('restore and reset', () => {
     expect(await api.importSettings()).toEqual({
       error: 'That file is too large to be a ThorDDD settings backup.',
     });
-    for (const path of [join(dir, 'gone.json'), dir]) {
+    const device = process.platform === 'win32' ? '\\\\.\\NUL' : '/dev/null';
+    for (const path of [join(dir, 'gone.json'), dir, device]) {
       chooseBackup.mockResolvedValueOnce(path);
       expect(await api.importSettings()).toEqual({
         error: 'Could not open that file. Try another one.',
       });
     }
     expect(await api.importSettings()).toBeNull();
+  });
+
+  it('counts bytes through the last byte and never silently replaces invalid UTF-8', async () => {
+    const { api, choose, chooseBackup } = await openApp();
+    const text = edited(({ settings }) => (settings.profiles[0].name = 'Café'));
+    const exact = text + ' '.repeat(MAX_BACKUP_BYTES - Buffer.byteLength(text));
+    await choose(exact);
+    expect(await api.importSettings()).toMatchObject({ file: 'chosen.json' });
+    await choose(exact + ' ');
+    expect(await api.importSettings()).toMatchObject({ error: expect.stringContaining('too large') });
+    const file = join(dir, 'damaged.json');
+    const bytes = Buffer.from(text);
+    bytes[bytes.indexOf('Café')] = 0xff;
+    await writeFile(file, bytes);
+    chooseBackup.mockResolvedValueOnce(file);
+    expect(await api.importSettings()).toEqual({ error: 'Could not open that file. Try another one.' });
+  });
+
+  it('compacts large exports and never saves a backup too large to import', async () => {
+    const { api, choose, saveBackup } = await openApp();
+    const importProfiles = async (length: number) => {
+      const text = edited(({ settings }) => {
+        settings.preset = 'balanced';
+        settings.devices = {};
+        settings.profiles = Array.from({ length }, (_, i) => ({
+          id: 'profile:' + i,
+          name: 'Desk ' + i,
+        }));
+      });
+      await choose(text);
+      await api.importSettings();
+      return api.restoreSettings();
+    };
+    const restored = await importProfiles(2200);
+    await api.exportSettings();
+    const text = saveBackup.mock.calls[0]![0];
+    expect(Buffer.byteLength(text)).toBeLessThanOrEqual(MAX_BACKUP_BYTES);
+    await choose(text);
+    expect(await api.importSettings()).toMatchObject({ summary: '' });
+    expect(restored.profiles).toHaveLength(2200);
+
+    await importProfiles(4000);
+    expect(await api.exportSettings()).toEqual({
+      error: 'These settings exceed the 1 MB backup limit.',
+    });
+    expect(saveBackup).toHaveBeenCalledOnce();
   });
 
   it('exports the current settings, and a failed write reports only its code', async () => {
@@ -271,6 +393,7 @@ describe('restore and reset', () => {
     expect(await api.exportSettings()).toBe('backup.json');
     await engine.stopSession();
     await Promise.all(refusals);
+    await expect(api.restoreSettings()).rejects.toThrow('No backup to restore');
     expect([...states]).toEqual(['Docking', 'ActiveSession', 'CleaningUp', 'Connecting']);
     expect(chooseBackup).toHaveBeenCalledTimes(1);
     expect(engine.getSettings()).toBe(before);
@@ -282,6 +405,7 @@ describe('restore and reset', () => {
     const file = await chooseBackup();
     chooseBackup.mockImplementationOnce(async () => {
       await engine.startDock();
+      await engine.stopSession();
       return file;
     });
     await expect(api.importSettings()).rejects.toThrow(/locked during a session/);

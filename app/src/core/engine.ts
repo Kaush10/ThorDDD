@@ -1541,10 +1541,15 @@ export class ThorEngine {
   }
 
   /** Restores a backup or the defaults. Start waits for it, so it never lands during a session. */
-  async replaceSettings(next: BackupSettings): Promise<ThorSettings> {
+  async replaceSettings(next: BackupSettings, expected?: ThorSettings): Promise<ThorSettings> {
     const write = this.changeSettings(async (current) => {
       if (locksSettings(this.snapshot.state)) throw Error('Settings are locked during a session');
-      return this.settingsStore.save({ ...current, ...backupSettings(next) });
+      if (expected && current !== expected) throw Error('Settings changed since import');
+      try {
+        return await this.settingsStore.save({ ...current, ...backupSettings(next) });
+      } catch {
+        throw Error('STORAGE_FAILED');
+      }
     });
     this.trackPresetSwitch(write);
     return write;
