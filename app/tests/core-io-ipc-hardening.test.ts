@@ -159,6 +159,30 @@ describe('Core I/O, Parsers, Journal, LogBuffer, IPC & Self-Test Hardening', () 
     expect(parseCurrentDesktopResult(result)).toEqual({ ok: true, index: 1 });
   });
 
+  it('recognizes a Windows failure exit even after a current desktop was printed', () => {
+    expect(parseCurrentDesktopResult({
+      exitCode: 0xffffffff, stdout: 'Current desktop: 2', stderr: '', timedOut: false,
+    }).ok).toBe(false);
+  });
+
+  it.each(['Switching to virtual desktop number', 'Switching to virtual desktop number 1'])(
+    'does not remove the desktop after an unconfirmed switch (%s)', async (stdout) => {
+      const runner = new FakeCommandRunner();
+      runner.onExec((c) => c.args[0]?.startsWith('/Switch:') ?? false, () => ({ stdout }));
+      const vd = new VirtualDesktopManager({ runner, tools: buildBundledToolPaths('bin') });
+      expect(await vd.restoreAndRemove({ originalIndex: 2 })).toMatchObject({ switched: false, removed: false });
+      expect(runner.calls.some((c) => c.args[0]?.startsWith('/Remove:'))).toBe(false);
+    },
+  );
+
+  it('keeps cleanup pending on a truncated removal response', async () => {
+    const runner = new FakeCommandRunner();
+    runner.onExec((c) => c.args[0] === '/Switch:2', () => ({ stdout: 'Switching to virtual desktop number 2' }));
+    runner.onExec((c) => c.args[0]?.startsWith('/Remove:') ?? false, () => ({ stdout: 'Removing virtual desktop number' }));
+    const vd = new VirtualDesktopManager({ runner, tools: buildBundledToolPaths('bin') });
+    expect(await vd.restoreAndRemove({ originalIndex: 2 })).toMatchObject({ switched: true, removed: false });
+  });
+
   it('rejects the same numeric exit when the desktop helper writes an error to stderr', async () => {
     const result = await new NodeCommandRunner().exec(process.execPath, [
       '-e',
@@ -173,7 +197,7 @@ describe('Core I/O, Parsers, Journal, LogBuffer, IPC & Self-Test Hardening', () 
     expect(
       parseCurrentDesktopResult({
         exitCode: 0,
-        stdout: "Current desktop: 'Error Triage' (desktop number 2)\n",
+        stdout: "Current desktop: 'Sam's Error Triage' (desktop number 2)\n",
         stderr: '',
         timedOut: false,
       }),
@@ -202,7 +226,7 @@ describe('Core I/O, Parsers, Journal, LogBuffer, IPC & Self-Test Hardening', () 
 
     runner.onExec(
       (c) => c.args[0] === '/GetCurrentDesktop',
-      () => ({ exitCode: 0, stdout: "Current desktop: 'Error Triage' (desktop number 2)\n" }),
+      () => ({ exitCode: 0, stdout: "Current desktop: 'Sam's Error Triage' (desktop number 2)\n" }),
     );
     runner.onExec(
       (c) => c.args[0] === '/New',
@@ -210,7 +234,9 @@ describe('Core I/O, Parsers, Journal, LogBuffer, IPC & Self-Test Hardening', () 
     );
     runner.onExec(
       (c) => Boolean(c.args[0]?.startsWith('/Switch:')),
-      () => ({ exitCode: 0, stdout: "Switched to desktop 'Error Triage' (desktop number 2)\n" }),
+      (c) => ({ stdout: c.args[0] === '/Switch:2'
+        ? "Switched to desktop 'Sam's Error Triage' (desktop number 2)\n"
+        : 'Switching to virtual desktop number 0\n' }),
     );
     runner.onExec(
       (c) => Boolean(c.args[0]?.startsWith('/Remove:')),
@@ -234,6 +260,7 @@ describe('Core I/O, Parsers, Journal, LogBuffer, IPC & Self-Test Hardening', () 
       desktopName: '  \u0000\r\n ',
     });
     expect(cleanup.switched).toBe(true);
+    expect(runner.calls.some((c) => c.args[0] === '/Switch:0')).toBe(false);
     expect(cleanup.removed).toBe(false);
     expect(cleanup.warnings).toHaveLength(1);
 

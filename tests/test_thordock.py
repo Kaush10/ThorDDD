@@ -165,7 +165,7 @@ class ThorDockTestBase(unittest.TestCase):
         return sb
 
     def build_env(self, sb: dict, extra_env: dict = None) -> dict:
-        env = os.environ.copy()
+        env = {k: v for k, v in os.environ.items() if not k.startswith("THORDOCK_")}
         env["TEMP"] = str(sb["root"])
         env["THORDOCK_MOCK_DIR"] = str(sb["mock_dir"])
         env["THORDOCK_FAST_TIMING"] = "1"
@@ -187,11 +187,9 @@ class ThorDockTestBase(unittest.TestCase):
         extra_env: dict = None,
     ) -> dict:
         env = self.build_env(sb, extra_env=extra_env)
-        # Use cmd /c call "..." so paths with &, (, ), and spaces work cleanly.
-        bat_str = str(sb["bat"])
-        cmd_line = f'cmd.exe /d /c call "{bat_str}"'
         proc = subprocess.Popen(
-            cmd_line,
+            ["cmd.exe", "/d", "/v:off", "/c", r".\ThorDock.bat"],
+            creationflags=subprocess.CREATE_NO_WINDOW,
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
@@ -407,10 +405,10 @@ class ThorDockReliabilityTests(ThorDockTestBase):
 
     def test_05_special_chars_in_install_path(self):
         sb = self.create_sandbox(
-            subdir_name="Thor & Dock (x64 Test)",
+            subdir_name="Thor & Dock (x64 Test) %VERSION%!",
             settings_text="BOTTOM_WIDTH=800\nBOTTOM_HEIGHT=1280\nBOTTOM_WIN_Y=1080\n",
         )
-        res = self.run_bat(sb, stdin_text="Q\n", timeout=15)
+        res = self.run_bat(sb, stdin_text="Q\n", timeout=15, extra_env={"VERSION": "1"})
 
         self.assertFalse(res["timed_out"], res["stdout"] + res["stderr"])
         self.assertEqual(res["returncode"], 0, f"Failed in special-char path!\nSTDOUT:\n{res['stdout']}\nSTDERR:\n{res['stderr']}")
@@ -428,18 +426,18 @@ class ThorDockReliabilityTests(ThorDockTestBase):
         self.assertNotEqual(res["returncode"], 0, "Expected non-zero exit code despite ERRORLEVEL=0 env!")
 
     def test_missing_parser_and_invalid_serial_do_not_fall_back_to_another_device(self):
-        for missing in (True, False):
-            with self.subTest(missing_parser=missing):
+        for serial in (None, "DEVICE_SERIAL=bad serial", "DEVICE_SERIAL=  ", "DEVICE_SERIAL: THOR"):
+            with self.subTest(serial=serial):
                 sb = self.create_sandbox(
-                    settings_text="DEVICE_SERIAL=bad serial\nBOTTOM_WIDTH=1\n" if not missing else "BOTTOM_WIDTH=1\n",
+                    settings_text=f"{serial or ''}\nBOTTOM_WIDTH=1\n",
                     scenario={"adb_devices": "PHONE:device"},
                 )
-                if missing:
+                if serial is None:
                     parser = sb["app_dir"] / "scripts" / "parse-config.ps1"
                     parser.rename(parser.with_suffix(".disabled"))
                 result = self.run_bat(sb, timeout=15)
                 self.assertFalse(result["timed_out"])
-                self.assertEqual(self.read_events(sb), [])
+                self.assertFalse(self.read_events(sb))
                 self.assertNotEqual(result["returncode"], 0)
 
     def test_invalid_wait_override_keeps_configured_timeout(self):
@@ -495,6 +493,15 @@ class ThorDockReliabilityTests(ThorDockTestBase):
         self.assertFalse(result["timed_out"])
         self.assertTrue(all(e["args"] == ["devices"] for e in self.read_events(sb)))
 
+    def test_ambiguous_listing_never_selects_the_other_device(self):
+        for serial in ("List", "bad serial"):
+            with self.subTest(serial=serial):
+                sb = self.create_sandbox(scenario={"adb_devices": f"{serial}:device,PHONE:device"})
+                result = self.run_bat(sb, extra_env={"THORDOCK_WAIT_TIMEOUT": "1"})
+                self.assertFalse(result["timed_out"])
+                self.assertNotEqual(result["returncode"], 0)
+                self.assertTrue(all(e["args"] == ["devices"] for e in self.read_events(sb)))
+
     def test_11_adb_multiple_devices_with_device_serial_and_mid_session_plug(self):
         # Part 1: Explicit DEVICE_SERIAL selects target when 2 devices present
         sb1 = self.create_sandbox(
@@ -542,6 +549,12 @@ class ThorDockReliabilityTests(ThorDockTestBase):
         self.assertEqual(adb_state.get("stay_on"), "0")
         self.assertEqual(self.read_vd_state(sb), {"active": 0, "desktops": ["Desktop 1"]})
         self.assertNoLiveScrcpy(sb)
+
+    def test_failed_wake_after_write_restores_stay_awake(self):
+        sb = self.create_sandbox(scenario={"fail_after_wake": "1"})
+        result = self.run_bat(sb)
+        self.assertNotEqual(result["returncode"], 0)
+        self.assertEqual(self.read_adb_state(sb).get("stay_on"), "0")
 
     def test_13_adb_disconnect_mid_setup_aborts_and_no_orphaned_vd(self):
         sb = self.create_sandbox(
@@ -596,6 +609,15 @@ class ThorDockReliabilityTests(ThorDockTestBase):
         self.assertTrue(any("--display-id=2" in a for a in scrcpy_args), scrcpy_args)
         self.assertEqual(self.read_adb_state(sb).get("display_2_size"), "reset")
         self.assertNoLiveScrcpy(sb)
+
+    def test_failed_desktop_query_does_not_switch_to_desktop_zero(self):
+        sb = self.create_sandbox(scenario={
+            "vd_initial_count": "2", "vd_initial_active": "1", "vd_fail_query": "1",
+        })
+        result = self.run_bat(sb)
+        self.assertEqual(self.read_vd_state(sb), {"active": 1, "desktops": ["Desktop 1", "Desktop 2"]})
+        self.assertNotEqual(result["returncode"], 0)
+        self.assertEqual(self.read_adb_state(sb).get("stay_on"), "0")
 
     def test_16_vd_creation_failure_rolls_back_without_removing_existing_desktop(self):
         sb = self.create_sandbox(
@@ -680,6 +702,11 @@ class ThorDockReliabilityTests(ThorDockTestBase):
             f"Failed to switch back to original Desktop 1 after VD /Remove failed (blocked by /Break?): {vd_state}",
         )
         self.assertNoLiveScrcpy(sb)
+        deadline = time.monotonic() + 5
+        while list(sb["root"].glob("thordock_state_*.done")) and time.monotonic() < deadline:
+            time.sleep(0.1)
+        self.assertFalse(list(sb["root"].glob("thordock_state_*.done")))
+        self.assertTrue(list(sb["root"].glob("thordock_state_*.cfg")))
 
     def test_watchdog_covers_interrupted_tools_and_a_persistent_shell(self):
         for step in ("wake", "desktop", "caller"):
@@ -829,14 +856,14 @@ class ThorDockReliabilityTests(ThorDockTestBase):
         self.assertIn("offline", res_ok["stdout"].lower())
         self.assertNoLiveScrcpy(sb_ok)
 
-        # Part 2: Device stays offline past WAIT_TIMEOUT -> times out cleanly with non-zero exit
+        # A second probe would find the device, but the wait budget is already spent.
         sb_to = self.create_sandbox(
             scenario={
                 "adb_devices": "THOR_001:offline",
-                "adb_offline_polls": "0",
+                "adb_offline_polls": "1",
             }
         )
-        res_to = self.run_bat(sb_to, stdin_text="", timeout=10, extra_env={"THORDOCK_WAIT_TIMEOUT": "1"})
+        res_to = self.run_bat(sb_to, timeout=15, extra_env={"THORDOCK_WAIT_TIMEOUT": "1"})
         self.assertFalse(res_to["timed_out"])
         self.assertNotEqual(res_to["returncode"], 0)
         self.assertIn("offline", (res_to["stdout"] + res_to["stderr"]).lower())
@@ -922,6 +949,36 @@ class ThorDockReliabilityTests(ThorDockTestBase):
             self.assertIn("--fullscreen", args, f"Subsequent flags swallowed by broken quoting: {args}")
         finally:
             _kill_pid_tree(launched_pid)
+
+    def test_watchdog_preserves_recovery_state_after_failed_removal(self):
+        sb = self.create_sandbox(scenario={"vd_initial_count": "2", "vd_fail_remove": "1"})
+        state = sb["root"] / "state.cfg"
+        state.write_text(
+            f"VD_PATH={sb['bin_dir'] / 'VirtualDesktop11-24H2.exe'}\n"
+            "VD_CREATED=1\nTHOR_VD_NAME=Desktop 2\nORIG_VD=0\n", encoding="utf-8",
+        )
+        result = subprocess.run([
+            "powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
+            str(sb["app_dir"] / "scripts" / "cleanup-watchdog.ps1"),
+            "-StateFile", str(state), "-DoneFile", str(sb["root"] / "done"),
+        ], env=self.build_env(sb), creationflags=subprocess.CREATE_NO_WINDOW, timeout=10)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertTrue(state.exists())
+        self.assertEqual(self.read_vd_state(sb)["active"], 0)
+
+    def test_stop_streams_reports_incomplete_recovery_state(self):
+        sb = self.create_sandbox()
+        state = sb["root"] / "state.cfg"
+        for contents in (None, "TOP_STARTED=1", f"TOP_PID={os.getpid()}"):
+            with self.subTest(contents=contents):
+                if contents:
+                    state.write_text(contents, encoding="utf-8")
+                result = subprocess.run([
+                    "powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
+                    str(sb["app_dir"] / "scripts" / "cleanup-watchdog.ps1"),
+                    "-StopStreams", "-StateFile", str(state),
+                ], env=self.build_env(sb, {"TOP_PID": str(os.getpid())}), creationflags=subprocess.CREATE_NO_WINDOW, timeout=10)
+                self.assertNotEqual(result.returncode, 0)
 
     def test_25_watchdog_quoting_pid_reuse_guard_and_display_id_validation(self):
         sb = self.create_sandbox(scenario={"adb_devices": "THOR_001:device"})

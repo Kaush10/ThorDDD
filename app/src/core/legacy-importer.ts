@@ -1,6 +1,6 @@
 import type { LogBuffer } from './log-buffer';
 import type { Clock, FileSystemPort } from './ports';
-import { inferMatchingPreset } from './presets';
+import { matchPreset } from './presets';
 import { AUDIO_CODECS, type AudioCodec, type ThorSettings } from './types';
 
 interface ParsedLegacySettings {
@@ -70,13 +70,15 @@ export function parseBitrateToMbps(raw: string, minMbps: number, maxMbps: number
   if (!Number.isSafeInteger(numeric) || numeric <= 0) {
     return null;
   }
-  const unit = match[2]?.toUpperCase() ?? 'M';
+  const unit = match[2]?.toUpperCase();
   let mbps: number;
-  if (unit === 'K') {
-    if (numeric < minMbps * 1000 || numeric > maxMbps * 1000) {
+  // Bare rates in settings.txt are bits per second. Keep older small Mbps values.
+  if (unit === 'K' || (!unit && numeric > maxMbps)) {
+    const divisor = unit === 'K' ? 1000 : 1_000_000;
+    if (numeric < minMbps * divisor || numeric > maxMbps * divisor) {
       return null;
     }
-    mbps = Math.round(numeric / 1000);
+    mbps = Math.round(numeric / divisor);
   } else if (unit === 'G') {
     mbps = numeric * 1000;
     if (!Number.isSafeInteger(mbps)) {
@@ -96,7 +98,7 @@ export function parseLegacySettings(rawContent: string): LegacyParseResult {
   const importedKeySet = new Set<string>();
   const warnings: string[] = [];
 
-  for (const [i, line] of rawContent.split(/\r?\n/).entries()) {
+  for (const [i, line] of rawContent.split(/\r\n?|\n/).entries()) {
     const lineNum = i + 1;
     const trimmed = line.trim();
     if (trimmed.length === 0 || trimmed.startsWith('#')) {
@@ -206,7 +208,7 @@ export async function importLegacySettingsOnce(params: {
     audioCodec: audioCodec ?? settings.stream.audioCodec,
   };
 
-  const nextPreset = inferMatchingPreset(nextStream);
+  const nextPreset = matchPreset({ profiles: settings.profiles, stream: nextStream, display: nextDisplay });
 
   const migrated: ThorSettings = {
     ...settings,

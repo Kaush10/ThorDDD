@@ -212,6 +212,7 @@ describe('readiness of the monitor layout', () => {
     ['both on one', layout(2, manual('2', '2')), 'note', 'Both on monitor 2'],
     ['an unplugged choice', layout(2, manual('2', '9')), 'note', 'Monitor not connected'],
     ['a lone monitor', layout(1, manual('2', '1')), 'note', 'One monitor'],
+    ['a disconnected lower monitor', layout(1, { useManualCoordinates: true, manualBottomWindowY: 1440 }), 'note', 'One monitor'],
     ['windows on two monitors', layout(2, { windowMode: 'windowed' }), 'ready', 'Top 1 · Bottom 2'],
     [
       'windows, which ignore a fixed position',
@@ -220,6 +221,12 @@ describe('readiness of the monitor layout', () => {
       'Top 1 · Bottom 2',
     ],
     ['full screen on one', layout(1, { windowMode: 'fullscreen' }), 'note', 'One monitor'],
+    [
+      'full screen after disconnecting the lower monitor',
+      layout(1, { windowMode: 'fullscreen', useManualCoordinates: true, manualBottomWindowY: 1440 }),
+      'note',
+      'One monitor',
+    ],
     ['no monitors', layout(0), 'note', 'No monitors found'],
   ])('reads %s', (_, check, level, status) => {
     expect(check).toMatchObject({ level, status });

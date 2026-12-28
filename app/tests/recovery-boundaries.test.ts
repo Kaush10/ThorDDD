@@ -26,14 +26,14 @@ function setup(displays = 'DisplayInfo{"Lower", displayId 4, type INTERNAL}') {
   const storage = { fs, dataDir: 'data' };
   const journal = new SessionJournalStore(storage);
   const runner = new FakeCommandRunner();
-  const usb = { stdout: list, powerReadTimedOut: false };
+  const usb = { stdout: list, power: '3' as string | null };
   runner.onExec(
     (c) => c.args[0] === 'devices',
     () => usb,
   );
   runner.onExec(
     (c) => c.args.includes('get'),
-    () => usb.powerReadTimedOut ? { timedOut: true, exitCode: null } : { stdout: '3' },
+    () => usb.power === null ? { timedOut: true, exitCode: null } : { stdout: usb.power },
   );
   runner.onExec(
     (c) => c.args.includes('dumpsys'),
@@ -125,6 +125,8 @@ describe('device and process boundaries', () => {
     for (const stdout of [
       '',
       'List of devices attached\nTHOR-USB\tdev',
+      'List of devices attached\nTHOR-USB\tdev\n',
+      'List of devices attached\nTHOR-USB dev transport_id:1\n',
       'List of devices attached\nOTHER device\nTHOR-USB dev\n',
     ]) {
       usb.stdout = stdout;
@@ -144,12 +146,33 @@ describe('device and process boundaries', () => {
     expect(android()).toEqual([]);
   });
 
-  it('leaves Android untouched if the original power setting could not be read', async () => {
+  it.each([false, true])('never auto-docks another AYN handheld (Thor attached: %s)', async (attached) => {
+    const { engine, usb, android } = setup();
+    await engine.start();
+    await engine.updateSettings({ general: { autoDockOnConnect: true } });
+    usb.stdout = 'List of devices attached\nODIN1 device model:AYN_Odin_2 device:odin2\n';
+    if (attached) usb.stdout += `${serial} device model:AYN_Thor\n`;
+    expect((await engine.pollDevicesOnce()).state).toBe(attached ? 'ActiveSession' : 'Connecting');
+    if (attached) expect(android()).toContain('shell dumpsys display');
+    else expect(android()).toEqual([]);
+  });
+
+  it.each([null, '', '3\nWarning: unexpected response\n'])('leaves Android untouched on a failed power read (%s)', async (power) => {
     const { engine, ready, usb, android } = setup();
     await ready();
-    usb.powerReadTimedOut = true;
+    usb.power = power;
     expect((await engine.startDock()).state).toBe('Error');
     expect(android()).toEqual(['shell dumpsys display', 'shell settings get global stay_on_while_plugged_in']);
+  });
+
+  it.each(['8', '15'])('restores the dock charging flag in Android power setting %s', async (power) => {
+    const { engine, ready, usb, android, journal } = setup();
+    await ready();
+    usb.power = power;
+    expect((await engine.startDock()).state).toBe('ActiveSession');
+    expect((await journal.load())?.originalStayOnValue).toBe(Number(power));
+    await engine.stopSession();
+    expect(android()).toContain(`shell settings put global stay_on_while_plugged_in ${power}`);
   });
 
   it('stops docking on a preflight disconnect before wake or launch', async () => {
@@ -212,6 +235,20 @@ describe('device and process boundaries', () => {
     await Promise.all([engine.stopSession(), engine.stopSession()]);
     expect(runner.calls.filter((c) => c.basename === 'tasklist')).toHaveLength(1);
     expect(runner.calls.some((c) => c.basename === 'taskkill')).toBe(false);
+  });
+
+  it('keeps orphan recovery pending if a process listing lost its opening quote', async () => {
+    const { engine, runner, ready, journal, launch } = setup();
+    await ready();
+    await engine.startDock();
+    const pids = (await journal.load())!.scrcpyPids;
+    runner.onExec(
+      (c) => c.basename === 'tasklist',
+      (c) => ({ stdout: `scrcpy.exe","${c.args[1]!.split(' ').pop()}","Console","1","42 K"` }),
+    );
+    await launch().start();
+    expect(runner.calls.some((c) => c.basename === 'taskkill')).toBe(false);
+    expect((await journal.load())?.scrcpyPids).toEqual(pids);
   });
 
   it('never kills a PID from truncated verification output', async () => {

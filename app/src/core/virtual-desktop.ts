@@ -9,9 +9,9 @@ const VD_EXPLICIT_EXCEPTION_PATTERN =
   /\bcomexception\b|\bsystem\.[a-z0-9_.]*exception\b|\bunhandled\s+exception\b/i;
 const VD_ERROR_LINE_PREFIX_PATTERN =
   /^(?:error\b|failed\b|unable\s+to\b|exception\b|fatal\b|cannot\b|could not\b)/i;
-const SWITCH_OUTPUT = /^(?:switched to|switching to virtual desktop number)\b/im;
+const SWITCH_OUTPUT = /^(?:switched to desktop '.*' \(desktop number (\d+)\)|switching to virtual desktop number (\d+))$/i;
 const CREATE_OUTPUT = /^(?:new desktop|created desktop|switched to|switching to virtual desktop number)\b/im;
-const REMOVE_OUTPUT = /^(?:removed|removing virtual desktop number)\b/im;
+const REMOVE_OUTPUT = /^(?:removed desktop '.*' \(desktop number \d+\)|removing virtual desktop number \d+)$/i;
 
 function sanitizeDesktopName(rawName: string | undefined): string {
   if (typeof rawName !== 'string') {
@@ -54,11 +54,14 @@ interface VirtualDesktopCleanupResult {
   warnings: string[];
 }
 
+function completed(result: ExecResult): boolean {
+  // Windows can report a negative exit as an unsigned DWORD. Positive indices are valid.
+  return !result.timedOut && !result.stderr.trim() && result.exitCode !== null &&
+    result.exitCode >= 0 && result.exitCode <= 0x7fffffff;
+}
+
 export function parseCurrentDesktopResult(result: ExecResult): { ok: boolean; index: number } {
-  if (result.timedOut || result.exitCode === null || result.exitCode < 0) {
-    return { ok: false, index: 0 };
-  }
-  if (result.stderr.trim() || hasStdoutError(result.stdout)) return { ok: false, index: 0 };
+  if (!completed(result)) return { ok: false, index: 0 };
   const match = /^Current desktop:\s*(?:'.*' \(desktop number (\d+)\)|(\d+))$/i.exec(
     result.stdout.trim(),
   );
@@ -67,16 +70,12 @@ export function parseCurrentDesktopResult(result: ExecResult): { ok: boolean; in
   return index <= 0x7fffffff ? { ok: true, index } : { ok: false, index: 0 };
 }
 
-function isCommandSuccessful(result: ExecResult, expected: RegExp): boolean {
-  if (result.timedOut || result.exitCode === null || result.exitCode < 0) {
-    return false;
-  }
-  if (result.stderr.trim() || hasStdoutError(result.stdout)) {
-    return false;
-  }
-  return result.stdout.trim()
-    ? expected.test(result.stdout)
-    : result.exitCode === 0;
+function isCommandSuccessful(result: ExecResult, expected: RegExp, targetIndex?: number): boolean {
+  if (!completed(result)) return false;
+  const output = result.stdout.trim();
+  if (!output) return result.exitCode === 0;
+  const match = expected.exec(output);
+  return !!match && (targetIndex === undefined || Number(match[1] ?? match[2]) === targetIndex);
 }
 
 export class VirtualDesktopManager {
@@ -124,7 +123,7 @@ export class VirtualDesktopManager {
       ['/New', `/Name:${desktopName}`, '/Switch:LAST'], options?.signal,
     );
 
-    if (!isCommandSuccessful(createRes, CREATE_OUTPUT)) {
+    if (!isCommandSuccessful(createRes, CREATE_OUTPUT) || hasStdoutError(createRes.stdout)) {
       const detail = createRes.stderr.trim() || `exit ${String(createRes.exitCode)}`;
       const warning = `VD_UNAVAILABLE: Dedicated Virtual Desktop creation failed (${detail}); continuing on active desktop.`;
       this.logger?.warn('vd', warning, { exitCode: createRes.exitCode ?? -1 });
@@ -159,10 +158,10 @@ export class VirtualDesktopManager {
     const warnings: string[] = [];
 
     let returnedTo = targetIndex;
-    let switched = isCommandSuccessful(await this.run([`/Switch:${targetIndex}`]), SWITCH_OUTPUT);
+    let switched = isCommandSuccessful(await this.run([`/Switch:${targetIndex}`]), SWITCH_OUTPUT, targetIndex);
     if (!switched && targetIndex !== 0) {
       returnedTo = 0;
-      switched = isCommandSuccessful(await this.run(['/Switch:0']), SWITCH_OUTPUT);
+      switched = isCommandSuccessful(await this.run(['/Switch:0']), SWITCH_OUTPUT, 0);
     }
     if (!switched) {
       const msg = `Failed to switch back to desktop ${targetIndex}`;

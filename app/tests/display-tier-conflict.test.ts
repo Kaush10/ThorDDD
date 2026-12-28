@@ -30,6 +30,13 @@ function setup(dumpsys: string, list: ExecHandler) {
 }
 
 describe('automatic display discovery across probes', () => {
+  it.each(['WARN: ignoring --display-id=4 (720x1920)', '--display-id=4 (0x0)'])(
+    'ignores a non-display line in the list (%s)', async (line) => {
+      const { discovery, settings } = setup('', () => ({ stderr: line, stdout: listDisplays(7) }));
+      await expect(discovery.discoverBottomDisplay('DEVICE', settings)).resolves.toMatchObject({ id: 7 });
+    },
+  );
+
   it.each([virtualFour, defaultFour])('skips ID 4 in the scrcpy list after %s', async (info) => {
     const { discovery, settings } = setup(info, () => ({ stdout: listDisplays(4, 7) }));
 

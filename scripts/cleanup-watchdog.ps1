@@ -60,24 +60,25 @@ if (-not $StopStreams) {
 
     # The caller's cmd can outlive the batch, and a launcher can outlive cmd.
     # Reading without write sharing waits for both to release the session file.
-    $done = $false
+    $outcome = ''
     while ($DoneFile -and (Test-Path -LiteralPath $DoneFile)) {
         try {
-            $done = [IO.File]::ReadAllText($DoneFile).Trim() -eq 'done'
+            $outcome = [IO.File]::ReadAllText($DoneFile).Trim()
             break
         } catch [IO.IOException] {
             Start-Sleep -Milliseconds 250
         }
     }
-    if ($done) {
+    if ($outcome -in 'done', 'failed') {
         Remove-Item -LiteralPath $DoneFile -Force -ErrorAction SilentlyContinue
+        if ($outcome -eq 'failed') { exit 1 }
         Remove-Item -LiteralPath $StateFile -Force -ErrorAction SilentlyContinue
         exit 0
     }
 }
 
 if (-not (Test-Path -LiteralPath $StateFile)) {
-    exit 0
+    exit 1
 }
 
 $state = @{}
@@ -93,6 +94,12 @@ foreach ($line in [System.IO.File]::ReadLines($StateFile)) {
 # A PID can be reused even by a second copy of the same executable.
 $failed = 0
 foreach ($stream in @('TOP', 'BOTTOM')) {
+    $expected = [Environment]::GetEnvironmentVariable("${stream}_PID")
+    if ($StopStreams -and $expected -and ($state["${stream}_PID"] -ne $expected -or
+            $state["${stream}_STARTED"] -notmatch '^[1-9][0-9]*$')) {
+        $failed = 1
+        continue
+    }
     $parsedPid = 0
     if (-not [int]::TryParse($state["${stream}_PID"], [ref]$parsedPid) -or $parsedPid -le 0) { continue }
     $proc = Get-Process -Id $parsedPid -ErrorAction SilentlyContinue
@@ -119,9 +126,15 @@ if ($state['ANDROID_MODIFIED'] -eq '1' -and -not [string]::IsNullOrWhiteSpace($a
     & $adbPath -s $serial get-state 2>$null | Out-Null
     if ($LASTEXITCODE -eq 0) {
         & $adbPath -s $serial shell wm size reset -d $bottomDisp 2>$null | Out-Null
+        if ($LASTEXITCODE -ne 0) { $failed = 1 }
         & $adbPath -s $serial shell wm density reset -d $bottomDisp 2>$null | Out-Null
+        if ($LASTEXITCODE -ne 0) { $failed = 1 }
         & $adbPath -s $serial shell settings put global stay_on_while_plugged_in 0 2>$null | Out-Null
+        if ($LASTEXITCODE -ne 0) { $failed = 1 }
         & $adbPath -s $serial shell input keyevent 223 2>$null | Out-Null
+        if ($LASTEXITCODE -ne 0) { $failed = 1 }
+    } else {
+        $failed = 1
     }
 }
 
@@ -134,15 +147,17 @@ $origVd = if ($rawOrigVd -match '^\d+$') { $rawOrigVd } else { '0' }
 if ($state['VD_CREATED'] -eq '1' -and -not [string]::IsNullOrWhiteSpace($vdPath) -and (Test-Path -LiteralPath $vdPath)) {
     if (-not [string]::IsNullOrWhiteSpace($vdName)) {
         & $vdPath "/Remove:$vdName" 2>$null | Out-Null
+        if ($LASTEXITCODE -lt 0) { $failed = 1 }
     }
     & $vdPath "/Switch:$origVd" 2>$null | Out-Null
     if ($LASTEXITCODE -lt 0 -and $origVd -ne '0') {
         & $vdPath '/Switch:0' 2>$null | Out-Null
     }
+    if ($LASTEXITCODE -lt 0) { $failed = 1 }
 }
 
-Remove-Item -LiteralPath $StateFile -Force -ErrorAction SilentlyContinue
+if (-not $failed) { Remove-Item -LiteralPath $StateFile -Force -ErrorAction SilentlyContinue }
 if (-not [string]::IsNullOrWhiteSpace($DoneFile)) {
     Remove-Item -LiteralPath $DoneFile -Force -ErrorAction SilentlyContinue
 }
-exit 0
+exit $failed

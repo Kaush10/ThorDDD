@@ -1037,6 +1037,7 @@ nav a:hover {
 
 .chapters .wrap {
   display: flex;
+  overflow-x: auto;
   gap: clamp(0.5rem, 3vw, 2rem);
   height: calc(var(--bar) - 1px);
 }
