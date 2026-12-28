@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from 'node:util';
-import { resolvePresetLabel } from './presets';
+import { PROFILE_LIMIT, resolvePresetLabel } from './presets';
 import { isRecord, sanitizeSettings } from './settings-store';
 import { shortcutLabel } from './shortcut';
 import type { ThorSettings } from './types';
@@ -60,6 +60,8 @@ export function parseBackup(text: string): { settings: BackupSettings } | { erro
   const raw = isRecord(file.settings) ? file.settings : {};
   const missing = SECTIONS.find((section) => !Object.hasOwn(raw, section));
   if (missing) return { error: `That backup is incomplete. It has no “${missing}” section.` };
+  if (Array.isArray(raw.profiles) && raw.profiles.length > PROFILE_LIMIT)
+    return { error: `That backup exceeds the limit of ${PROFILE_LIMIT} saved profiles.` };
   const settings = backupSettings(sanitizeSettings(raw));
   const rejected = firstRejected(file, { format: FORMAT, version: VERSION, settings });
   return rejected === null

@@ -59,7 +59,10 @@ export class SessionHistoryStore {
       const recent = new Map<string, SessionRecord>();
       for (const row of parsed) {
         if (!isSessionRecord(row) || recent.has(row.sessionId)) continue;
-        recent.set(row.sessionId, { ...row, startedAt: new Date(row.startedAt).toISOString() });
+        const { sessionId, startedAt, durationMs, preset, presetLabel, outcome } = row;
+        recent.set(sessionId, {
+          sessionId, startedAt: new Date(startedAt).toISOString(), durationMs, preset, presetLabel, outcome,
+        });
         if (recent.size === SESSION_HISTORY_LIMIT) break;
       }
       this.sessions = [...recent.values()];
@@ -103,6 +106,10 @@ export class SessionHistoryStore {
     return cleared;
   }
 
+  flush(): Promise<void> {
+    return this.writes;
+  }
+
   private replace(sessions: SessionRecord[]): Promise<void> {
     this.sessions = sessions;
     const saved = this.write();
@@ -120,8 +127,8 @@ export class SessionHistoryStore {
       try {
         // Read the rows only now: a clear ahead in the queue may have dropped some.
         await this.save(this.sessions);
-      } catch (err) {
-        this.logger.warn('journal', `Could not save recent sessions (${String(err)}).`);
+      } catch {
+        this.logger.warn('journal', 'Could not save recent sessions.');
       }
     });
     return this.writes;

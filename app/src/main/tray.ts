@@ -127,10 +127,13 @@ export function companion(
     const deviceName = currentDeviceName(s, devices);
     // How this session's streams opened, from its launch settings.
     const mode = live ? describeWindowMode(s.session.display, s.session.monitorAssignment) : null;
-    // Windows cuts a tooltip at 127 characters, so the mode goes after the warning.
-    const tooltip = ['ThorDDD', deviceName, tooltipStatus, warning, mode]
-      .filter(Boolean)
-      .join(' · ');
+    // Keep the warning and window mode intact within the Windows tooltip limit.
+    const status = [tooltipStatus, warning, mode].filter(Boolean).join(' · ');
+    const room = 127 - 'ThorDDD ·  · '.length - status.length;
+    const name = deviceName && deviceName.length > room
+      ? deviceName.slice(0, room - 1).replace(/[\uD800-\uDBFF]$/, '').trimEnd() + '…'
+      : deviceName;
+    const tooltip = ['ThorDDD', name, status].filter(Boolean).join(' · ');
     if (lastTooltip !== tooltip) {
       lastTooltip = tooltip;
       tray.setToolTip(tooltip);

@@ -19,6 +19,7 @@ import { AppIcon, Button, LogsContext, PrefRow, Segmented, Status, Surface } fro
 import { ThorPlate } from './ThorPlate';
 import {
   canHandleKey,
+  confirmationClicks,
   describeSession,
   filterLogs,
   formatLogTimestamp,
@@ -360,38 +361,58 @@ const SessionLog = memo(function SessionLog({
   );
 });
 
-/** Asks once before it clears the list. A run in progress is not in the list yet, so it is kept. */
-function ClearSessions({ isDemoMode }: Pick<UI, 'isDemoMode'>) {
-  const [step, setStep] = useState<'idle' | 'confirming' | 'clearing' | 'returned' | 'failed'>('idle');
-  const clearing = step === 'clearing';
-  const asking = clearing || step === 'confirming';
+/** A write can outlive a visit to Diagnostics. An unanswered confirmation cannot. */
+export function Diagnostics({ ui, visible = true }: { ui: UI; visible?: boolean }) {
+  const [status, setStatus] = useState<HistoryClear['status']>('idle');
   const clear = async () => {
-    setStep('clearing');
-    const ok = isDemoMode || (await safeCall(() => window.thorddd.clearSessionHistory()));
-    setStep(ok ? 'returned' : 'failed');
+    setStatus('clearing');
+    const ok = ui.isDemoMode || (await safeCall(() => window.thorddd.clearSessionHistory()));
+    setStatus(ok ? 'idle' : 'failed');
   };
+  const history = { status, clear, dismissFailure: () => setStatus('idle') };
+  return visible ? <DiagnosticsPage ui={ui} history={history} /> : null;
+}
+
+type HistoryClear = {
+  status: 'idle' | 'clearing' | 'failed';
+  clear: () => void;
+  dismissFailure: () => void;
+};
+
+function ClearSessions({ history, empty }: { history: HistoryClear; empty: boolean }) {
+  const [confirming, setConfirming] = useState(false);
+  const clearing = history.status === 'clearing';
+  const failed = history.status === 'failed';
+  const asking = clearing || confirming;
+  const trigger = useRef<HTMLButtonElement>(null);
+  const returning = useRef(false);
+  useLayoutEffect(() => {
+    if ((empty || !asking) && returning.current) {
+      returning.current = false;
+      if (document.activeElement === document.body)
+        (trigger.current ?? document.getElementById('recent-sessions'))?.focus();
+    }
+  }, [empty, asking]);
+  if (empty) return null;
   return (
     <div
       className="row grow clear-sessions"
-      // Clear History appears under the pointer. The second click of a double-click must not reach it.
-      onClickCapture={(e) => {
-        if (e.detail > 1) e.stopPropagation();
-      }}
+      {...confirmationClicks}
       onKeyDown={(e) => {
-        if (e.key === 'Escape' && step === 'confirming') setStep('returned');
+        if (e.key === 'Escape' && confirming) setConfirming(false);
       }}
     >
-      <span role="status" className={step === 'failed' ? 'warn' : undefined}>
-        {asking ? 'No undo.' : step === 'failed' && 'Couldn’t clear. Try again.'}
+      <span role="status" className={failed ? 'warn' : undefined}>
+        {asking ? 'No undo.' : failed && 'Couldn’t clear. Try again.'}
       </span>
       {asking ? (
         <Fragment key="confirm">
           <Button
             label="Cancel"
             variant="plain"
-            autoFocus
+            autoFocus={confirming}
             disabled={clearing}
-            onClick={() => setStep('returned')}
+            onClick={() => setConfirming(false)}
           />
           <Button
             label="Clear History"
@@ -400,7 +421,10 @@ function ClearSessions({ isDemoMode }: Pick<UI, 'isDemoMode'>) {
             disabled={clearing}
             // Taller than the heading, but it takes no more room, so the log above stays put.
             style={{ height: 24, marginBlock: -3, paddingInline: 10 }}
-            onClick={() => void clear()}
+            onClick={() => {
+              setConfirming(false);
+              history.clear();
+            }}
           />
         </Fragment>
       ) : (
@@ -409,15 +433,19 @@ function ClearSessions({ isDemoMode }: Pick<UI, 'isDemoMode'>) {
           label="Clear"
           name="Clear recent sessions"
           variant="plain"
-          autoFocus={step !== 'idle'}
-          onClick={() => setStep('confirming')}
+          ref={trigger}
+          onClick={() => {
+            if (failed) history.dismissFailure();
+            returning.current = true;
+            setConfirming(true);
+          }}
         />
       )}
     </div>
   );
 }
 
-export function Diagnostics({ ui }: { ui: UI }) {
+function DiagnosticsPage({ ui, history }: { ui: UI; history: HistoryClear }) {
   const { snapshot, isDemoMode, recentSessions } = ui;
   const [reported, setReported] = useState('');
   const reportRequest = useRef(0);
@@ -503,8 +531,8 @@ export function Diagnostics({ ui }: { ui: UI }) {
       <section className="column groups grow" style={{ minWidth: 0 }}>
         <SessionLog recentLogs={ui.recentLogs} isDemoMode={isDemoMode} />
         <div className="row" style={{ marginTop: 12 }}>
-          <h2 id="recent-sessions">Recent sessions</h2>
-          {recentSessions.length > 0 && <ClearSessions isDemoMode={isDemoMode} />}
+          <h2 id="recent-sessions" tabIndex={-1}>Recent sessions</h2>
+          <ClearSessions history={history} empty={!recentSessions.length} />
         </div>
         <Surface>
           <div className="sessions">

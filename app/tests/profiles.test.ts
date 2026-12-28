@@ -188,6 +188,10 @@ describe('named profiles through the renderer commands', () => {
     expect((await api.applyPreset('balanced')).display.alwaysOnTop).toBe(true);
     const copy = (await api.duplicatePreset(chat)).profiles.at(-1)!;
     expect([copy.name, copy.arrangement.alwaysOnTop]).toEqual(['Chat copy', true]);
+    await api.applyPreset(copy.id);
+    // Clicking the selected window mode again must not switch back to the original.
+    expect((await api.updateSettings({ display: { windowMode: 'auto' } })).preset).toBe(copy.id);
+    expect((await api.updateSettings({ stream: { videoCodec: copy.stream.videoCodec } })).preset).toBe(copy.id);
   });
 
   it('duplicates a profile with its own arrangement, under a free name that fits', async () => {
