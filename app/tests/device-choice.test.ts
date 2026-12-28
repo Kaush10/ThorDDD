@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   applyPresetToSettings,
   createDefaultSettings,
+  duplicatePreset,
   FakeClock,
   FakeCommandRunner,
   FakeDisplayProvider,
@@ -65,6 +66,16 @@ function companion(snapshot: EngineSnapshot, settings = createDefaultSettings())
 }
 
 describe('the preset summary', () => {
+  it('keeps a duplicated profile’s name and stream when starting a demo session', () => {
+    const { settings } = fixture('ready', 'dark', createDefaultSettings());
+    const copy = duplicatePreset(settings, 'profile:night-racing', 'profile:copy');
+    const selected = applyPresetToSettings(copy, 'profile:copy');
+    const { snapshot } = fixture('active', 'dark', selected);
+    const markup = companion(snapshot, selected);
+    expect(markup).toContain('Night racing copy');
+    expect(markup).toContain('120 Hz · 80 Mbps · H.265');
+  });
+
   it('reads the same with one device, with several, and during the session', () => {
     const summary = (board: 'ready' | 'multi-device' | 'active') => {
       const { snapshot, settings } = fixture(board, 'light', createDefaultSettings());

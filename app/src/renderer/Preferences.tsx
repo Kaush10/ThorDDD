@@ -7,6 +7,7 @@ import {
   findProfileByName,
   parseNickname,
   parseProfileName,
+  PROFILE_LIMIT,
   PROFILE_NAME_MAX,
   QUALITY_PRESETS,
   savedDevice,
@@ -216,9 +217,9 @@ function Displays({ ui }: { ui: UI }) {
     <>
       <h2>Windows monitor layout</h2>
       <Surface>
-        {/* A new canvas when the lock changes, so a drag cannot outlive the start of a session. */}
+        {/* A drag belongs to the unlocked desktop geometry it started on. */}
         <MonitorCanvas
-          key={String(locked)}
+          key={JSON.stringify([locked, monitors])}
           monitors={monitors}
           assignment={assignment}
           onMove={move}
@@ -433,16 +434,18 @@ function Profiles({ ui, locked }: { ui: UI; locked: boolean }) {
   const [draft, setDraft] = useState('');
   const name = parseProfileName(draft);
   const replaced = name && findProfileByName(profiles, name);
+  const full = profiles.length >= PROFILE_LIMIT;
+  const canSave = !locked && !!name && (!full || !!replaced);
   // The profiles there were before the last Duplicate. The one that joins them opens for renaming.
-  const [before, setBefore] = useState<readonly UserProfile[] | null>(null);
+  const [before, setBefore] = useState<ReadonlySet<PresetId> | null>(null);
   const save = () => {
-    if (!name) return;
+    if (!canSave) return;
     setBefore(null);
     profile.save(name);
     setDraft('');
   };
   const duplicate = (id: PresetId) => {
-    setBefore(profiles);
+    setBefore(new Set(profiles.map((p) => p.id)));
     profile.duplicate(id);
   };
   return (
@@ -462,7 +465,7 @@ function Profiles({ ui, locked }: { ui: UI; locked: boolean }) {
             label={replaced ? 'Replace Profile' : 'Save Profile'}
             size="regular"
             variant="secondary"
-            disabled={!name}
+            disabled={!canSave}
             onClick={save}
           />
         </div>
@@ -472,7 +475,9 @@ function Profiles({ ui, locked }: { ui: UI; locked: boolean }) {
           ? 'That name belongs to a built-in preset. Choose another one.'
           : replaced
             ? `Replaces what “${replaced.name}” stores with the current setup.`
-            : `${describeStream(stream)}. Arrangement: ${describeArrangement(display, monitors)}.`}
+            : full
+              ? 'Profile limit reached. Replace or delete a profile to make room.'
+              : `${describeStream(stream)}. Arrangement: ${describeArrangement(display, monitors)}.`}
       </span>
       <h2>Saved profiles</h2>
       <Surface style={{ minHeight: 0, flexShrink: 1 }}>
@@ -490,8 +495,8 @@ function Profiles({ ui, locked }: { ui: UI; locked: boolean }) {
                 divider={i > 0}
                 locked={locked}
                 inUse={preset === item.id}
-                isCopy={before !== null && !before.some((p) => p.id === item.id)}
-                duplicate={duplicate}
+                isCopy={before !== null && !before.has(item.id)}
+                duplicate={locked || full ? undefined : duplicate}
               />
             ))
           )}
@@ -513,7 +518,7 @@ function Profiles({ ui, locked }: { ui: UI; locked: boolean }) {
                     <Button
                       label="Duplicate"
                       name={`Duplicate ${label}`}
-                      disabled={locked}
+                      disabled={locked || full}
                       variant="plain"
                       onClick={() => duplicate(id)}
                     />
@@ -542,20 +547,20 @@ function ProfileRow({
   locked: boolean;
   inUse: boolean;
   isCopy: boolean;
-  duplicate: (id: PresetId) => void;
+  duplicate?: (id: PresetId) => void;
 }) {
   const { settings, monitors, profile } = ui;
-  const [editMode, setMode] = useState<'view' | 'rename' | 'delete'>(isCopy ? 'rename' : 'view');
-  const mode = locked ? 'view' : editMode;
+  const [mode, setMode] = useState<'view' | 'rename' | 'delete'>(isCopy ? 'rename' : 'view');
+  if (locked && mode !== 'view') setMode('view');
   // Each mode has its own buttons, so keyboard focus has to be handed to the next set.
-  const [returnTo, setReturnTo] = useState<typeof mode>(editMode);
+  const [returnTo, setReturnTo] = useState<typeof mode>(mode);
   const open = (next: 'rename' | 'delete') => {
     setDraft(item.name);
     setReturnTo(next);
     setMode(next);
   };
   const [draft, setDraft] = useState(item.name);
-  const name = parseProfileName(draft);
+  const name = mode === 'rename' && parseProfileName(draft);
   const holder = name && findProfileByName(settings.profiles, name);
   const free = name && (!holder || holder.id === item.id);
   const view = () => setMode('view');
@@ -607,9 +612,9 @@ function ProfileRow({
             <Button
               label="Duplicate"
               name={`Duplicate ${item.name}`}
-              disabled={locked}
+              disabled={!duplicate}
               variant="plain"
-              onClick={() => duplicate(item.id)}
+              onClick={() => duplicate?.(item.id)}
             />
             <Button
               label="Rename"

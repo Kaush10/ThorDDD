@@ -290,9 +290,15 @@ export function currentAssignment({
   monitors: readonly WindowsMonitorInfo[];
   settings: ThorSettings;
 }): MonitorAssignment {
-  return snapshot.state === 'ActiveSession'
-    ? snapshot.session.monitorAssignment
-    : resolveMonitorLayout(monitors, settings);
+  if (snapshot.state !== 'ActiveSession') return resolveMonitorLayout(monitors, settings);
+  const assigned = snapshot.session.monitorAssignment;
+  // Keep the launch targets, but use live Windows geometry until a display is unplugged.
+  const current = (target: WindowsMonitorInfo) => monitors.find((m) => m.id === target.id) ?? target;
+  return {
+    ...assigned,
+    topMonitor: current(assigned.topMonitor),
+    bottomMonitor: current(assigned.bottomMonitor),
+  };
 }
 
 /** The settings that put one screen on a monitor. If the other screen is there, the two trade places. */

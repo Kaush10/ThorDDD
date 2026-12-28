@@ -225,6 +225,8 @@ export function commands(
       return engine.saveProfile(profileName(name));
     },
     async duplicatePreset(id) {
+      // A queued request can outlive cleanup. Reject it at arrival as well as at write time.
+      if (locksSettings(engine.getSnapshot().state)) throw Error('Settings are locked during a session');
       return engine.duplicatePreset(id);
     },
     async renameProfile(id, name) {

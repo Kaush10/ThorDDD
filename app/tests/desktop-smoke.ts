@@ -319,7 +319,16 @@ async function smoke() {
   assert.equal(engine.getSettings().preset, inUse);
   await run(`document.querySelector('[aria-label="Duplicate Couch"]').click()`);
   await waitFor(`document.activeElement.getAttribute('aria-label')==='New name for Couch copy'`);
-  await click('Cancel');
+  await page.insertText('Unsaved');
+  await run(`document.activeElement.blur()`);
+  await afterPaint();
+  assert.deepEqual(rowNames(), ['Couch', 'Rally', 'Couch copy']);
+  await run(`document.querySelector('[aria-label="New name for Couch copy"]').focus()`);
+  await page.insertText(' edit');
+  assert.equal(await run('document.activeElement.value'), 'Unsaved edit');
+  page.sendInputEvent({ type: 'keyDown', keyCode: 'Escape' });
+  page.sendInputEvent({ type: 'keyUp', keyCode: 'Escape' });
+  await afterPaint();
   assert.equal(await focused(), 'Rename Couch copy');
   assert.deepEqual(rowNames(), ['Couch', 'Rally', 'Couch copy']);
   // A profile saved by hand afterwards is not taken for a copy.
@@ -336,6 +345,8 @@ async function smoke() {
     await assert.rejects(run("window.thorddd.duplicatePreset('balanced')"), /locked during a session/);
   };
   const finishCopyDock = holdNext('dumpsys');
+  await click('Rename');
+  await page.insertText('Stale edit');
   const copyDocking = engine.startDock();
   await copyLocked();
   finishCopyDock();
@@ -357,7 +368,7 @@ async function smoke() {
   const spots = `[...document.querySelectorAll('.readout dt')].map(d=>d.textContent).join()`;
   const home = 'Top · Monitor 1 · Primary,Bottom · Monitor 2 · Below primary';
   const swapped = 'Top · Monitor 2 · Below primary,Bottom · Monitor 1 · Primary';
-  const pressArrow = (keyCode: string) => {
+  const pressKey = (keyCode: string) => {
     page.sendInputEvent({ type: 'keyDown', keyCode });
     page.sendInputEvent({ type: 'keyUp', keyCode });
   };
@@ -365,8 +376,8 @@ async function smoke() {
   page.focus();
   await run(`${top}.focus()`);
   // Nothing is on this side, so the screen stays.
-  pressArrow('Left');
-  pressArrow('Down');
+  pressKey('Left');
+  pressKey('Down');
   await waitFor(`${spots}==='${swapped}'`);
   assert.equal(await run(`document.activeElement===${top}`), true);
   assert.equal(
@@ -375,7 +386,7 @@ async function smoke() {
   );
   const byKeyboard = engine.getSettings().display;
   assert.deepEqual([byKeyboard.topMonitorId, byKeyboard.bottomMonitorId], ['2', '1']);
-  pressArrow('Up');
+  pressKey('Up');
   await waitFor(`${spots}==='${home}'`);
   const center = (selector: string) =>
     run(`(()=>{const r=document.querySelector('${selector}').getBoundingClientRect();
@@ -384,14 +395,72 @@ async function smoke() {
   await run("Promise.all(document.getAnimations().map(a=>a.finished))");
   const from = await center('.monitor.peaks');
   const to = await center('.monitor.valley');
-  page.sendInputEvent({ type: 'mouseDown', button: 'left', clickCount: 1, ...from });
-  page.sendInputEvent({ type: 'mouseMove', modifiers: ['leftButtonDown'], ...to });
-  // The readout shows where the screens would land before anything is saved.
-  await waitFor(`${spots}==='${swapped}'`);
+  const preview = async () => {
+    await run("Promise.all(document.getAnimations().map(a=>a.finished))");
+    page.sendInputEvent({ type: 'mouseDown', button: 'left', clickCount: 1, ...from });
+    page.sendInputEvent({ type: 'mouseMove', modifiers: ['leftButtonDown'], ...to });
+    await waitFor(`${spots}==='${swapped}'`);
+  };
+  const release = () => page.sendInputEvent({ type: 'mouseUp', button: 'left', clickCount: 1, ...to });
+  for (const cancel of [
+    () => pressKey('Escape'),
+    () => run(`${top}.dispatchEvent(new PointerEvent('pointercancel',{bubbles:true,pointerId:1}))`),
+    () => run("window.dispatchEvent(new Event('blur'))"),
+    () => engine.startDock(),
+  ]) {
+    await preview();
+    await cancel();
+    await afterPaint();
+    assert.equal(await run(spots), home, String(cancel));
+    release();
+    if (engine.getSnapshot().state === 'ActiveSession') await engine.stopSession();
+    await waitFor("document.querySelector('.prefs section:not([inert])')");
+    assert.equal(engine.getSettings().display.topMonitorId, '1');
+  }
+  // The release can arrive at a different point from the last move.
+  await preview();
+  page.sendInputEvent({ type: 'mouseUp', button: 'left', clickCount: 1, ...from });
+  await afterPaint();
+  assert.equal(await run(spots), home);
   assert.equal(engine.getSettings().display.topMonitorId, '1');
-  page.sendInputEvent({ type: 'mouseUp', button: 'left', clickCount: 1, ...to });
+  // The readout shows where the screens would land before anything is saved.
+  await preview();
+  assert.equal(engine.getSettings().display.topMonitorId, '1');
+  release();
   await waitFor(`${top}.getAttribute('aria-valuenow')==='2'`);
   assert.deepEqual(engine.getSettings().display, byKeyboard);
+  // A display change cancels the old preview. A third monitor uses physical pixels even at 150%.
+  pressKey('Up');
+  await waitFor(`${spots}==='${home}'`);
+  await preview();
+  const monitors = await engine.getMonitors();
+  const left = {
+    id: '3', label: 'Left', isPrimary: false, scaleFactor: 1.5,
+    dipBounds: { x: -1280, y: -160, width: 1280, height: 720 },
+    physicalBounds: { x: -1920, y: -240, width: 1920, height: 1080 },
+  };
+  page.send('thor:onDisplaysChanged', [...monitors, left]);
+  await waitFor("document.querySelectorAll('.slot').length===3");
+  assert.equal(await run(spots), home);
+  release();
+  await run(`${top}.focus()`);
+  pressKey('Left');
+  const leftReadout = "document.querySelector('.readout dd').textContent";
+  await waitFor(`${leftReadout}==='1920 × 1080 at -1920, -240 · 144 dpi'`);
+  const third = engine.getSettings().display;
+  assert.equal(third.topMonitorId, '3');
+  pressKey('Right');
+  await waitFor(`${spots}==='${home}'`);
+  await run("Promise.all(document.getAnimations().map(a=>a.finished))");
+  const startPoint = await center('.monitor.peaks');
+  const endPoint = await center('.slot:has(b)');
+  page.sendInputEvent({ type: 'mouseDown', button: 'left', clickCount: 1, ...startPoint });
+  page.sendInputEvent({ type: 'mouseMove', modifiers: ['leftButtonDown'], ...endPoint });
+  await waitFor(`${leftReadout}==='1920 × 1080 at -1920, -240 · 144 dpi'`);
+  page.sendInputEvent({ type: 'mouseUp', button: 'left', clickCount: 1, ...endPoint });
+  await waitFor(`${top}.getAttribute('aria-valuenow')==='3'`);
+  assert.deepEqual(engine.getSettings().display, third);
+  page.send('thor:onDisplaysChanged', monitors);
   await engine.updateSettings({ display: { mappingMode: 'auto', topMonitorId: null, bottomMonitorId: null } });
   await click('Profiles');
   await board('settings-profiles');

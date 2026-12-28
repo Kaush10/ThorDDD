@@ -605,6 +605,9 @@ export function PrefRow({
   );
 }
 
+// Select the initial name once. Returning to the field should preserve the draft and caret.
+const selectOnMount = (input: HTMLInputElement | null) => input?.select();
+
 export function TextField({
   value,
   onChange,
@@ -631,8 +634,7 @@ export function TextField({
         placeholder={placeholder}
         maxLength={maxLength}
         autoFocus={autoFocus}
-        // A field that opens for an edit is ready to be typed over.
-        onFocus={autoFocus ? (e) => e.target.select() : undefined}
+        ref={autoFocus ? selectOnMount : undefined}
         spellCheck={false}
         value={value}
         onChange={(e) => onChange(e.target.value)}
