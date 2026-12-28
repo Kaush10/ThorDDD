@@ -443,6 +443,7 @@ describe('the window mode', () => {
     expect(place([main, below], 'fullscreen', fixed)).toEqual(exact);
     expect(place([main, below], 'windowed', fixed)).toEqual(['dual-auto', false, ...stacked]);
     expect(place([wide], 'windowed', fixed)).toEqual(['single-windowed', false, ...halves]);
+    expect(place([wide], 'auto', fixed)).toEqual(['single-windowed', false, ...halves]);
   });
 
   it.each([

@@ -42,6 +42,21 @@ class ParseConfigBoundsTests(unittest.TestCase):
         self.assertEqual(output, ["BOTTOM_DISPLAY_ID=1", "BOTTOM_DISPLAY_ID=64", "WAIT_TIMEOUT=8"])
         self.assertEqual(len(warnings), 3)
 
+    def test_stream_arguments_fit_the_launcher_ranges(self):
+        valid = [
+            "TOP_DISPLAY_ID=0", "TOP_DISPLAY_ID=2147483647", "BOTTOM_WIN_Y=-32767",
+            "BOTTOM_WIN_Y=32767", "TOP_BITRATE=2147M", "BOTTOM_BITRATE=2147483K",
+            "TOP_BITRATE=64000000", "AUDIO_CODEC=opus",
+        ]
+        invalid = [
+            "TOP_DISPLAY_ID=2147483648", "BOTTOM_WIN_Y=-32768", "BOTTOM_WIN_Y=32768",
+            "TOP_BITRATE=2148M", "BOTTOM_BITRATE=2147484K", "TOP_BITRATE=1G",
+            "BOTTOM_BITRATE=" + "9" * 500, "AUDIO_CODEC=mp3",
+        ]
+        output, warnings = self.parse(valid + invalid + ["TOP_DISPLAY_ID=08", "AUDIO_CODEC=AAC"])
+        self.assertEqual(output, valid + ["TOP_DISPLAY_ID=8", "AUDIO_CODEC=aac"])
+        self.assertEqual(len(warnings), len(invalid))
+
     def test_invalid_values_warn_without_overriding_defaults(self):
         lines = [
             "BOTTOM_WIDTH=319", "BOTTOM_WIDTH=3841",

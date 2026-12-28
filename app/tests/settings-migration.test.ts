@@ -348,6 +348,21 @@ describe('Settings Store, Quality Presets & Legacy config/settings.txt Migration
     expect(parseBitrateToMbps('1G', 4, 150)).toBeNull();
   });
 
+  it('imports decimal bit rates and mixed line endings from settings.txt', () => {
+    expect(parseLegacySettings('TOP_BITRATE=64000000\rBOTTOM_BITRATE=32000K\r\nBOTTOM_DENSITY=240').values)
+      .toEqual({ topBitrateMbps: 64, bottomBitrateMbps: 32, bottomDensity: 240 });
+  });
+
+  it('keeps a matching profile when only legacy density is imported', async () => {
+    const fs = new InMemoryFileSystem();
+    fs.seedFile('settings.txt', 'BOTTOM_DENSITY=240');
+    const settings = saveProfile(createDefaultSettings(), 'Desk', 'profile:desk');
+    const result = await importLegacySettingsOnce({
+      fs, settings, clock: new FakeClock(), searchPaths: ['settings.txt'],
+    });
+    expect(result.settings.preset).toBe('profile:desk');
+  });
+
   it('retries an empty migration and infers quality from all stream settings', async () => {
     const fs = new InMemoryFileSystem();
     const settings = createDefaultSettings();

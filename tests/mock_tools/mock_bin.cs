@@ -167,6 +167,7 @@ namespace ThorDockMock
                         }
                         SaveKeyValueFile(statePath, state);
                         if (val == "7") HoldAfter("wake");
+                        if (val == "7" && GetBool(_cfg, "fail_after_wake", false)) return 1;
                         return 0;
                     }
 
@@ -442,8 +443,8 @@ namespace ThorDockMock
 
                     if (upper == "GETCURRENTDESKTOP" || upper == "GCD")
                     {
-                        rc = activeIndex;
-                        Console.WriteLine("Current desktop: " + activeIndex);
+                        rc = GetBool(_cfg, "vd_fail_query", false) ? -1 : activeIndex;
+                        if (rc >= 0) Console.WriteLine("Current desktop: " + activeIndex);
                     }
                     else if (upper == "COUNT" || upper == "C")
                     {

@@ -24,11 +24,11 @@ async function checkDocs(page: Electron.WebContents) {
   const run = (code: string) => page.executeJavaScript(code);
   const debug = page.debugger;
   debug.attach();
-  const resize = (height: number) => debug.sendCommand('Emulation.setDeviceMetricsOverride', {
-    width: 1440, height, deviceScaleFactor: 1, mobile: false,
+  const resize = (height: number, width = 1440) => debug.sendCommand('Emulation.setDeviceMetricsOverride', {
+    width, height, deviceScaleFactor: 1, mobile: false,
   });
   const motion = (value: string) => debug.sendCommand('Emulation.setEmulatedMedia', {
-    features: [{ name: 'prefers-reduced-motion', value }],
+    features: [{ name: 'prefers-reduced-motion', value }, { name: 'prefers-color-scheme', value: 'dark' }],
   });
   const settle = () => run('new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))');
   const selected = () => run("document.querySelector('[name=tour]:checked').value");
@@ -37,12 +37,33 @@ async function checkDocs(page: Electron.WebContents) {
     await motion('no-preference');
     await debug.sendCommand('Page.enable');
     await debug.sendCommand('Page.addScriptToEvaluateOnNewDocument', {
-      source: `Object.defineProperty(window, 'chrome', {configurable: false}); delete window.ViewTimeline;`,
+      source: `Object.defineProperty(window, 'chrome', {configurable: false});
+        delete window.ScrollTimeline;
+        localStorage.setItem('thorddd-theme', 'unknown');`,
     });
+    const theme = () => run("document.querySelector('[data-theme-toggle]').ariaChecked");
     for (const file of ['index.html', 'about/index.html']) {
       await page.loadFile(resolve('../docs', file));
-      assert.ok(await run("document.querySelector('[data-theme-toggle]').hasAttribute('aria-checked')"), file);
+      assert.equal(await theme(), 'true', file);
+      await run(`localStorage.setItem('thorddd-theme', 'light');
+        dispatchEvent(new StorageEvent('storage', {key: 'thorddd-theme', storageArea: localStorage, newValue: 'light'}))`);
+      assert.equal(await theme(), 'false', file);
+      await run(`localStorage.removeItem('thorddd-theme');
+        dispatchEvent(new PageTransitionEvent('pageshow', {persisted: true}))`);
+      assert.equal(await theme(), 'true', file);
     }
+    const pressQ = (shiftKey: boolean) => run(`
+      document.dispatchEvent(new KeyboardEvent('keydown', {key: 'Q', shiftKey: ${shiftKey}}));
+      document.querySelector('.dock').dataset.state`);
+    assert.equal(await pressQ(true), 'docked');
+    assert.equal(await pressQ(false), 'stopping');
+    await run(`scrollTo({top: document.querySelector('#features').offsetTop - 700, behavior: 'instant'})`);
+    await settle();
+    const headingY = () => run("document.querySelector('#features h2').getBoundingClientRect().top");
+    const top = await headingY();
+    await run("dispatchEvent(new Event('resize'))");
+    await settle();
+    assert.ok(Math.abs(await headingY() - top) < 0.01, 'Heading moved without scrolling');
     await motion('reduce');
     await settle();
     assert.equal(await run("document.querySelector('.strips').classList.contains('parked')"), false);
@@ -74,6 +95,21 @@ async function checkDocs(page: Electron.WebContents) {
     await motion('no-preference');
     await settle();
     assert.equal(await selected(), 'ready');
+    await resize(700, 320);
+    await run("document.documentElement.style.fontSize = '24px'");
+    await settle();
+    assert.ok(await run(`[...document.querySelectorAll('.chapters a')].every(link => {
+      link.focus();
+      const { left, right } = link.getBoundingClientRect();
+      return left >= 0 && right <= innerWidth;
+    })`), 'A focused chapter is clipped');
+    await run(`document.querySelector('.flow-foot').scrollIntoView({behavior: 'instant'})`);
+    await settle();
+    const progress = () => run("document.querySelector('.chapters i').getBoundingClientRect().right");
+    const beforeEnd = await progress();
+    await run("document.querySelector('[name=flow][value=end]').click()");
+    await settle();
+    assert.ok(await progress() > beforeEnd, 'Shorter instructions should advance chapter progress');
   } finally {
     debug.detach();
   }
@@ -1565,6 +1601,7 @@ async function smoke() {
     titleBarStyle: 'hidden',
     titleBarOverlay: { height: 44 },
     webPreferences: {
+      partition: 'demo',
       sandbox: true,
       contextIsolation: true,
       nodeIntegration: false,
