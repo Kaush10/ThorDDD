@@ -57,7 +57,7 @@ export interface WindowsMonitorInfo {
 export type ScreenRole = 'top' | 'bottom';
 
 export interface MonitorAssignment {
-  mode: 'dual-auto' | 'dual-manual' | 'single-windowed';
+  mode: 'dual-auto' | 'dual-manual' | 'single-windowed' | 'single-fullscreen';
   topMonitor: WindowsMonitorInfo;
   bottomMonitor: WindowsMonitorInfo;
   topWindowOrigin: { x: number; y: number };
@@ -70,6 +70,9 @@ export type QualityPresetId = 'balanced' | 'competitive-120' | 'maximum-99m' | '
 export type VideoCodec = 'h264' | 'h265';
 export const AUDIO_CODECS = ['raw', 'opus', 'aac', 'flac', 'none'] as const;
 export type AudioCodec = (typeof AUDIO_CODECS)[number];
+/** Auto fills each monitor when the screens have one each, and opens windows when they share one. */
+export const WINDOW_MODES = ['auto', 'fullscreen', 'windowed'] as const;
+export type WindowMode = (typeof WINDOW_MODES)[number];
 export type ThemePreference = 'system' | 'light' | 'dark';
 
 export interface ThorSettings {
@@ -85,6 +88,7 @@ export interface ThorSettings {
     bottomMonitorId: string | null;
     manualBottomWindowY: number;
     useManualCoordinates: boolean;
+    windowMode: WindowMode;
     bottomDisplayIdMode: 'auto' | 'manual';
     bottomDisplayIdOverride: number;
     bottomWidth: number;
@@ -98,6 +102,8 @@ export interface ThorSettings {
     operatingRateFps: 60 | 120;
     audioCodec: AudioCodec;
     gamepadUhid: boolean;
+    /** Turns the handheld's own panels off while both screens stream. */
+    turnScreenOff: boolean;
     useVirtualDesktop: boolean;
   };
   general: {
@@ -116,7 +122,7 @@ export interface ThorSettings {
 /** The stream values a preset sets. The virtual desktop choice is separate from quality. */
 export type PresetStream = Omit<ThorSettings['stream'], 'useVirtualDesktop'>;
 
-/** Which Windows monitor each Thor screen opens on. */
+/** Which Windows monitor each Thor screen opens on, and whether it fills that monitor. */
 export type Arrangement = Pick<
   ThorSettings['display'],
   | 'mappingMode'
@@ -124,6 +130,7 @@ export type Arrangement = Pick<
   | 'bottomMonitorId'
   | 'useManualCoordinates'
   | 'manualBottomWindowY'
+  | 'windowMode'
 >;
 
 export type ProfileId = `profile:${string}`;

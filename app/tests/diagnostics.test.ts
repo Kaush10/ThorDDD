@@ -393,6 +393,16 @@ describe('diagnostics report', () => {
 
     input.settings = createDefaultSettings();
     expect(JSON.parse(formatDiagnostics(input)).preset).toMatch(/^Maximum 99M: /);
+
+    input.settings.display.windowMode = 'windowed';
+    input.settings.stream.turnScreenOff = true;
+    input.settings.preset = 'custom';
+    const docked = JSON.parse(formatDiagnostics(input));
+    expect(docked.preset).toMatch(/^Custom: .* at 120 Hz, handheld screens off$/);
+    expect(docked.settings).toMatchObject({
+      display: { windowMode: 'windowed' },
+      stream: { turnScreenOff: true },
+    });
   });
 
   it('collects engine state, the journal on disk and logs, and hides a phone that was unplugged', async () => {

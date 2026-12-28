@@ -314,6 +314,7 @@ export function Companion({ ui }: { ui: UI }) {
                 <span className="detail">
                   {desktop ? 'Dedicated virtual desktop' : 'Current desktop'} · {sound}
                   {v.gamepadUhid ? ' · Controller passthrough' : ''}
+                  {v.turnScreenOff ? ' · Handheld screens off' : ''}
                 </span>
               }
             />

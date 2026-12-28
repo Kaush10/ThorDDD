@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import {
   createDefaultSettings,
+  currentPreset,
   FakeClock,
   FakeCommandRunner,
   FakeDisplayProvider,
@@ -386,6 +387,45 @@ describe('device preferences in the report', () => {
     const text = await api.copyDiagnostics();
     expect(text.length).toBeLessThan(65_536);
     expect(JSON.parse(text).settings.savedDevices).toBe(5_000);
+  });
+});
+
+describe('the window mode and screen-off choice during a session', () => {
+  it('stay as they were at Start until cleanup ends, and an edit waits for the next dock', async () => {
+    const { engine, api, runner } = await launch([A]);
+    await api.updateSettings({ stream: { turnScreenOff: true }, display: { windowMode: 'windowed' } });
+    const seen = new Set<string>();
+    engine.onStateChange((s) => {
+      seen.add(`${s.state} ${currentPreset(engine.getSettings(), s).stream.turnScreenOff}`);
+    });
+    // The write lands while docking, before either stream has launched.
+    runner.onExecOnce(
+      (c) => c.args.includes('dumpsys'),
+      async () => {
+        await api.updateSettings({ stream: { turnScreenOff: false }, display: { windowMode: 'auto' } });
+        return {};
+      },
+    );
+    const streams = () => runner.calls.filter((c) => c.kind === 'spawn').map((c) => c.args);
+    await engine.startDock();
+    expect(engine.getSnapshot()).toMatchObject({
+      state: 'ActiveSession',
+      session: { stream: { turnScreenOff: true }, monitorAssignment: { fullscreen: false } },
+    });
+    expect(streams().map((args) => args.includes('--turn-screen-off'))).toEqual([true, false]);
+    expect(streams().flat()).not.toContain('--fullscreen');
+
+    await engine.stopSession();
+    expect([...seen]).toEqual([
+      'Docking true',
+      'ActiveSession true',
+      'CleaningUp true',
+      'Connecting false',
+    ]);
+
+    await engine.startDock();
+    expect(streams().flat().filter((arg) => arg === '--turn-screen-off')).toHaveLength(1);
+    expect(streams().slice(2).every((args) => args.includes('--fullscreen'))).toBe(true);
   });
 });
 

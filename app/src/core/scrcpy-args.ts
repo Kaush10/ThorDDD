@@ -12,6 +12,7 @@ interface ScrcpyScreenArgsInput {
   operatingRateFps: 60 | 120;
   audioCodec: AudioCodec;
   gamepadUhid: boolean;
+  turnScreenOff: boolean;
 }
 
 function buildCodecOptionsString(operatingRateFps: 60 | 120): string {
@@ -68,6 +69,11 @@ export function buildScrcpyArgs(input: ScrcpyScreenArgsInput): string[] {
     args.push('--gamepad=uhid');
   }
 
+  // One request turns off both panels, so the bottom stream never sends its own.
+  if (isTop && input.turnScreenOff) {
+    args.push('--turn-screen-off');
+  }
+
   args.push(`--window-x=${Math.trunc(input.windowOrigin.x)}`);
   args.push(`--window-y=${Math.trunc(input.windowOrigin.y)}`);
 
@@ -117,6 +123,7 @@ export function buildDualScrcpyArgs(params: {
       bitrateMbps: stream.topBitrateMbps,
       audioCodec: stream.audioCodec,
       gamepadUhid: stream.gamepadUhid,
+      turnScreenOff: stream.turnScreenOff,
     }),
     bottomArgs: buildScrcpyArgs({
       ...shared,
@@ -126,6 +133,7 @@ export function buildDualScrcpyArgs(params: {
       bitrateMbps: stream.bottomBitrateMbps,
       audioCodec: 'none',
       gamepadUhid: false,
+      turnScreenOff: false,
     }),
   };
 }

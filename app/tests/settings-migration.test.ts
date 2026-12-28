@@ -15,6 +15,7 @@ import {
   parseBitrateToMbps,
   parseLegacySettings,
   QUALITY_PRESETS,
+  saveProfile,
   SESSION_JOURNAL_FILENAME,
   SessionJournalStore,
   SETTINGS_FILENAME,
@@ -261,6 +262,28 @@ describe('Settings Store, Quality Presets & Legacy config/settings.txt Migration
     const custom = { ...before, preset: 'custom', stream: { ...before.stream, topBitrateMbps: 80 } };
     fs.seedFile(`data/${SETTINGS_FILENAME}`, JSON.stringify(custom));
     expect(await store.load()).toEqual({ ...custom, profiles: [] });
+  });
+
+  it('keeps the active profile of a settings.json from before the window mode and screen-off choices', async () => {
+    const fs = new InMemoryFileSystem();
+    const store = new SettingsStore({ dataDir: 'data', fs, clock: new FakeClock() });
+    const saved = saveProfile(createDefaultSettings(), 'Desk', 'profile:desk');
+    const old = JSON.stringify(saved, (key, value) =>
+      key === 'windowMode' || key === 'turnScreenOff' ? undefined : value,
+    );
+    fs.seedFile(`data/${SETTINGS_FILENAME}`, old);
+    const loaded = await store.load();
+    expect(loaded).toEqual(saved);
+    // The filled-in defaults still match what the profile stores.
+    const { preset: _, ...unnamed } = loaded;
+    expect((await store.save(unnamed)).preset).toBe('profile:desk');
+
+    const typo = { ...saved, display: { windowMode: 'Windowed' }, stream: { turnScreenOff: 'true' } };
+    fs.seedFile(`data/${SETTINGS_FILENAME}`, JSON.stringify(typo));
+    expect(await store.load()).toMatchObject({
+      display: { windowMode: 'auto' },
+      stream: { turnScreenOff: false },
+    });
   });
 
   it('keeps the usable profiles from a hand-edited settings.json and drops the rest', async () => {

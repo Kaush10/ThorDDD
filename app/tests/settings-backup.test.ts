@@ -85,6 +85,23 @@ describe('backup file', () => {
     });
   });
 
+  it('restores a backup from before the window mode and screen-off choices unchanged', () => {
+    const { preset, profiles, devices, display, stream, general } = personal();
+    const old = edited(({ settings }) => {
+      delete settings.display.windowMode;
+      delete settings.stream.turnScreenOff;
+      for (const profile of settings.profiles) {
+        delete profile.arrangement.windowMode;
+        delete profile.stream.turnScreenOff;
+      }
+    });
+    expect(old).not.toMatch(/windowMode|turnScreenOff/);
+    expect(parseBackup(old)).toEqual({
+      settings: { preset, profiles, devices, display, stream, general },
+    });
+    expect([display.windowMode, stream.turnScreenOff]).toEqual(['auto', false]);
+  });
+
   it.each([
     ['', 'not valid JSON'],
     ['{"format":', 'not valid JSON'],
@@ -108,6 +125,10 @@ describe('backup file', () => {
     ['profiles.0', (s) => s.profiles.unshift(null)],
     ['general.theme', (s) => (s.general.theme = 'sepia')],
     ['general.globalStopShortcut', (s) => (s.general.globalStopShortcut = 'CommandOrControl+C')],
+    ['stream.turnScreenOff', (s) => (s.stream.turnScreenOff = 'yes')],
+    ['display.windowMode', (s) => (s.display.windowMode = 'maximized')],
+    ['profiles.1.stream.turnScreenOff', (s) => (s.profiles[1].stream.turnScreenOff = 1)],
+    ['profiles.0.arrangement.windowMode', (s) => (s.profiles[0].arrangement.windowMode = null)],
     ['general.telemetry', (s) => (s.general.telemetry = true)],
     ['migration', (s) => (s.migration = { legacyConfigImported: false })],
     ['preset', (s) => (s.preset = 'profile:missing')],
@@ -145,6 +166,10 @@ describe('backup file', () => {
     renamed.profiles[0]!.name = 'Day racing';
     renamed.stream.useVirtualDesktop = false;
     expect(describeChanges(personal(), renamed)).toBe('Profiles: 2 replaced · Video & audio');
+    const docked = personal();
+    docked.stream.turnScreenOff = true;
+    docked.display.windowMode = 'windowed';
+    expect(describeChanges(personal(), docked)).toBe('Video & audio · Displays');
   });
 });
 

@@ -170,7 +170,7 @@ function windowed(monitor: WindowsMonitorInfo, warning: string): MonitorAssignme
 function fullscreen(
   topMonitor: WindowsMonitorInfo,
   bottomMonitor: WindowsMonitorInfo,
-  mode: 'dual-auto' | 'dual-manual',
+  mode: MonitorAssignment['mode'],
 ): MonitorAssignment {
   return {
     mode,
@@ -182,7 +182,29 @@ function fullscreen(
   };
 }
 
+/** The automatic layout, with the user's window mode over it. */
 export function resolveMonitorLayout(
+  monitors: readonly WindowsMonitorInfo[],
+  settings: ThorSettings,
+): MonitorAssignment {
+  const layout = autoLayout(monitors, settings);
+  const { windowMode } = settings.display;
+  const { topMonitor, bottomMonitor } = layout;
+  if (windowMode === 'auto' || layout.fullscreen === (windowMode === 'fullscreen')) return layout;
+  if (windowMode === 'fullscreen') {
+    return {
+      ...fullscreen(topMonitor, bottomMonitor, 'single-fullscreen'),
+      warning: 'Both screens fill the same monitor. The bottom screen opens in front.',
+    };
+  }
+  if (topMonitor.id === bottomMonitor.id) {
+    return windowed(topMonitor, 'One monitor detected. Windows will open side by side.');
+  }
+  // The fullscreen origins sit inside each monitor, so both title bars stay in reach.
+  return { ...fullscreen(topMonitor, bottomMonitor, layout.mode), fullscreen: false };
+}
+
+function autoLayout(
   monitors: readonly WindowsMonitorInfo[],
   settings: ThorSettings,
 ): MonitorAssignment {
@@ -208,7 +230,7 @@ export function resolveMonitorLayout(
     };
   }
 
-  // Single monitor: never stack two fullscreen windows on top of each other
+  // Single monitor: side by side, so neither window hides the other
   if (monitors.length === 1) {
     return windowed(primary, 'One monitor detected. Windows will open side by side.');
   }

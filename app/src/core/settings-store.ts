@@ -28,6 +28,8 @@ import {
   type ThorSettings,
   type UserProfile,
   type VideoCodec,
+  WINDOW_MODES,
+  type WindowMode,
 } from './types';
 
 export const SETTINGS_FILENAME = 'settings.json';
@@ -72,6 +74,7 @@ export function createDefaultSettings(): ThorSettings {
       bottomMonitorId: null,
       manualBottomWindowY: 1080,
       useManualCoordinates: false,
+      windowMode: 'auto',
       bottomDisplayIdMode: 'auto',
       bottomDisplayIdOverride: 4,
       bottomWidth: 720,
@@ -85,6 +88,7 @@ export function createDefaultSettings(): ThorSettings {
       operatingRateFps: 120,
       audioCodec: 'raw',
       gamepadUhid: true,
+      turnScreenOff: false,
       useVirtualDesktop: true,
     },
     general: {
@@ -129,6 +133,9 @@ function sanitizeDisplay(raw: unknown): ThorSettings['display'] {
       rawDisplay.useManualCoordinates,
       defaults.display.useManualCoordinates,
     ),
+    windowMode: WINDOW_MODES.includes(rawDisplay.windowMode as WindowMode)
+      ? (rawDisplay.windowMode as WindowMode)
+      : defaults.display.windowMode,
     bottomDisplayIdMode:
       validBottomId && rawDisplay.bottomDisplayIdMode === 'manual'
         ? 'manual'
@@ -173,6 +180,7 @@ function sanitizeStream(raw: unknown): ThorSettings['stream'] {
     operatingRateFps,
     audioCodec,
     gamepadUhid: asBool(rawStream.gamepadUhid, defaults.stream.gamepadUhid),
+    turnScreenOff: asBool(rawStream.turnScreenOff, defaults.stream.turnScreenOff),
     useVirtualDesktop: asBool(rawStream.useVirtualDesktop, defaults.stream.useVirtualDesktop),
   };
 }

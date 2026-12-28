@@ -159,6 +159,12 @@ describe('SettingsStore, Presets & Commands Hardening', () => {
     expect(() => validatePatch({ display: { topMonitorId: '   ' } })).toThrow();
     expect(() => validatePatch({ stream: { audioCodec: '  raw  ' } })).toThrow();
     expect(() => validatePatch({ display: { bottomWidth: undefined } })).toThrow();
+    const docked = { display: { windowMode: 'windowed' }, stream: { turnScreenOff: true } };
+    expect(validatePatch(docked)).toEqual(docked);
+    for (const windowMode of ['Windowed', 'maximized', null, true]) {
+      expect(() => validatePatch({ display: { windowMode } })).toThrow('Invalid setting');
+    }
+    expect(() => validatePatch({ stream: { turnScreenOff: 'true' } })).toThrow('Invalid setting');
 
     // Non-plain prototypes at root or group level are rejected
     const customProtoRoot = Object.create({ stream: { audioCodec: 'opus' } });

@@ -9,7 +9,7 @@ import {
 import type { MonitorAssignment, ScreenRole, WindowsMonitorInfo } from '../core/types';
 import { resolution, resolveMonitorNumber } from './model';
 
-const STAGE = { width: 540, height: 200 };
+const STAGE = { width: 540, height: 180 };
 /** Space between neighboring monitors, and around two windows that share one. */
 const GAP = 6;
 const ARROWS: Partial<Record<string, Direction>> = {
@@ -79,9 +79,10 @@ export function MonitorCanvas({
     height: b.height * scale - GAP,
   });
   type Pair = Record<ScreenRole, WindowsMonitorInfo>;
+  const sideBySide = (pair: Pair) => pair.top.id === pair.bottom.id && !assignment.fullscreen;
   const place = (role: ScreenRole, pair: Pair) => {
     const box = frame(pair[role]);
-    if (pair.top.id !== pair.bottom.id) return box;
+    if (!sideBySide(pair)) return box;
     const half = (box.width - 3 * GAP) / 2;
     return {
       left: box.left + GAP + (role === 'bottom' ? half + GAP : 0),
@@ -105,11 +106,10 @@ export function MonitorCanvas({
   /** A screen's monitor, the side it is on, its size and its Windows density. */
   const spot = (role: ScreenRole, pair: Pair) => {
     const monitor = pair[role];
-    const shared = pair.top.id === pair.bottom.id;
     const half = role === 'top' ? 'Left half' : 'Right half';
     return {
       number: resolveMonitorNumber(monitors, monitor, pair.top),
-      side: shared
+      side: sideBySide(pair)
         ? half
         : monitor.id === primary.id
           ? 'Primary'
