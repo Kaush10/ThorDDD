@@ -164,7 +164,7 @@ function App({ initial }: { initial: AppBootstrapPayload }) {
   const tray = board.startsWith('tray-');
   return (
     <Theme.Provider value={data.resolvedTheme}>
-      <LogsContext.Provider value={demo ? null : logStore}>
+      <LogsContext.Provider value={logStore}>
         <div data-theme={data.resolvedTheme} data-board={board} className={tray ? 'tray' : 'window'}>
           {tray ? (
             <TrayPreview ui={ui} />

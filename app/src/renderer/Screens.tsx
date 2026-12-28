@@ -15,7 +15,16 @@ import { checkReadiness, type ReadinessCheck } from '../core/readiness';
 import type { ActiveSessionContext, LogEntry } from '../core/types';
 import { AppIcon, Button, LogsContext, PrefRow, Segmented, Status, Surface } from './kit';
 import { ThorPlate } from './ThorPlate';
-import { describeSession, formatLogTimestamp, safeCall, type UI } from './model';
+import {
+  describeSession,
+  filterLogs,
+  formatLogTimestamp,
+  LOG_FILTERS,
+  opensLogSearch,
+  safeCall,
+  type LogFilter,
+  type UI,
+} from './model';
 
 const LOG_ROW_PITCH = 22;
 const LOG_WINDOW_THRESHOLD = 120;
@@ -186,26 +195,22 @@ const outcomeTone = { 'Clean exit': undefined, Recovered: 'warn', Error: 'error'
 export function Diagnostics({ ui }: { ui: UI }) {
   const { snapshot, isDemoMode, recentSessions } = ui;
   const logStore = useContext(LogsContext);
-  const recentLogs = useSyncExternalStore(
-    logStore ? logStore.subscribe : NOOP_SUBSCRIBE,
-    () => (logStore ? logStore.get() : ui.recentLogs),
-    () => ui.recentLogs,
-  );
-  const [filter, setFilter] = useState('All');
+  const getLogs = () => (logStore ? logStore.get() : ui.recentLogs);
+  const logs = useSyncExternalStore(logStore ? logStore.subscribe : NOOP_SUBSCRIBE, getLogs, getLogs);
+  const [filter, setFilter] = useState<LogFilter>('All');
+  const [query, setQuery] = useState('');
+  const search = useRef<HTMLInputElement>(null);
   const [reported, setReported] = useState('');
   const reportRequest = useRef(0);
   const [restored, setRestored] = useState<boolean | null>(null);
+  /** The first row to render once the log is long, or null while it follows the newest line. */
   const [windowStart, setWindowStart] = useState<number | null>(null);
   const log = useRef<HTMLDivElement>(null);
   const following = useRef(true);
   const displayId = snapshot.state === 'ActiveSession' ? snapshot.session.bottomDisplayId : 4;
-  const entries = useMemo(
-    () =>
-      filter === 'All'
-        ? recentLogs
-        : recentLogs.filter((e) => e.level === (filter === 'Warnings' ? 'warn' : 'error')),
-    [recentLogs, filter],
-  );
+  const entries = useMemo(() => filterLogs(logs, filter, query), [logs, filter, query]);
+  const searching = query.trim() !== '';
+  const narrowed = logs.length > 0 && (searching || filter !== 'All');
   const windowed = entries.length > LOG_WINDOW_THRESHOLD;
   const maxStart = windowed ? entries.length - LOG_WINDOW_SIZE : 0;
   const start = windowed ? (windowStart === null ? maxStart : Math.min(windowStart, maxStart)) : 0;
@@ -213,10 +218,29 @@ export function Diagnostics({ ui }: { ui: UI }) {
   const visible = windowed ? entries.slice(start, end) : entries;
   const topPad = start > 0 ? start * LOG_ROW_PITCH - 4 : 0;
   const bottomPad = end < entries.length ? (entries.length - end) * LOG_ROW_PITCH - 4 : 0;
+  const followNewest = () => {
+    following.current = true;
+    setWindowStart(null);
+  };
+  const searchFor = (text: string) => {
+    followNewest();
+    setQuery(text);
+  };
   // The newest line is the one worth seeing, unless the user has scrolled up to read.
   useLayoutEffect(() => {
     if (following.current && log.current) log.current.scrollTop = log.current.scrollHeight;
-  }, [entries]);
+  }, [entries, windowStart]);
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const typing = e.target instanceof Element && e.target.matches('input, textarea, select');
+      if (!opensLogSearch(e, typing)) return;
+      e.preventDefault();
+      search.current?.focus();
+      search.current?.select();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
   useEffect(() => {
     if (!reported) return;
     const id = setTimeout(() => setReported(''), 6000);
@@ -293,17 +317,67 @@ export function Diagnostics({ ui }: { ui: UI }) {
         </Surface>
       </section>
       <section className="column groups grow" style={{ minWidth: 0 }}>
-        <h2>Session log</h2>
-        <Surface style={{ flexGrow: 1, minHeight: 0 }}>
+        <div className="row between">
+          <h2>Session log</h2>
+          <span role="status" className="count">
+            {narrowed && (entries.length ? `${entries.length} of ${logs.length}` : '0 matches')}
+          </span>
+        </div>
+        <Surface style={{ position: 'relative', flexGrow: 1, minHeight: 0 }}>
           <div className="row toolbar">
             <Segmented
               name="Show"
-              options={['All', 'Warnings', 'Errors']}
+              options={Object.keys(LOG_FILTERS)}
               value={filter}
               onChange={(value) => {
-                following.current = true;
-                setWindowStart(null);
-                setFilter(value);
+                followNewest();
+                setFilter(value as LogFilter);
+              }}
+            />
+            <div className="row control text-field search">
+              <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
+                <path d="M8 8L10.75 10.75M9 5A4 4 0 1 1 1 5A4 4 0 1 1 9 5Z" />
+              </svg>
+              <input
+                ref={search}
+                type="search"
+                aria-label="Filter session log"
+                placeholder="Filter log…"
+                spellCheck={false}
+                value={query}
+                onChange={(e) => searchFor(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key !== 'Escape') return;
+                  e.preventDefault();
+                  if (query) searchFor('');
+                  else e.currentTarget.blur();
+                }}
+              />
+              {query && (
+                <button
+                  aria-label="Clear filter"
+                  // Escape does this from the keyboard.
+                  tabIndex={-1}
+                  onClick={() => {
+                    searchFor('');
+                    search.current?.focus();
+                  }}
+                >
+                  <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true">
+                    <circle cx="7" cy="7" r="7" />
+                    <path d="M4.75 4.75L9.25 9.25M9.25 4.75L4.75 9.25" />
+                  </svg>
+                </button>
+              )}
+            </div>
+            <Button
+              label="Clear"
+              name="Clear session log"
+              variant="plain"
+              disabled={!logs.length}
+              onClick={() => {
+                followNewest();
+                logStore?.clear();
               }}
             />
           </div>
@@ -313,20 +387,23 @@ export function Diagnostics({ ui }: { ui: UI }) {
             onScroll={({ currentTarget: el }) => {
               const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 18;
               following.current = atBottom;
-              if (!windowed) return;
-              if (atBottom) {
-                setWindowStart(null);
-              } else {
-                const next = Math.max(
-                  0,
-                  Math.min(maxStart, Math.floor(el.scrollTop / LOG_ROW_PITCH) - LOG_OVERSCAN),
-                );
-                setWindowStart(next);
-              }
+              setWindowStart(
+                atBottom
+                  ? null
+                  : Math.max(0, Math.floor(el.scrollTop / LOG_ROW_PITCH) - LOG_OVERSCAN),
+              );
             }}
           >
             {entries.length === 0 && (
-              <p>{filter === 'All' ? 'Nothing logged yet.' : `No ${filter.toLowerCase()}.`}</p>
+              <p>
+                {!logs.length
+                  ? logStore?.isCleared()
+                    ? 'Log cleared. The report keeps earlier lines.'
+                    : 'Nothing logged yet.'
+                  : searching
+                    ? 'No matching log lines.'
+                    : `No ${filter.toLowerCase()}.`}
+              </p>
             )}
             {topPad > 0 && <div aria-hidden="true" style={{ height: topPad, flexShrink: 0 }} />}
             {visible.map((e) => (
@@ -334,6 +411,20 @@ export function Diagnostics({ ui }: { ui: UI }) {
             ))}
             {bottomPad > 0 && <div aria-hidden="true" style={{ height: bottomPad, flexShrink: 0 }} />}
           </div>
+          {windowStart !== null && entries.length > 0 && (
+            <button
+              className="row jump"
+              onClick={() => {
+                followNewest();
+                log.current?.focus();
+              }}
+            >
+              <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
+                <path d="M5 1.25V8.75M1.75 5.5L5 8.75L8.25 5.5" />
+              </svg>
+              Jump to latest
+            </button>
+          )}
         </Surface>
         <h2 id="recent-sessions">Recent sessions</h2>
         <Surface>
