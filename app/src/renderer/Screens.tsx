@@ -10,7 +10,7 @@ import {
 } from 'react';
 import { currentDeviceName, dockChoice } from '../core/devices';
 import { currentPreset } from '../core/presets';
-import { shortcutLabel, shortcutTaken } from '../core/shortcut';
+import { shortcutLabel, shortcutWarning } from '../core/shortcut';
 import { checkReadiness, type ReadinessCheck } from '../core/readiness';
 import type { ActiveSessionContext, LogEntry } from '../core/types';
 import { AppIcon, Button, LogsContext, PrefRow, Segmented, Status, Surface } from './kit';
@@ -452,7 +452,7 @@ export function TrayPreview({ ui: { snapshot, settings } }: { ui: UI }) {
         {active && !shortcutUnavailable && <span>{shortcutLabel(globalStopShortcut)}</span>}
       </div>
       {shortcutUnavailable && (
-        <div style={{ opacity: 0.4 }}>{shortcutTaken(globalStopShortcut)}</div>
+        <div style={{ opacity: 0.4 }}>{shortcutWarning(globalStopShortcut)}</div>
       )}
       {dockChoice(snapshot, null, settings.devices) && (
         <div>

@@ -41,7 +41,7 @@ vi.mock('electron', () => ({
     off: vi.fn(),
   },
   nativeImage: { createFromPath: vi.fn((p: string) => ({ path: p })) },
-  globalShortcut: { register: vi.fn(() => true), unregister: vi.fn() },
+  globalShortcut: { register: vi.fn(() => true), unregister: vi.fn(), unregisterAll: vi.fn() },
 }));
 
 beforeEach(() => {
@@ -61,6 +61,7 @@ it('owns Ctrl+Shift+Q only between ActiveSession and cleanup', () => {
   const engine = {
     getSnapshot: () => snapshot,
     getSettings: createDefaultSettings,
+    reportStopShortcut: vi.fn(),
     onSettingsChange: () => () => {},
     onStateChange: (cb: () => void) => {
       refresh = cb;
@@ -113,6 +114,7 @@ it('updates tooltip at 1 Hz during ActiveSession without reloading tray icons or
   const engine = {
     getSnapshot: () => snapshot,
     getSettings: createDefaultSettings,
+    reportStopShortcut: vi.fn(),
     onSettingsChange: () => () => {},
     onStateChange: () => () => {},
     stopSession: vi.fn(),
@@ -547,6 +549,8 @@ it('registers the saved shortcut for the session, shows it, and releases exactly
     expect(registered()).toEqual(['Ctrl+Alt+F9', 'Alt+7']);
     expect(end().accelerator).toBe('Alt+7');
 
+    vi.mocked(globalShortcut.register).mock.calls[0]![1]();
+    expect(engine.getSnapshot().state).toBe('ActiveSession');
     vi.mocked(globalShortcut.register).mock.lastCall![1]();
     expect(engine.getSnapshot()).toMatchObject({ state: 'CleaningUp', reason: 'hotkey-stop' });
     expect(released()).toEqual(['Ctrl+Alt+F9', 'Alt+7']);
@@ -564,7 +568,7 @@ it('says so everywhere when another app holds the shortcut, and recovers with th
   vi.mocked(globalShortcut.register).mockReturnValue(false);
   const { engine, dispose, menu, header, tooltip } = await trayOnReadyEngine();
   const labels = () => menu().map((item) => item.label);
-  const taken = 'Another app is using Ctrl+Shift+Q';
+  const taken = 'Ctrl+Shift+Q unavailable';
   const later: (boolean | undefined)[] = [];
   engine.onStateChange((s) => {
     if (s.state === 'ActiveSession') later.push(s.session.stopShortcutUnavailable);
@@ -582,14 +586,115 @@ it('says so everywhere when another app holds the shortcut, and recovers with th
     await engine.pollDevicesOnce();
     expect(registered()).toHaveLength(1);
 
+    const diagnostics = () =>
+      engine.formatDiagnostics({
+        appVersion: 'test',
+        platform: 'win32',
+        release: '11',
+        arch: 'x64',
+        hostname: '',
+        usernames: [],
+      });
+    const pending = engine.updateSettings({ general: { globalStopShortcut: 'Ctrl+F8' } });
+    const before = diagnostics();
+    await pending;
+    expect(await before).not.toContain('Ctrl+F8');
+    expect(tooltip()).toContain('Ctrl+F8 unavailable');
+    expect(labels()).toContain('Ctrl+F8 unavailable');
+    const report = JSON.parse(await diagnostics());
+    expect(report.settings.general.globalStopShortcut).toBe('CommandOrControl+F8');
+    expect(report.logs.filter((line: string) => line.includes('unavailable.'))).toEqual([
+      expect.stringContaining(taken),
+      expect.stringContaining('Ctrl+F8 unavailable'),
+    ]);
+
     vi.mocked(globalShortcut.register).mockReturnValue(true);
     await engine.updateSettings({ general: { globalStopShortcut: 'Alt+7' } });
     expect(engine.getSnapshot()).toMatchObject({ session: { stopShortcutUnavailable: false } });
-    expect(labels().filter((l) => l?.startsWith('Another app'))).toEqual([]);
+    expect(labels().filter((l) => l?.endsWith(' unavailable'))).toEqual([]);
     expect(tooltip()).not.toContain('unavailable');
     await engine.stopSession();
     // The refused one was never held, so it must not be released.
     expect(released()).toEqual(['Alt+7']);
+  } finally {
+    dispose();
+  }
+});
+
+it('keeps the session running when registration throws and retries on restart', async () => {
+  const { engine, dispose, tooltip, menu } = await trayOnReadyEngine();
+  vi.mocked(globalShortcut.register).mockImplementationOnce(() => {
+    throw Error('native failure');
+  });
+  try {
+    await engine.startDock();
+    expect(tooltip()).toContain('Ctrl+Shift+Q unavailable');
+    expect(menu().map((item) => item.label)).toContain('Ctrl+Shift+Q unavailable');
+    expect(menu().find((i) => i.label === 'End Session')).toMatchObject({ enabled: true });
+    await engine.stopSession();
+    await engine.startDock();
+    expect(menu().find((i) => i.label === 'End Session')?.accelerator).toBe('Ctrl+Shift+Q');
+  } finally {
+    dispose();
+    await engine.stopSession();
+  }
+});
+
+it('releases the shortcut even if native unregister throws at cleanup or quit', async () => {
+  vi.useFakeTimers();
+  const { engine, dispose, header } = await trayOnReadyEngine();
+  const fail = () => {
+    throw Error('native failure');
+  };
+  try {
+    await engine.startDock();
+    vi.mocked(globalShortcut.unregister).mockImplementationOnce(fail);
+    const stopping = engine.stopSession();
+    expect(header()).toContain('Restoring');
+    await Promise.all([
+      stopping,
+      engine.updateSettings({ general: { globalStopShortcut: 'Alt+7' } }),
+    ]);
+    expect(vi.getTimerCount()).toBe(0);
+    await engine.startDock();
+    vi.mocked(globalShortcut.unregister).mockImplementationOnce(fail);
+    const late = engine.updateSettings({ general: { globalStopShortcut: 'Alt+8' } });
+    dispose();
+    await late;
+    expect(registered()).toEqual(['Ctrl+Shift+Q', 'Alt+7']);
+    expect(globalShortcut.unregisterAll).toHaveBeenCalledTimes(2);
+    expect(traySpies.destroy).toHaveBeenCalledOnce();
+    expect(vi.getTimerCount()).toBe(0);
+  } finally {
+    dispose();
+    await engine.stopSession();
+  }
+});
+
+it('does not restart the tray timer when a refusal listener disposes the tray', async () => {
+  vi.useFakeTimers();
+  const { engine, dispose } = await trayOnReadyEngine();
+  vi.mocked(globalShortcut.register).mockReturnValue(false);
+  engine.onLogsAppend(([entry]) => {
+    if (entry?.message.includes('Ctrl+Shift+Q')) dispose();
+  });
+  await engine.startDock();
+  expect(traySpies.destroy).toHaveBeenCalledOnce();
+  expect(vi.getTimerCount()).toBe(0);
+  await engine.stopSession();
+});
+
+it('finishes a settings write when cleanup starts during a shortcut warning', async () => {
+  const { engine, dispose } = await trayOnReadyEngine();
+  try {
+    await engine.startDock();
+    vi.mocked(globalShortcut.register).mockReturnValue(false);
+    engine.onLogsAppend(([entry]) => {
+      if (entry?.message.includes('Alt+7')) void engine.stopSession();
+    });
+    await engine.updateSettings({ general: { globalStopShortcut: 'Alt+7' } });
+    await engine.stopSession();
+    expect(engine.getSnapshot().state).toBe('Connecting');
   } finally {
     dispose();
   }

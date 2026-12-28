@@ -169,9 +169,9 @@ describe('stop shortcut', () => {
     expect(locked).toMatch(/aria-label="Reset emergency stop shortcut"[^>]* disabled=""/);
 
     const refused = render('active', 'Alt+7', true);
-    const taken = 'Another app is using Alt+7';
+    const taken = 'Alt+7 unavailable';
     expect(refused(Preferences, 'settings-general')).toContain(
-      'Another app is using this shortcut',
+      'This shortcut is unavailable',
     );
     expect(refused(Companion)).toContain(taken);
     expect(refused(Companion)).not.toContain('Stop with');

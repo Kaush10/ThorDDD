@@ -22,7 +22,7 @@ import { ScrcpySupervisor, type SupervisedScrcpyProcess } from './scrcpy-supervi
 import { SessionHistoryStore } from './session-history';
 import { SessionJournalStore } from './session-journal';
 import { createDefaultSettings, SettingsStore } from './settings-store';
-import { shortcutTaken } from './shortcut';
+import { shortcutWarning } from './shortcut';
 import {
   createCoreError,
   InvalidTransitionError,
@@ -641,9 +641,15 @@ export class ThorEngine {
   /** The tray owns the global shortcut and reports here when Windows refuses or grants it. */
   reportStopShortcut(unavailable: boolean): void {
     if (unavailable) {
-      this.logger.warn('engine', `${shortcutTaken(this.settings.general.globalStopShortcut)}.`);
+      this.logger.warn('engine', `${shortcutWarning(this.settings.general.globalStopShortcut)}.`);
     }
-    this.commit({ type: 'STOP_SHORTCUT', unavailable });
+    // A warning listener can start cleanup. Only publish a change to a still-live session.
+    if (
+      this.snapshot.state === 'ActiveSession' &&
+      Boolean(this.snapshot.session.stopShortcutUnavailable) !== unavailable
+    ) {
+      this.commit({ type: 'STOP_SHORTCUT', unavailable });
+    }
   }
 
   private commitSelection(device: DeviceInfo, devices: DeviceInfo[]): EngineSnapshot {
@@ -1572,10 +1578,10 @@ export class ThorEngine {
       snapshot: this.snapshot,
       toolHealth: this.toolHealth,
       settings: this.settings,
-      monitors: await this.getMonitors().catch(() => []),
-      journal: await this.journalStore.load(),
       sessions: this.history.sessions,
       logs: this.logger.getEntries(),
+      monitors: await this.getMonitors().catch(() => []),
+      journal: await this.journalStore.load(),
       serials: [...this.seenSerials],
     });
   }
