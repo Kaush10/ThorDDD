@@ -221,6 +221,12 @@ describe('readiness of the monitor layout', () => {
       'Top 1 · Bottom 2',
     ],
     ['full screen on one', layout(1, { windowMode: 'fullscreen' }), 'note', 'One monitor'],
+    [
+      'full screen after disconnecting the lower monitor',
+      layout(1, { windowMode: 'fullscreen', useManualCoordinates: true, manualBottomWindowY: 1440 }),
+      'note',
+      'One monitor',
+    ],
     ['no monitors', layout(0), 'note', 'No monitors found'],
   ])('reads %s', (_, check, level, status) => {
     expect(check).toMatchObject({ level, status });

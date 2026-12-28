@@ -165,6 +165,16 @@ describe('device and process boundaries', () => {
     expect(android()).toEqual(['shell dumpsys display', 'shell settings get global stay_on_while_plugged_in']);
   });
 
+  it.each(['8', '15'])('restores the dock charging flag in Android power setting %s', async (power) => {
+    const { engine, ready, usb, android, journal } = setup();
+    await ready();
+    usb.power = power;
+    expect((await engine.startDock()).state).toBe('ActiveSession');
+    expect((await journal.load())?.originalStayOnValue).toBe(Number(power));
+    await engine.stopSession();
+    expect(android()).toContain(`shell settings put global stay_on_while_plugged_in ${power}`);
+  });
+
   it('stops docking on a preflight disconnect before wake or launch', async () => {
     const { engine, runner, ready, android } = setup();
     await ready();

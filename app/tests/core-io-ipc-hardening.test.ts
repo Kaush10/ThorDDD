@@ -226,7 +226,7 @@ describe('Core I/O, Parsers, Journal, LogBuffer, IPC & Self-Test Hardening', () 
 
     runner.onExec(
       (c) => c.args[0] === '/GetCurrentDesktop',
-      () => ({ exitCode: 0, stdout: "Current desktop: 'Error Triage' (desktop number 2)\n" }),
+      () => ({ exitCode: 0, stdout: "Current desktop: 'Sam's Error Triage' (desktop number 2)\n" }),
     );
     runner.onExec(
       (c) => c.args[0] === '/New',
@@ -234,7 +234,9 @@ describe('Core I/O, Parsers, Journal, LogBuffer, IPC & Self-Test Hardening', () 
     );
     runner.onExec(
       (c) => Boolean(c.args[0]?.startsWith('/Switch:')),
-      (c) => ({ exitCode: 0, stdout: `Switched to desktop 'Error Triage' (desktop number ${c.args[0]!.split(':')[1]})\n` }),
+      (c) => ({ stdout: c.args[0] === '/Switch:2'
+        ? "Switched to desktop 'Sam's Error Triage' (desktop number 2)\n"
+        : 'Switching to virtual desktop number 0\n' }),
     );
     runner.onExec(
       (c) => Boolean(c.args[0]?.startsWith('/Remove:')),
@@ -258,6 +260,7 @@ describe('Core I/O, Parsers, Journal, LogBuffer, IPC & Self-Test Hardening', () 
       desktopName: '  \u0000\r\n ',
     });
     expect(cleanup.switched).toBe(true);
+    expect(runner.calls.some((c) => c.args[0] === '/Switch:0')).toBe(false);
     expect(cleanup.removed).toBe(false);
     expect(cleanup.warnings).toHaveLength(1);
 
