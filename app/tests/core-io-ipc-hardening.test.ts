@@ -389,7 +389,41 @@ describe('Core I/O, Parsers, Journal, LogBuffer, IPC & Self-Test Hardening', () 
     }
   });
 
-  it('selfTest removes dataDir recursively even when stray .corrupt or .tmp files remain', async () => {
+  it('keeps the previous backup intact if the export runs out of space', async () => {
+    const dir = await fsPromises.mkdtemp(path.join(os.tmpdir(), 'ThorDDD-verify-'));
+    const filePath = path.join(dir, 'backup.json');
+    await fsPromises.writeFile(filePath, 'previous');
+    vi.doMock('electron', () => ({
+      app: { getPath: () => dir },
+      dialog: { showSaveDialog: async () => ({ canceled: false, filePath }) },
+    }));
+    const open = fsPromises.open.bind(fsPromises);
+    const partial = async (file: Parameters<typeof open>[0]) => {
+      await fsPromises.writeFile(file, '{');
+      throw Error('disk full');
+    };
+    vi.doMock('node:fs/promises', () => ({ writeFile: partial, default: fsPromises }));
+    vi.spyOn(fsPromises, 'open').mockImplementation(async (...args) => {
+      const handle = await open(...args);
+      vi.spyOn(handle, 'writeFile').mockImplementation(async () => {
+        await handle.write('{');
+        throw Error('disk full');
+      });
+      return handle;
+    });
+    try {
+      const { fileDialogs } = await import('../src/main/dialogs');
+      await expect(fileDialogs({} as BrowserWindow).saveBackup('{}')).rejects.toThrow('disk full');
+      expect(await fsPromises.readFile(filePath, 'utf8')).toBe('previous');
+    } finally {
+      vi.doUnmock('node:fs/promises');
+      vi.doUnmock('electron');
+      vi.resetModules();
+      await fsPromises.rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('selfTest rejects a missing clean journal and removes stray corrupt and temporary files', async () => {
     vi.resetModules();
     let capturedDataDir = '';
     vi.doMock('electron', () => ({
@@ -400,6 +434,9 @@ describe('Core I/O, Parsers, Journal, LogBuffer, IPC & Self-Test Hardening', () 
       const actual = await vi.importActual<typeof import('../src/core')>('../src/core');
       return {
         ...actual,
+        SessionJournalStore: class {
+          load = vi.fn().mockResolvedValueOnce({ dirty: true }).mockResolvedValueOnce(null);
+        },
         ToolResolver: class {
           async verify() {
             return {
@@ -453,6 +490,7 @@ describe('Core I/O, Parsers, Journal, LogBuffer, IPC & Self-Test Hardening', () 
       expect(result.icons.ok).toBe(false);
       expect(result.resources.ok).toBe(false);
       expect(result.renderer.ok).toBe(false);
+      expect(result.journalAndRecovery.ok).toBe(false);
       expect(result.tools.ok).toBe(true);
       expect(result.engineSmoke.ok).toBe(true);
       expect(capturedDataDir.length).toBeGreaterThan(0);

@@ -97,14 +97,14 @@ if (dock) {
 const root = document.documentElement;
 const system = matchMedia('(prefers-color-scheme: dark)');
 const sources = [...document.querySelectorAll('source[media]')];
-const chrome = [...document.querySelectorAll('meta[name=theme-color]')];
+const themeColors = document.querySelectorAll('meta[name=theme-color]');
 const toggle = document.querySelector('[data-theme-toggle]');
 const effective = () => root.dataset.theme ?? (system.matches ? 'dark' : 'light');
 function paintTheme() {
   const dark = effective() === 'dark';
   toggle?.setAttribute('aria-checked', dark);
   for (const source of sources) source.media = dark ? 'all' : 'not all';
-  for (const meta of chrome) meta.content = getComputedStyle(document.body).backgroundColor;
+  for (const meta of themeColors) meta.content = getComputedStyle(document.body).backgroundColor;
 }
 toggle?.addEventListener('click', () => {
   const next = effective() === 'dark' ? 'light' : 'dark';
@@ -155,24 +155,23 @@ for (const section of chapters.keys()) reading.observe(section);
 
 // About page: the app tour. While its monitor is pinned, scrolling picks the input and a tab jumps to its stop.
 const tour = document.querySelector('.tour');
+const still = matchMedia('(prefers-reduced-motion: reduce), print');
 if (tour) {
   const stage = tour.querySelector('.wrap');
   const inputs = [...tour.querySelectorAll('[name=tour]')];
-  let stop = 0;
-  const travel = () => tour.offsetHeight - stage.offsetHeight;
-  const travelled = () => stage.getBoundingClientRect().top - tour.getBoundingClientRect().top;
-  const pinned = () => getComputedStyle(stage).position === 'sticky';
-  addEventListener(
-    'scroll',
-    () => {
-      if (!pinned()) return;
-      const next = Math.min(inputs.length - 1, Math.floor((travelled() / travel()) * inputs.length));
-      if (next === stop) return;
-      stop = next;
-      inputs[stop].checked = true;
-    },
-    { passive: true },
-  );
+  const travel = () => tour.clientHeight - stage.offsetHeight;
+  const travelled = () => stage.getBoundingClientRect().top - tour.getBoundingClientRect().top - tour.clientTop;
+  const pinned = () => getComputedStyle(stage).position === 'sticky' && travel() > 0;
+  function syncTour() {
+    if (!pinned()) return;
+    const index = Math.floor((travelled() / travel()) * inputs.length);
+    const input = inputs[Math.max(0, Math.min(inputs.length - 1, index))];
+    if (!input.checked) input.checked = true;
+  }
+  syncTour();
+  addEventListener('scroll', syncTour, { passive: true });
+  addEventListener('resize', syncTour);
+  still.addEventListener('change', syncTour);
   tour.addEventListener('change', ({ target }) => {
     const done = travelled();
     if (!pinned() || done <= 0 || done >= travel()) return;
@@ -184,7 +183,6 @@ if (tour) {
 // About page: scroll-linked motion. Nothing is hidden or moved in CSS, so without this block the page is complete.
 // Browsers with view timelines drive these themselves. The others get the same keyframes from one frame loop.
 const NATIVE = 'ViewTimeline' in window && 'rangeStart' in Animation.prototype;
-const still = matchMedia('(prefers-reduced-motion: reduce), print');
 const settle = (rem) => [{ transform: `translateY(${rem}rem)` }, { transform: 'none' }];
 
 // [selector, keyframes, start and end of the range, percent added per sibling, subject when it is not the element]
@@ -234,7 +232,17 @@ const schedule = () => (frame ||= requestAnimationFrame(follow));
 function choreograph() {
   for (const { animation } of running) animation.cancel();
   running = [];
-  if (still.matches) return;
+  if (still.matches) {
+    cancelAnimationFrame(frame);
+    frame = 0;
+    removeEventListener('scroll', schedule);
+    removeEventListener('resize', schedule);
+    return;
+  }
+  if (!NATIVE) {
+    addEventListener('scroll', schedule, { passive: true });
+    addEventListener('resize', schedule);
+  }
   for (const [selector, keyframes, [name, from, to], step = 0, within] of SCORE) {
     const elements = [...document.querySelectorAll(selector)];
     for (const element of elements) {
@@ -254,17 +262,20 @@ function choreograph() {
 if (chapters.size) {
   choreograph();
   still.addEventListener('change', choreograph);
-  if (!NATIVE) for (const type of ['scroll', 'resize']) addEventListener(type, schedule, { passive: true });
 
   // The faders wait at zero and run to the chosen preset when the console arrives.
   const strips = document.querySelector('.strips');
-  if (!still.matches) strips.classList.add('parked');
-  new IntersectionObserver(
-    ([{ isIntersecting }], observer) => {
-      if (!isIntersecting) return;
+  if (strips && !still.matches) {
+    strips.classList.add('parked');
+    const release = () => {
       strips.classList.remove('parked');
       observer.disconnect();
-    },
-    { threshold: 0.3 },
-  ).observe(strips);
+      still.removeEventListener('change', release);
+    };
+    const observer = new IntersectionObserver(([entry]) => {
+      if (entry.isIntersecting) release();
+    }, { threshold: 0.3 });
+    observer.observe(strips);
+    still.addEventListener('change', release);
+  }
 }

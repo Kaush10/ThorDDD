@@ -1,14 +1,13 @@
 $ErrorActionPreference = 'Stop'
 
 $configPath = $env:THORDOCK_CONFIG_FILE
-if ([string]::IsNullOrWhiteSpace($configPath) -or -not (Test-Path -LiteralPath $configPath)) {
-    exit 0
-}
 
-$displayBounds = @{
+$bounds = @{
     'BOTTOM_WIDTH'   = 320, 3840
     'BOTTOM_HEIGHT'  = 320, 3840
     'BOTTOM_DENSITY' = 100, 640
+    'BOTTOM_DISPLAY_ID' = 1, 64
+    'WAIT_TIMEOUT'   = 0, [int]::MaxValue
 }
 
 $validators = @{
@@ -17,13 +16,18 @@ $validators = @{
     'AUDIO_CODEC'       = '^[A-Za-z0-9_-]+$'
     'BOTTOM_WIN_Y'      = '^-?[0-9]+$'
     'TOP_DISPLAY_ID'    = '^[0-9]+$'
-    'BOTTOM_DISPLAY_ID' = '^[0-9]+$'
-    'DEVICE_SERIAL'     = '^[A-Za-z0-9._:@-]+$'
-    'WAIT_TIMEOUT'      = '^[0-9]+$'
+    'DEVICE_SERIAL'     = '^(?!-)[A-Za-z0-9._:@-]+(?<!:)$'
 }
 
+$lines = @()
+if ($configPath -and (Test-Path -LiteralPath $configPath)) {
+    $lines = [System.IO.File]::ReadAllLines($configPath)
+}
+if ($env:THORDOCK_WAIT_TIMEOUT) {
+    $lines += "WAIT_TIMEOUT=$env:THORDOCK_WAIT_TIMEOUT"
+}
 $lineNum = 0
-foreach ($rawLine in [System.IO.File]::ReadLines($configPath)) {
+foreach ($rawLine in $lines) {
     $lineNum++
     $line = $rawLine.Trim()
     if ($line.Length -eq 0 -or $line.StartsWith('#')) {
@@ -39,7 +43,7 @@ foreach ($rawLine in [System.IO.File]::ReadLines($configPath)) {
     $key = $line.Substring(0, $eqIdx).Trim()
     $val = $line.Substring($eqIdx + 1).Trim()
 
-    if (-not $displayBounds.ContainsKey($key) -and -not $validators.ContainsKey($key)) {
+    if (-not $bounds.ContainsKey($key) -and -not $validators.ContainsKey($key)) {
         [Console]::Error.WriteLine("[WARN] config/settings.txt line ${lineNum}: ignoring unknown or disallowed setting '$key'.")
         continue
     }
@@ -49,10 +53,10 @@ foreach ($rawLine in [System.IO.File]::ReadLines($configPath)) {
         continue
     }
 
-    if ($displayBounds.ContainsKey($key)) {
-        $min, $max = $displayBounds[$key]
+    if ($bounds.ContainsKey($key)) {
+        $min, $max = $bounds[$key]
         $number = 0
-        $valid = $val -match '^[1-9][0-9]*$' -and [int]::TryParse(
+        $valid = [int]::TryParse(
             $val, [Globalization.NumberStyles]::None,
             [Globalization.CultureInfo]::InvariantCulture, [ref]$number
         ) -and $number -ge $min -and $number -le $max
@@ -60,7 +64,12 @@ foreach ($rawLine in [System.IO.File]::ReadLines($configPath)) {
             [Console]::Error.WriteLine("[WARN] config/settings.txt line ${lineNum}: invalid value for '$key' (expected $min-$max); ignoring entry.")
             continue
         }
+        $val = $number
     } elseif ($val -notmatch $validators[$key]) {
+        if ($key -eq 'DEVICE_SERIAL') {
+            [Console]::Error.WriteLine("[ERROR] Invalid DEVICE_SERIAL. Refusing automatic device selection.")
+            exit 1
+        }
         [Console]::Error.WriteLine("[WARN] config/settings.txt line ${lineNum}: invalid value for '$key'; keeping default.")
         continue
     }

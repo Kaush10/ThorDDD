@@ -58,5 +58,18 @@ if ($null -eq $proc) {
     exit 1
 }
 
+if ($env:THORDOCK_STATE_FILE -and $env:THORDOCK_STREAM) {
+    try {
+        # Record the identity here, before cmd has to read the PID from stdout.
+        $stream = $env:THORDOCK_STREAM
+        [IO.File]::AppendAllLines($env:THORDOCK_STATE_FILE, [string[]]@(
+            "${stream}_STARTED=$($proc.StartTime.ToFileTimeUtc())"
+            "${stream}_PID=$($proc.Id)"
+        ))
+    } catch {
+        if (-not $proc.HasExited) { $proc.Kill() }
+        exit 1
+    }
+}
 [Console]::Out.WriteLine($proc.Id)
 exit 0

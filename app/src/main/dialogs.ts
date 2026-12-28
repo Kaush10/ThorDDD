@@ -1,6 +1,6 @@
 import { app, dialog, type BrowserWindow } from 'electron';
-import { writeFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
+import { NodeFileSystemPort } from '../core/ports';
 
 const filters = [{ name: 'JSON', extensions: ['json'] }];
 
@@ -14,7 +14,7 @@ export function fileDialogs(win: BrowserWindow) {
       filters,
     });
     if (canceled) return null;
-    await writeFile(filePath, text, 'utf8');
+    await new NodeFileSystemPort().writeFileAtomic(filePath, text);
     return basename(filePath);
   };
   return {

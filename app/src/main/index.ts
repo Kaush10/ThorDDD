@@ -1,7 +1,7 @@
 import { app, BrowserWindow, clipboard, nativeTheme, screen, shell } from 'electron';
 import { homedir, hostname, release, userInfo } from 'node:os';
 import { basename, dirname, join } from 'node:path';
-import { forwardEngineEvents, registerIPC } from './ipc';
+import { canSendTo, forwardEngineEvents, registerIPC } from './ipc';
 import { ThorEngine, type ThorSettings } from '../core';
 import { parseBoard, type Events, type Board } from '../shared';
 import { commands } from './commands';
@@ -117,10 +117,22 @@ async function live() {
     e.preventDefault();
     if (closing) return;
     closing = true;
-    detachListeners?.();
-    dispose?.();
-    engine.shutdown().then(
-      () => app.exit(0),
+    // Keep the lock until restoration finishes. Honor a launch during that interval once.
+    app.once('second-instance', () => app.relaunch());
+    let code = 0;
+    for (const release of [detachListeners, dispose]) {
+      try {
+        release?.();
+      } catch {
+        // Even a failed native teardown must not skip device restoration.
+        code = 1;
+      }
+    }
+    // Several device and desktop commands can each take five seconds. A forced exit
+    // leaves the journal for recovery and must never count as a successful shutdown.
+    const deadline = setTimeout(() => app.exit(1), 60_000);
+    engine.shutdown().finally(() => clearTimeout(deadline)).then(
+      () => app.exit(code),
       () => app.exit(1),
     );
   });
@@ -141,7 +153,7 @@ async function live() {
     else app.quit();
   });
   function send<K extends keyof Events>(event: K, data: Events[K]) {
-    if (!closing && !win.isDestroyed()) win.webContents.send('thor:' + event, data);
+    if (!closing && canSendTo(win)) win.webContents.send('thor:' + event, data);
   }
   let login = engine.getSettings().general.launchAtLogin;
   function settings(s: ThorSettings) {

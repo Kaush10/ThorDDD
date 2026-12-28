@@ -34,6 +34,14 @@ class ParseConfigBoundsTests(unittest.TestCase):
         ]
         self.assertEqual(self.parse(lines), (lines, []))
 
+    def test_secondary_display_and_timeout_bounds(self):
+        output, warnings = self.parse([
+            "BOTTOM_DISPLAY_ID=1", "BOTTOM_DISPLAY_ID=0", "BOTTOM_DISPLAY_ID=64",
+            "BOTTOM_DISPLAY_ID=65", "WAIT_TIMEOUT=08", "WAIT_TIMEOUT=2147483648",
+        ])
+        self.assertEqual(output, ["BOTTOM_DISPLAY_ID=1", "BOTTOM_DISPLAY_ID=64", "WAIT_TIMEOUT=8"])
+        self.assertEqual(len(warnings), 3)
+
     def test_invalid_values_warn_without_overriding_defaults(self):
         lines = [
             "BOTTOM_WIDTH=319", "BOTTOM_WIDTH=3841",

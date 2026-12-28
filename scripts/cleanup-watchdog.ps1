@@ -1,5 +1,6 @@
 param(
     [switch]$Spawn,
+    [switch]$StopStreams,
     [int]$WatchParentPid = 0,
     [string]$StateFile = '',
     [string]$DoneFile = ''
@@ -16,33 +17,22 @@ function Quote-Arg([string]$s) {
 }
 
 if ($Spawn) {
+    $ErrorActionPreference = 'Stop'
     $statePath = $env:THORDOCK_STATE_FILE
     $donePath = $env:THORDOCK_DONE_FILE
     if ([string]::IsNullOrWhiteSpace($statePath) -or [string]::IsNullOrWhiteSpace($donePath)) {
-        exit 0
+        exit 1
     }
 
-    # Find the cmd.exe PID running ThorDock.bat (parent of this powershell process)
-    $parentPid = 0
-    try {
-        $me = Get-CimInstance -ClassName Win32_Process -Filter "ProcessId=$PID"
-        if ($me -and $me.ParentProcessId) {
-            $parentPid = [int]$me.ParentProcessId
-        }
-    } catch {
-        try {
-            $me = Get-WmiObject -Class Win32_Process -Filter "ProcessId=$PID"
-            if ($me -and $me.ParentProcessId) {
-                $parentPid = [int]$me.ParentProcessId
-            }
-        } catch {
-            $parentPid = 0
-        }
-    }
-
-    if ($parentPid -le 0) {
-        exit 0
-    }
+    # Write UTF-8 once. Later steps append only their own recovery data.
+    [IO.File]::WriteAllLines($statePath, [string[]]@(
+        "ADB_PATH=$env:ADB_PATH"
+        "VD_PATH=$env:VD"
+        "ACTIVE_SERIAL=$env:ACTIVE_SERIAL"
+        "BOTTOM_DISPLAY_ID=$env:BOTTOM_DISPLAY_ID"
+        "ANDROID_MODIFIED=1"
+        "THOR_VD_NAME=$env:THOR_VD_NAME"
+    ))
 
     $psExe = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
     if (-not (Test-Path -LiteralPath $psExe)) {
@@ -50,7 +40,6 @@ if ($Spawn) {
     }
 
     $argLine = '-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File ' + (Quote-Arg $PSCommandPath) +
-        ' -WatchParentPid ' + $parentPid +
         ' -StateFile ' + (Quote-Arg $statePath) +
         ' -DoneFile ' + (Quote-Arg $donePath)
 
@@ -59,27 +48,32 @@ if ($Spawn) {
     exit 0
 }
 
-# Watch mode: wait for ThorDock.bat's cmd.exe to exit, then run cleanup if DoneFile is absent
-if ($WatchParentPid -le 0 -or [string]::IsNullOrWhiteSpace($StateFile)) {
-    exit 0
+if (-not $StateFile -or (-not $StopStreams -and -not $DoneFile -and $WatchParentPid -le 0)) {
+    exit 1
 }
 
-try {
-    $parentProc = [System.Diagnostics.Process]::GetProcessById($WatchParentPid)
-    if ($parentProc -and -not $parentProc.HasExited) {
-        $parentProc.WaitForExit()
+if (-not $StopStreams) {
+    if ($WatchParentPid -gt 0) {
+        try { [System.Diagnostics.Process]::GetProcessById($WatchParentPid).WaitForExit() }
+        catch { } # Parent already exited
     }
-} catch {
-    # Parent already exited
-}
 
-# Brief grace period in case cmd.exe wrote DoneFile right before exiting
-Start-Sleep -Milliseconds 150
-
-if (-not [string]::IsNullOrWhiteSpace($DoneFile) -and (Test-Path -LiteralPath $DoneFile)) {
-    Remove-Item -LiteralPath $DoneFile -Force -ErrorAction SilentlyContinue
-    Remove-Item -LiteralPath $StateFile -Force -ErrorAction SilentlyContinue
-    exit 0
+    # The caller's cmd can outlive the batch, and a launcher can outlive cmd.
+    # Reading without write sharing waits for both to release the session file.
+    $done = $false
+    while ($DoneFile -and (Test-Path -LiteralPath $DoneFile)) {
+        try {
+            $done = [IO.File]::ReadAllText($DoneFile).Trim() -eq 'done'
+            break
+        } catch [IO.IOException] {
+            Start-Sleep -Milliseconds 250
+        }
+    }
+    if ($done) {
+        Remove-Item -LiteralPath $DoneFile -Force -ErrorAction SilentlyContinue
+        Remove-Item -LiteralPath $StateFile -Force -ErrorAction SilentlyContinue
+        exit 0
+    }
 }
 
 if (-not (Test-Path -LiteralPath $StateFile)) {
@@ -96,23 +90,30 @@ foreach ($line in [System.IO.File]::ReadLines($StateFile)) {
     }
 }
 
-# 1. Terminate tracked scrcpy PIDs (verify process name to avoid PID-reuse kills)
-foreach ($pidKey in @('TOP_PID', 'BOTTOM_PID')) {
-    $rawPid = $state[$pidKey]
+# A PID can be reused even by a second copy of the same executable.
+$failed = 0
+foreach ($stream in @('TOP', 'BOTTOM')) {
     $parsedPid = 0
-    if (-not [string]::IsNullOrWhiteSpace($rawPid) -and [int]::TryParse($rawPid.Trim(), [ref]$parsedPid) -and $parsedPid -gt 0) {
-        $targetProc = Get-Process -Id $parsedPid -ErrorAction SilentlyContinue
-        if ($targetProc -and $targetProc.ProcessName -like 'scrcpy*') {
-            & taskkill.exe /PID $parsedPid /T /F 2>$null | Out-Null
+    if (-not [int]::TryParse($state["${stream}_PID"], [ref]$parsedPid) -or $parsedPid -le 0) { continue }
+    $proc = Get-Process -Id $parsedPid -ErrorAction SilentlyContinue
+    if ($proc -and $proc.ProcessName -eq 'scrcpy') {
+        try {
+            if ($proc.StartTime.ToFileTimeUtc().ToString() -eq $state["${stream}_STARTED"]) {
+                $proc.Kill()
+                if (-not $proc.WaitForExit(5000)) { $failed = 1 }
+            }
+        } catch {
+            if (-not $proc.HasExited) { $failed = 1 }
         }
     }
 }
+if ($StopStreams) { exit $failed }
 
 # 2. Restore Android display overrides & stay-awake if modified
 $adbPath = $state['ADB_PATH']
 $serial = $state['ACTIVE_SERIAL']
 $rawBottomDisp = if ($state['BOTTOM_DISPLAY_ID']) { $state['BOTTOM_DISPLAY_ID'].Trim() } else { '' }
-$bottomDisp = if ($rawBottomDisp -match '^\d+$') { $rawBottomDisp } else { '4' }
+$bottomDisp = if ($rawBottomDisp -match '^[1-9][0-9]?$' -and [int]$rawBottomDisp -le 64) { $rawBottomDisp } else { '4' }
 
 if ($state['ANDROID_MODIFIED'] -eq '1' -and -not [string]::IsNullOrWhiteSpace($adbPath) -and (Test-Path -LiteralPath $adbPath) -and -not [string]::IsNullOrWhiteSpace($serial)) {
     & $adbPath -s $serial get-state 2>$null | Out-Null

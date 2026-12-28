@@ -44,22 +44,15 @@ set "ADB_TMP=%TEMP%\thordock_adb_%SESSION_ID%.tmp"
 set "PS_TMP=%TEMP%\thordock_ps_%SESSION_ID%.tmp"
 
 :: Load and validate user settings
-if exist "%CONFIG_FILE%" (
-    if exist "%PARSE_SCRIPT%" (
-        set "THORDOCK_CONFIG_FILE=%CONFIG_FILE%"
-        "%PS_EXE%" -NoProfile -ExecutionPolicy Bypass -File "%PARSE_SCRIPT%" > "%PS_TMP%"
-        for /f "usebackq tokens=1,* delims==" %%A in ("%PS_TMP%") do (
-            set "%%A=%%B"
-        )
-    ) else (
-        call :LOAD_CONFIG_FALLBACK
-    )
+set "THORDOCK_CONFIG_FILE=%CONFIG_FILE%"
+"%PS_EXE%" -NoProfile -ExecutionPolicy Bypass -File "%PARSE_SCRIPT%" > "%PS_TMP%"
+if %ERRORLEVEL% neq 0 (
+    echo [ERROR] Could not validate settings.
+    set "EXIT_CODE=1"
+    goto FINISH
 )
-
-:: Optional environment timeout override (digits only)
-if defined THORDOCK_WAIT_TIMEOUT (
-    echo(%THORDOCK_WAIT_TIMEOUT%| findstr /R "^[0-9][0-9]*$" >nul 2>&1
-    if not errorlevel 1 set "WAIT_TIMEOUT=%THORDOCK_WAIT_TIMEOUT%"
+for /f "usebackq tokens=1,* delims==" %%A in ("%PS_TMP%") do (
+    set "%%A=%%B"
 )
 
 :: Pre-flight checks for required binaries (fail fast before touching device or VD)
@@ -119,12 +112,19 @@ goto WAIT_FOR_DEVICE
 :DEVICE_READY
 echo Device detected ^(%ACTIVE_SERIAL%^)!
 
-:: Write initial session state and launch detached cleanup watchdog for Ctrl+C / window-close safety
-call :WRITE_STATE
-if exist "%WATCHDOG_SCRIPT%" (
-    set "THORDOCK_STATE_FILE=%STATE_FILE%"
-    set "THORDOCK_DONE_FILE=%DONE_FILE%"
-    "%PS_EXE%" -NoProfile -ExecutionPolicy Bypass -File "%WATCHDOG_SCRIPT%" -Spawn >nul 2>&1
+:: The batch and its foreground helpers hold handle 9 until the session unwinds.
+call :SESSION 9>"%DONE_FILE%"
+exit /b %ERRORLEVEL%
+
+:SESSION
+:: Publish recovery state before changing the device.
+set "THORDOCK_STATE_FILE=%STATE_FILE%"
+set "THORDOCK_DONE_FILE=%DONE_FILE%"
+"%PS_EXE%" -NoProfile -ExecutionPolicy Bypass -File "%WATCHDOG_SCRIPT%" -Spawn >nul 2>&1
+if %ERRORLEVEL% neq 0 (
+    echo [ERROR] Could not start cleanup watchdog.
+    set "EXIT_CODE=1"
+    goto FINISH
 )
 
 echo Running pre-flight state reset...
@@ -140,7 +140,6 @@ if errorlevel 1 (
     goto CLEANUP
 )
 set "ANDROID_MODIFIED=1"
-call :WRITE_STATE
 
 "%ADB_PATH%" -s "%ACTIVE_SERIAL%" shell input keyevent 224 >nul 2>&1
 "%ADB_PATH%" -s "%ACTIVE_SERIAL%" shell wm dismiss-keyguard >nul 2>&1
@@ -183,6 +182,13 @@ echo Spawning and switching to Virtual Desktop...
 set "ORIG_VD=%ERRORLEVEL%"
 if %ORIG_VD% lss 0 set "ORIG_VD=0"
 
+>> "%STATE_FILE%" (
+    echo ORIG_VD=%ORIG_VD%
+    echo VD_CREATED=1
+) || (
+    set "EXIT_CODE=1"
+    goto CLEANUP
+)
 "%VD%" /New /Name:"%THOR_VD_NAME%" /Switch
 set "VD_RC=%ERRORLEVEL%"
 if %VD_RC% lss 0 (
@@ -191,7 +197,6 @@ if %VD_RC% lss 0 (
     goto CLEANUP
 )
 set "VD_CREATED=1"
-call :WRITE_STATE
 
 call :SLEEP 1
 
@@ -206,6 +211,7 @@ set "THORDOCK_WIN_Y=0"
 set "THORDOCK_BITRATE=%TOP_BITRATE%"
 set "THORDOCK_AUDIO_CODEC=%AUDIO_CODEC%"
 set "THORDOCK_NO_AUDIO=0"
+set "THORDOCK_STREAM=TOP"
 
 "%PS_EXE%" -NoProfile -ExecutionPolicy Bypass -File "%LAUNCH_SCRIPT%" > "%PS_TMP%"
 for /f "usebackq delims=" %%P in ("%PS_TMP%") do set "TOP_PID=%%P"
@@ -214,8 +220,6 @@ if not defined TOP_PID (
     set "EXIT_CODE=1"
     goto CLEANUP
 )
-call :WRITE_STATE
-
 call :SLEEP 1
 call :IS_PID_ALIVE "%TOP_PID%"
 if errorlevel 1 (
@@ -231,6 +235,7 @@ set "THORDOCK_ENABLE_GAMEPAD=0"
 set "THORDOCK_WIN_Y=%BOTTOM_WIN_Y%"
 set "THORDOCK_BITRATE=%BOTTOM_BITRATE%"
 set "THORDOCK_NO_AUDIO=1"
+set "THORDOCK_STREAM=BOTTOM"
 
 "%PS_EXE%" -NoProfile -ExecutionPolicy Bypass -File "%LAUNCH_SCRIPT%" > "%PS_TMP%"
 for /f "usebackq delims=" %%P in ("%PS_TMP%") do set "BOTTOM_PID=%%P"
@@ -239,8 +244,6 @@ if not defined BOTTOM_PID (
     set "EXIT_CODE=1"
     goto CLEANUP
 )
-call :WRITE_STATE
-
 if "%THORDOCK_FAST_TIMING%"=="1" (
     call :SLEEP_MS 350
 ) else (
@@ -297,14 +300,17 @@ goto MONITOR_LOOP
 echo.
 echo Session ending. Cleaning up and powering off Thor displays...
 
-if defined TOP_PID taskkill /PID %TOP_PID% /T /F >nul 2>&1
-if defined BOTTOM_PID taskkill /PID %BOTTOM_PID% /T /F >nul 2>&1
+if defined TOP_PID (
+    "%PS_EXE%" -NoProfile -ExecutionPolicy Bypass -File "%WATCHDOG_SCRIPT%" -StopStreams -StateFile "%STATE_FILE%"
+    if errorlevel 1 set "CLEANUP_FAILED=1"
+)
 
 if "%ANDROID_MODIFIED%"=="1" (
     if defined ACTIVE_SERIAL (
         "%ADB_PATH%" -s "%ACTIVE_SERIAL%" get-state >nul 2>&1
         if errorlevel 1 (
-            echo [WARN] Device %ACTIVE_SERIAL% is disconnected; Android display/stay-awake settings will reset on next connect.
+            echo [WARN] Device %ACTIVE_SERIAL% is disconnected. Reconnect and run ThorDock again to reset its settings.
+            set "CLEANUP_FAILED=1"
         ) else (
             "%ADB_PATH%" -s "%ACTIVE_SERIAL%" shell wm size reset -d %BOTTOM_DISPLAY_ID% >nul 2>&1
             if errorlevel 1 set "CLEANUP_FAILED=1"
@@ -320,10 +326,8 @@ if "%ANDROID_MODIFIED%"=="1" (
 
 if "%VD_CREATED%"=="1" call :CLEANUP_VD
 
-:: Signal cleanup watchdog that teardown completed cleanly
-if defined DONE_FILE (
-    echo done> "%DONE_FILE%" 2>nul
-)
+:: Tell the watchdog the normal cleanup path ran.
+>&9 echo done
 
 if "%CLEANUP_FAILED%"=="1" (
     if "%EXIT_CODE%"=="0" set "EXIT_CODE=1"
@@ -378,6 +382,14 @@ set "ADB_STATUS_MSG=Waiting for Ayn Thor connection over USB..."
 if errorlevel 1 (
     set "ADB_STATUS=adb_error"
     set "ADB_STATUS_MSG=[WARN] Failed to query ADB devices. Retrying..."
+    goto :eof
+)
+
+:: Check the raw listing before delayed expansion can change a serial or interpret shell syntax.
+findstr /R /C:"[^a-zA-Z0-9._:@ 	-]" /C:"^-" /C:":[ 	]" "%ADB_TMP%" >nul
+if %ERRORLEVEL% neq 1 (
+    set "ADB_STATUS=invalid_listing"
+    set "ADB_STATUS_MSG=[WARN] Unrecognized ADB device listing. Retrying..."
     goto :eof
 )
 
@@ -464,27 +476,9 @@ if %OFFLINE_COUNT% gtr 0 (
 )
 goto :eof
 
-:WRITE_STATE
-if not defined STATE_FILE goto :eof
-setlocal EnableDelayedExpansion
-(
-    echo ADB_PATH=!ADB_PATH!
-    echo VD_PATH=!VD!
-    echo ACTIVE_SERIAL=!ACTIVE_SERIAL!
-    echo BOTTOM_DISPLAY_ID=!BOTTOM_DISPLAY_ID!
-    echo ANDROID_MODIFIED=!ANDROID_MODIFIED!
-    echo VD_CREATED=!VD_CREATED!
-    echo ORIG_VD=!ORIG_VD!
-    echo THOR_VD_NAME=!THOR_VD_NAME!
-    echo TOP_PID=!TOP_PID!
-    echo BOTTOM_PID=!BOTTOM_PID!
-) > "!STATE_FILE!"
-endlocal
-goto :eof
-
 :IS_PID_ALIVE
 if "%~1"=="" exit /b 1
-for /f "tokens=2 delims=," %%P in ('tasklist /FI "PID eq %~1" /FO CSV /NH 2^>nul') do (
+for /f "tokens=2 delims=," %%P in ('tasklist /FI "PID eq %~1" /FI "IMAGENAME eq scrcpy.exe" /FO CSV /NH 2^>nul') do (
     if "%%~P"=="%~1" exit /b 0
 )
 exit /b 1
@@ -502,10 +496,4 @@ goto :eof
 
 :SLEEP_MS
 "%PS_EXE%" -NoProfile -Command "Start-Sleep -Milliseconds %~1" >nul 2>&1
-goto :eof
-
-:LOAD_CONFIG_FALLBACK
-for /f "usebackq eol=# tokens=1,* delims==" %%A in ("%CONFIG_FILE%") do (
-    if not "%%B"=="" set "%%A=%%B"
-)
 goto :eof
