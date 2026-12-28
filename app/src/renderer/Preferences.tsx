@@ -318,6 +318,22 @@ function Displays({ ui }: { ui: UI }) {
             />
           }
         />
+        <PrefRow
+          style={{ height: 40 }}
+          label="Keep windows on top"
+          divider
+          trailing={
+            <>
+              {fullscreen && <span>Only for windowed streams</span>}
+              <Toggle
+                label="Keep windows on top"
+                on={d.alwaysOnTop}
+                disabled={fullscreen}
+                onChange={(alwaysOnTop) => update({ display: { alwaysOnTop } })}
+              />
+            </>
+          }
+        />
       </Surface>
       <h2>Bottom screen · Android</h2>
       <Surface>
@@ -491,8 +507,9 @@ const briefStream = (stream: PresetStream) =>
 /** A chosen window mode comes first and stands in for Auto-detect, because a long row cuts its end. */
 const describePlacement = (arrangement: Arrangement, monitors: readonly WindowsMonitorInfo[]) => {
   const place = describeArrangement(arrangement, monitors);
-  if (arrangement.windowMode === 'auto') return place;
-  const mode = windowModes[arrangement.windowMode];
+  const { windowMode, alwaysOnTop } = arrangement;
+  if (windowMode === 'auto') return alwaysOnTop ? `${place} · On top` : place;
+  const mode = windowMode === 'windowed' && alwaysOnTop ? 'Windowed on top' : windowModes[windowMode];
   const chosen = arrangement.mappingMode === 'manual' || arrangement.useManualCoordinates;
   return chosen ? `${mode} · ${place}` : mode;
 };
@@ -856,10 +873,12 @@ function General({ ui }: { ui: UI }) {
     settings: { general: g },
     update,
   } = ui;
+  const locked = locksSettings(ui.snapshot.state);
   const rows = [
     ['Auto-dock when Ayn Thor connects', 'autoDockOnConnect'],
     ['Keep running in the system tray when closed', 'minimizeToTrayOnClose'],
     ['Launch ThorDDD at Windows sign-in', 'launchAtLogin'],
+    ['Start minimized to the system tray', 'startMinimized'],
   ] as const;
   return (
     <>
@@ -868,6 +887,7 @@ function General({ ui }: { ui: UI }) {
         {rows.map(([label, key], i) => (
           <PrefRow
             key={key}
+            style={{ height: 40 }}
             label={label}
             divider={i > 0}
             trailing={
@@ -880,6 +900,7 @@ function General({ ui }: { ui: UI }) {
           />
         ))}
         <PrefRow
+          style={{ height: 40 }}
           label="Theme"
           divider
           trailing={
@@ -895,9 +916,10 @@ function General({ ui }: { ui: UI }) {
       </Surface>
       <h2>Shortcuts &amp; setup</h2>
       <Surface>
-        {/* A new row when the lock changes, so a recording cannot outlive the start of a session. */}
-        <StopShortcut key={String(locksSettings(ui.snapshot.state))} ui={ui} />
+        {/* New rows when the lock changes, so no recording or confirmation outlives the start of a session. */}
+        <StopShortcut key={`shortcut-${locked}`} ui={ui} />
         <PrefRow
+          style={{ height: 40 }}
           label="Setup guide"
           divider
           trailing={
@@ -909,14 +931,7 @@ function General({ ui }: { ui: UI }) {
             />
           }
         />
-      </Surface>
-      <Surface style={{ marginTop: 8 }}>
-        <SettingsBackup
-          key={String(locksSettings(ui.snapshot.state))}
-          ui={ui}
-          busy={busy}
-          setBusy={setBusy}
-        />
+        <SettingsBackup key={`backup-${locked}`} ui={ui} busy={busy} setBusy={setBusy} />
       </Surface>
     </>
   );
@@ -994,6 +1009,7 @@ function SettingsBackup({
   const resetNote = note?.reset ? note : null;
   const backupRow = (
     <PrefRow
+      divider
       style={{ height: 'auto', minHeight: 56, paddingBlock: 10 }}
       label={preview ? `Restore ${preview.file}?` : 'Settings backup'}
       subtitle={

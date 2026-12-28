@@ -89,6 +89,8 @@ export interface ThorSettings {
     manualBottomWindowY: number;
     useManualCoordinates: boolean;
     windowMode: WindowMode;
+    /** Applies only while the streams open in windows. */
+    alwaysOnTop: boolean;
     bottomDisplayIdMode: 'auto' | 'manual';
     bottomDisplayIdOverride: number;
     bottomWidth: number;
@@ -110,6 +112,8 @@ export interface ThorSettings {
     autoDockOnConnect: boolean;
     minimizeToTrayOnClose: boolean;
     launchAtLogin: boolean;
+    /** Opens in the tray, once setup is complete. */
+    startMinimized: boolean;
     theme: ThemePreference;
     globalStopShortcut: string;
   };
@@ -122,7 +126,7 @@ export interface ThorSettings {
 /** The stream values a preset sets. The virtual desktop choice is separate from quality. */
 export type PresetStream = Omit<ThorSettings['stream'], 'useVirtualDesktop'>;
 
-/** Which Windows monitor each Thor screen opens on, and whether it fills that monitor. */
+/** Which Windows monitor each Thor screen opens on, and how it sits there. */
 export type Arrangement = Pick<
   ThorSettings['display'],
   | 'mappingMode'
@@ -131,6 +135,7 @@ export type Arrangement = Pick<
   | 'useManualCoordinates'
   | 'manualBottomWindowY'
   | 'windowMode'
+  | 'alwaysOnTop'
 >;
 
 export type ProfileId = `profile:${string}`;

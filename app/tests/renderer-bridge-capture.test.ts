@@ -201,8 +201,8 @@ describe('screen pairing', () => {
       );
     const [topScreen, bottomScreen] = offset('top');
     expect(topScreen).toBeGreaterThan(bottomScreen!);
-    expect(layout()).toContain('2 · Top screen');
-    expect(layout()).toContain('1 · Bottom screen');
+    expect(layout()).toContain('<b>2 · Top</b>');
+    expect(layout()).toContain('<b>1 · Bottom</b>');
     second!.physicalBounds = { x: 2560, y: 0, width: 1920, height: 1080 };
     const [rightScreen, leftScreen] = offset('left');
     expect(rightScreen).toBeGreaterThan(leftScreen!);
@@ -216,8 +216,8 @@ describe('screen pairing', () => {
     const ui = makeUi('settings');
     ui.monitors = ui.monitors.slice(0, 1);
     const layout = renderToStaticMarkup(createElement(Preferences, { ui }));
-    expect(layout).toContain('1 · Top screen');
-    expect(layout).toContain('1 · Bottom screen');
+    expect(layout).toContain('<b>1 · Top</b>');
+    expect(layout).toContain('<b>1 · Bottom</b>');
     expect(renderToStaticMarkup(createElement(Companion, { ui }))).not.toContain('Monitor 2');
   });
 
@@ -315,7 +315,7 @@ describe('renderer model & component crash-safety', () => {
       createElement(Theme.Provider, { value: 'light' }, createElement(Preferences, { ui: settingsUi })),
     );
     expect(emptyMarkup).not.toContain('<b>0 ·');
-    expect(emptyMarkup).toContain('<b>1 · Top screen</b>');
+    expect(emptyMarkup).toContain('<b>1 · Top</b>');
 
     const videoUi = makeUi('settings-video', { monitors: clonedMonitors });
     videoUi.settings = {

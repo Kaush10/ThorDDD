@@ -36,6 +36,7 @@ export const ARRANGEMENT_KEYS = [
   'useManualCoordinates',
   'manualBottomWindowY',
   'windowMode',
+  'alwaysOnTop',
 ] as const satisfies readonly (keyof Arrangement)[];
 
 export const PROFILE_NAME_MAX = 32;
@@ -195,6 +196,7 @@ export function arrangementOf(display: ThorSettings['display']): Arrangement {
     useManualCoordinates,
     manualBottomWindowY,
     windowMode,
+    alwaysOnTop,
   } = display;
   return {
     mappingMode,
@@ -203,6 +205,7 @@ export function arrangementOf(display: ThorSettings['display']): Arrangement {
     useManualCoordinates,
     manualBottomWindowY,
     windowMode,
+    alwaysOnTop,
   };
 }
 

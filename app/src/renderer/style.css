@@ -516,7 +516,7 @@ nav button[aria-pressed='true'] span {
 }
 .stack {
   background: radial-gradient(var(--hairline) 1px, transparent 1px) center / 14px 14px var(--canvas);
-  height: 200px;
+  height: 160px;
 }
 .stage {
   position: relative;

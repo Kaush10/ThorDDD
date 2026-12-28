@@ -284,6 +284,7 @@ describe('Windows Monitor Layout Auto-Detector & scrcpy 4.1 Arg Builder', () => 
       audioCodec: 'raw' as const,
       gamepadUhid: true,
       turnScreenOff: false,
+      alwaysOnTop: false,
     };
 
     for (const badSerial of [
@@ -442,6 +443,24 @@ describe('the window mode', () => {
     expect(place([main, below], 'fullscreen', fixed)).toEqual(exact);
     expect(place([main, below], 'windowed', fixed)).toEqual(['dual-auto', false, ...stacked]);
     expect(place([wide], 'windowed', fixed)).toEqual(['single-windowed', false, ...halves]);
+  });
+
+  it.each([
+    ['auto', [wide], true],
+    ['windowed', [main, below], true],
+    ['auto', [main, below], false],
+    ['fullscreen', [main, below], false],
+    ['fullscreen', [wide], false],
+  ] as const)('keeps both windows on top only when asked to and never full screen: %s on %j', (mode, monitors, windows) => {
+    const flags = (alwaysOnTop: boolean) => {
+      const settings = settingsFor(mode, { alwaysOnTop });
+      const { topArgs, bottomArgs } = buildDualScrcpyArgs({
+        ...resolveMonitorLayout(monitors, settings), settings, serial: 'THOR', bottomDisplayId: 4,
+      });
+      return [topArgs, bottomArgs].map((args) => args.filter((arg) => arg === '--always-on-top').length);
+    };
+    expect(flags(true)).toEqual(windows ? [1, 1] : [0, 0]);
+    expect(flags(false)).toEqual([0, 0]);
   });
 });
 

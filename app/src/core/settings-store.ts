@@ -75,6 +75,7 @@ export function createDefaultSettings(): ThorSettings {
       manualBottomWindowY: 1080,
       useManualCoordinates: false,
       windowMode: 'auto',
+      alwaysOnTop: false,
       bottomDisplayIdMode: 'auto',
       bottomDisplayIdOverride: 4,
       bottomWidth: 720,
@@ -95,6 +96,7 @@ export function createDefaultSettings(): ThorSettings {
       autoDockOnConnect: false,
       minimizeToTrayOnClose: true,
       launchAtLogin: false,
+      startMinimized: false,
       theme: 'system',
       globalStopShortcut: DEFAULT_STOP_SHORTCUT,
     },
@@ -136,6 +138,7 @@ function sanitizeDisplay(raw: unknown): ThorSettings['display'] {
     windowMode: WINDOW_MODES.includes(rawDisplay.windowMode as WindowMode)
       ? (rawDisplay.windowMode as WindowMode)
       : defaults.display.windowMode,
+    alwaysOnTop: asBool(rawDisplay.alwaysOnTop, defaults.display.alwaysOnTop),
     bottomDisplayIdMode:
       validBottomId && rawDisplay.bottomDisplayIdMode === 'manual'
         ? 'manual'
@@ -261,6 +264,7 @@ export function sanitizeSettings(raw: unknown): ThorSettings {
         defaults.general.minimizeToTrayOnClose,
       ),
       launchAtLogin: asBool(rawGeneral.launchAtLogin, defaults.general.launchAtLogin),
+      startMinimized: asBool(rawGeneral.startMinimized, defaults.general.startMinimized),
       theme,
       globalStopShortcut:
         checkShortcut(rawGeneral.globalStopShortcut).shortcut ?? DEFAULT_STOP_SHORTCUT,

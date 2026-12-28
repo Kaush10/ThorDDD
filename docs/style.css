@@ -2123,11 +2123,11 @@ pre {
   letter-spacing: -0.02em;
 }
 
-/* The handheld stands on the empty part of the session log. Everything scales with the figure. */
+/* The handheld overlaps only the empty corner of the window. Everything scales with the figure. */
 .landing-shot {
   position: relative;
   margin: 0;
-  padding-bottom: 7%;
+  padding-bottom: 24.5%;
 }
 
 .landing-shot img {
@@ -2140,7 +2140,7 @@ pre {
     0 32px 64px -24px color-mix(in srgb, var(--shade) 36%, transparent);
 }
 
-.landing-shot svg {
+.landing-shot > svg {
   position: absolute;
   inset: 0;
   width: 100%;

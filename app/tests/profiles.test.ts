@@ -178,6 +178,18 @@ describe('named profiles through the renderer commands', () => {
     expect(await api.applyPreset(copy!.id)).toMatchObject(chosen);
   });
 
+  it('keeps windows on top with a profile, and leaves the choice alone for a built-in preset', async () => {
+    const { api } = await openApp(new InMemoryFileSystem());
+    const { preset: plain } = await api.saveProfile('Plain');
+    expect((await api.updateSettings({ display: { alwaysOnTop: true } })).preset).not.toBe(plain);
+    const { preset: chat } = await api.saveProfile('Chat');
+    expect(await api.applyPreset(plain)).toMatchObject({ preset: plain, display: { alwaysOnTop: false } });
+    expect(await api.applyPreset(chat)).toMatchObject({ preset: chat, display: { alwaysOnTop: true } });
+    expect((await api.applyPreset('balanced')).display.alwaysOnTop).toBe(true);
+    const copy = (await api.duplicatePreset(chat)).profiles.at(-1)!;
+    expect([copy.name, copy.arrangement.alwaysOnTop]).toEqual(['Chat copy', true]);
+  });
+
   it('duplicates a profile with its own arrangement, under a free name that fits', async () => {
     const { api } = await openApp(new InMemoryFileSystem());
     await api.updateSettings({ display: { mappingMode: 'manual', topMonitorId: '2' } });

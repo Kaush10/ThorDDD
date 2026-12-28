@@ -264,13 +264,12 @@ describe('Settings Store, Quality Presets & Legacy config/settings.txt Migration
     expect(await store.load()).toEqual({ ...custom, profiles: [] });
   });
 
-  it('keeps the active profile of a settings.json from before the window mode and screen-off choices', async () => {
+  it('keeps the active profile of a settings.json from before the newer window, screen and startup choices', async () => {
     const fs = new InMemoryFileSystem();
     const store = new SettingsStore({ dataDir: 'data', fs, clock: new FakeClock() });
     const saved = saveProfile(createDefaultSettings(), 'Desk', 'profile:desk');
-    const old = JSON.stringify(saved, (key, value) =>
-      key === 'windowMode' || key === 'turnScreenOff' ? undefined : value,
-    );
+    const added = ['windowMode', 'alwaysOnTop', 'turnScreenOff', 'startMinimized'];
+    const old = JSON.stringify(saved, (key, value) => (added.includes(key) ? undefined : value));
     fs.seedFile(`data/${SETTINGS_FILENAME}`, old);
     const loaded = await store.load();
     expect(loaded).toEqual(saved);
@@ -278,11 +277,17 @@ describe('Settings Store, Quality Presets & Legacy config/settings.txt Migration
     const { preset: _, ...unnamed } = loaded;
     expect((await store.save(unnamed)).preset).toBe('profile:desk');
 
-    const typo = { ...saved, display: { windowMode: 'Windowed' }, stream: { turnScreenOff: 'true' } };
+    const typo = {
+      ...saved,
+      display: { windowMode: 'Windowed', alwaysOnTop: 'true' },
+      stream: { turnScreenOff: 'true' },
+      general: { startMinimized: 1 },
+    };
     fs.seedFile(`data/${SETTINGS_FILENAME}`, JSON.stringify(typo));
     expect(await store.load()).toMatchObject({
-      display: { windowMode: 'auto' },
+      display: { windowMode: 'auto', alwaysOnTop: false },
       stream: { turnScreenOff: false },
+      general: { startMinimized: false },
     });
   });
 

@@ -9,7 +9,7 @@ import {
 import type { MonitorAssignment, ScreenRole, WindowsMonitorInfo } from '../core/types';
 import { resolution, resolveMonitorNumber } from './model';
 
-const STAGE = { width: 540, height: 180 };
+const STAGE = { width: 540, height: 152 };
 /** Space between neighboring monitors, and around two windows that share one. */
 const GAP = 6;
 const ARROWS: Partial<Record<string, Direction>> = {
@@ -203,10 +203,9 @@ export function MonitorCanvas({
             );
           })}
           {SCREENS.map(({ role, name, scene }) => {
-            const label = `${name} screen`;
             const held = drag?.role === role;
             const box = place(role, held ? current : next);
-            const small = box.width < 130 || box.height < 58;
+            const small = box.width < 104 || box.height < 58;
             const { number, size } = spot(role, next);
             return (
               <div
@@ -214,9 +213,9 @@ export function MonitorCanvas({
                 className={`column monitor ${scene} ${small ? 'small' : ''} ${held ? 'held' : ''}`}
                 style={{ ...box, ...(held && { translate: `${drag.by.x}px ${drag.by.y}px` }) }}
                 title={describe(next[role])}
-                {...(monitors.length > 1 && controls(role, label))}
+                {...(monitors.length > 1 && controls(role, `${name} screen`))}
               >
-                <b>{small ? number : `${number} · ${label}`}</b>
+                <b>{small ? number : `${number} · ${name}`}</b>
                 <code>{disconnected(next[role]) ? 'Disconnected' : small ? name : size}</code>
               </div>
             );

@@ -564,12 +564,19 @@ async function smoke() {
   const screensOff = '[role=switch][aria-label="Turn off handheld screens"]';
   const isOff = `document.querySelector('${screensOff}').getAttribute('aria-checked')`;
   const fits = () =>
-    run(`[...document.querySelectorAll('.prefs fieldset > *')].at(-1).getBoundingClientRect().bottom<=innerHeight-24`);
+    run(`[...document.querySelectorAll('.prefs fieldset > *, .prefs section > :not(fieldset)')].at(-1).getBoundingClientRect().bottom<=innerHeight-24`);
+  const onTop = '[role=switch][aria-label="Keep windows on top"]';
+  const isOnTop = `document.querySelector('${onTop}').getAttribute('aria-checked')`;
   assert.equal(await run(picked), 'Auto');
   assert.equal(await fits(), true, 'Displays should fit without scrolling');
   const save = fs.writeFileAtomic;
   const rejectSave = async () => { throw Error('STORAGE_FAILED'); };
   const notice = "document.querySelector('.prefs nav [role=status]').textContent";
+  // Two monitors on Auto are full screen, where there is no window to keep on top.
+  await clickAt(onTop);
+  await afterPaint();
+  assert.equal(await run(`document.querySelector('${onTop}').disabled`), true);
+  assert.equal(engine.getSettings().display.alwaysOnTop, false);
   fs.writeFileAtomic = rejectSave;
   await clickAt(windowMode(3));
   await waitFor(`${notice}.includes('Could not save')`);
@@ -580,6 +587,16 @@ async function smoke() {
   await waitFor(`${picked}==='Windowed'`);
   await waitFor(`!${notice}.includes('Could not save')`);
   assert.equal(engine.getSettings().display.windowMode, 'windowed');
+  fs.writeFileAtomic = rejectSave;
+  await clickAt(onTop);
+  await waitFor(`${notice}.includes('Could not save')`);
+  assert.equal(await run(isOnTop), 'false');
+  fs.writeFileAtomic = save;
+  await run(`document.querySelector('${onTop}').focus()`);
+  pressKey('Space');
+  await waitFor(`${isOnTop}==='true'`);
+  await waitFor(`!${notice}.includes('Could not save')`);
+  assert.equal(engine.getSettings().display.alwaysOnTop, true);
   await click('Video & Audio');
   await board('settings-video');
   assert.equal(await run(isOff), 'false');
@@ -605,8 +622,12 @@ async function smoke() {
     await board('settings');
     assert.equal(await run(`document.querySelectorAll('[aria-label="Window mode"] button:disabled').length`), 3);
     await clickAt(windowMode(2));
+    assert.equal(await run(`document.querySelector('${onTop}').matches(':disabled')`), true, state);
+    await assert.rejects(run('window.thorddd.updateSettings({display:{alwaysOnTop:false}})'), /locked during a session/);
+    await clickAt(onTop);
     await afterPaint();
     assert.equal(await run(picked), 'Windowed', state);
+    assert.equal(await run(isOnTop), 'true', state);
     if (state === 'ActiveSession') {
       const bottomReadout = "document.querySelector('.readout div:last-child dd').textContent";
       page.send('thor:onDisplaysChanged', monitors.slice(0, 1));
@@ -629,10 +650,12 @@ async function smoke() {
   await bothLocked('ActiveSession');
   const streams = runner.calls.slice(launches).filter((c) => c.kind === 'spawn');
   assert.deepEqual(
-    streams.map(({ args }) => [args.includes('--turn-screen-off'), args.includes('--fullscreen')]),
+    streams.map(({ args }) =>
+      ['--turn-screen-off', '--fullscreen', '--always-on-top'].map((flag) => args.includes(flag)),
+    ),
     [
-      [true, false],
-      [false, false],
+      [true, false, true],
+      [false, false, true],
     ],
   );
   await click('Companion');
@@ -650,6 +673,8 @@ async function smoke() {
   await waitFor(`${isOff}==='false'`);
   await click('Displays');
   await board('settings');
+  await clickAt(onTop);
+  await waitFor(`${isOnTop}==='false'`);
   await clickAt(windowMode(1));
   await waitFor(`${picked}==='Auto'`);
   await click('Profiles');
@@ -755,6 +780,25 @@ async function smoke() {
     assert.equal(await run(`${line}.textContent`), SHORTCUT_HINT);
   };
   page.focus();
+
+  // How ThorDDD starts saves from a real click. It does not touch the streams, so a session leaves it open.
+  const minimized = '[role=switch][aria-label="Start minimized to the system tray"]';
+  const startsMinimized = `document.querySelector('${minimized}').getAttribute('aria-checked')`;
+  assert.equal(await fits(), true, 'General should fit without scrolling');
+  assert.equal(await run(startsMinimized), 'false');
+  await clickAt(minimized);
+  await waitFor(`${startsMinimized}==='true'`);
+  assert.equal(engine.getSettings().general.startMinimized, true);
+  await engine.startDock();
+  await waitFor(`${line}.textContent==='Locked until the session ends'`);
+  assert.equal(await run("document.querySelectorAll('.shortcut').length"), 1);
+  await run(`document.querySelector('${minimized}').focus()`);
+  pressKey('Space');
+  await waitFor(`${startsMinimized}==='false'`);
+  assert.equal(engine.getSettings().general.startMinimized, false);
+  await engine.stopSession();
+  await idle();
+
   await startRecording('Enter');
   await run(`document.activeElement.dispatchEvent(new KeyboardEvent('keydown',
     {key:'Process',keyCode:229,bubbles:true,cancelable:true}))`);
