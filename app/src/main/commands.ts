@@ -1,4 +1,4 @@
-import { readFile, stat } from 'node:fs/promises';
+import { constants, open } from 'node:fs/promises';
 import { basename } from 'node:path';
 import { isAdbSerial } from '../core/adb-client';
 import type { Commands, Patch } from '../shared';
@@ -19,7 +19,14 @@ import {
 import { createDefaultSettings, sanitizeSettings } from '../core/settings-store';
 import { checkShortcut } from '../core/shortcut';
 import { locksSettings } from '../core/state-machine';
-import type { DevicePreference, DiagnosticsHost, ProfileId, ThorEngine, UserProfile } from '../core';
+import type {
+  DevicePreference,
+  DiagnosticsHost,
+  ProfileId,
+  ThorEngine,
+  ThorSettings,
+  UserProfile,
+} from '../core';
 
 type PatchGroup = keyof Patch;
 
@@ -108,12 +115,27 @@ const saveError = (error: unknown, fallback: string) =>
   Error((error as NodeJS.ErrnoException)?.code || fallback);
 
 async function readBackup(path: string): Promise<ReturnType<typeof parseBackup>> {
+  const unreadable = { error: 'Could not open that file. Try another one.' };
   try {
-    if ((await stat(path)).size > MAX_BACKUP_BYTES)
-      return { error: 'That file is too large to be a ThorDDD settings backup.' };
-    return parseBackup(await readFile(path, 'utf8'));
+    const file = await open(path, constants.O_RDONLY | constants.O_NONBLOCK);
+    try {
+      if (!(await file.stat()).isFile()) return unreadable;
+      // Read one byte past the limit, even if the file grows after opening.
+      const bytes = Buffer.allocUnsafe(MAX_BACKUP_BYTES + 1);
+      let used = 0;
+      while (used < bytes.length) {
+        const { bytesRead } = await file.read(bytes, used, bytes.length - used);
+        if (!bytesRead) break;
+        used += bytesRead;
+      }
+      if (used > MAX_BACKUP_BYTES)
+        return { error: 'That file is too large to be a ThorDDD settings backup.' };
+      return parseBackup(new TextDecoder('utf-8', { fatal: true }).decode(bytes.subarray(0, used)));
+    } finally {
+      await file.close();
+    }
   } catch {
-    return { error: 'Could not open that file. Try another one.' };
+    return unreadable;
   }
 }
 
@@ -132,12 +154,28 @@ export function commands(
   },
 ): Commands {
   const report = () => engine.formatDiagnostics({ appVersion: host.version, ...host.machine() });
-  const requireUnlocked = () => {
-    if (locksSettings(engine.getSnapshot().state))
-      throw Error('Settings are locked during a session');
-  };
   // The checked backup stays here, so the page can only confirm it, not supply one.
-  let backup: BackupSettings | null = null;
+  let backup: { settings: BackupSettings; current: ThorSettings } | null = null;
+  let session = 0;
+  engine.onStateChange(({ state }) => {
+    if (locksSettings(state)) {
+      backup = null;
+      session++;
+    }
+  });
+
+  let busy = false;
+  const exclusive = <T>(mode: 'export' | 'change', action: () => Promise<T>) => async () => {
+    if (mode === 'change' && locksSettings(engine.getSnapshot().state))
+      throw Error('Settings are locked during a session');
+    if (busy) throw Error('Another file or settings operation is in progress');
+    busy = true;
+    try {
+      return await action();
+    } finally {
+      busy = false;
+    }
+  };
   return {
     async getInitialState() {
       const monitors = await engine.getMonitors();
@@ -209,41 +247,52 @@ export function commands(
       host.copy(text);
       return text;
     },
-    async exportDiagnostics() {
+    exportDiagnostics: exclusive('export', async () => {
       try {
         return await host.saveReport(await report());
       } catch (error) {
         throw saveError(error, 'Could not save diagnostics');
       }
-    },
-    async exportSettings() {
+    }),
+    exportSettings: exclusive('export', async () => {
+      const text = serializeBackup(engine.getSettings());
+      if (Buffer.byteLength(text) > MAX_BACKUP_BYTES)
+        return { error: 'These settings exceed the 1 MB backup limit.' };
       try {
-        return await host.saveBackup(serializeBackup(engine.getSettings()));
+        return await host.saveBackup(text);
       } catch (error) {
         throw saveError(error, 'Could not export settings');
       }
-    },
-    async importSettings() {
-      requireUnlocked();
+    }),
+    importSettings: exclusive('change', async () => {
       backup = null;
-      const path = await host.chooseBackup();
+      const started = session;
+      let path;
+      try {
+        path = await host.chooseBackup();
+      } catch (error) {
+        throw saveError(error, 'Could not open the backup dialog');
+      }
       if (!path) return null;
       const read = await readBackup(path);
       if ('error' in read) return read;
       // A session can start from the tray while the dialog is open.
-      requireUnlocked();
-      backup = read.settings;
-      return { file: basename(path), summary: describeChanges(engine.getSettings(), backup) };
-    },
-    async restoreSettings() {
+      if (session !== started) throw Error('Settings are locked during a session');
+      const current = engine.getSettings();
+      const summary = describeChanges(current, read.settings);
+      if (summary) backup = { settings: read.settings, current };
+      return { file: basename(path), summary };
+    }),
+    restoreSettings: exclusive('change', async () => {
       const chosen = backup;
       backup = null;
       if (!chosen) throw Error('No backup to restore');
-      return engine.replaceSettings(chosen);
-    },
-    async resetSettings() {
+      return engine.replaceSettings(chosen.settings, chosen.current);
+    }),
+    resetSettings: exclusive('change', async () => {
+      backup = null;
       return engine.replaceSettings(createDefaultSettings());
-    },
+    }),
     async openExternalHelp(topic) {
       if (topic !== 'usb-debugging') throw Error('Unknown topic');
       await host.help();

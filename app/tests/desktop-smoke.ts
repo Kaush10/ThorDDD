@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, globalShortcut } from 'electron';
+import { app, BrowserWindow, dialog, globalShortcut, nativeTheme } from 'electron';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -434,9 +434,10 @@ async function smoke() {
   assert.equal(await run(`${recorder}.textContent`), 'CtrlSpaceResetChange');
   // A rejected settings write leaves the saved keys visible and lets the user retry.
   const write = fs.writeFileAtomic;
-  fs.writeFileAtomic = async () => {
+  const failWrite = async () => {
     throw Error('STORAGE_FAILED');
   };
+  fs.writeFileAtomic = failWrite;
   await startRecording();
   press('F9', 'control', 'alt');
   await waitFor(`${line}.textContent==='Could not save the shortcut. Try again.'`);
@@ -495,6 +496,7 @@ async function smoke() {
     });
     await engine.saveProfile('After the backup');
     const changed = engine.getSettings();
+    assert.equal(nativeTheme.themeSource, 'dark');
     await click('Import…');
     await says(
       'backup',
@@ -508,12 +510,28 @@ async function smoke() {
     assert.equal(engine.getSettings(), changed);
     await click('Import…');
     await waitFor("document.activeElement.textContent==='Cancel'");
+    fs.writeFileAtomic = failWrite;
+    await click('Restore');
+    await says('backup', 'Could not restore the backup. Import it again.');
+    assert.equal(engine.getSettings(), changed);
+    assert.equal(await focused(), 'Import settings…');
+    fs.writeFileAtomic = write;
+    await click('Import…');
+    await waitFor("document.activeElement.textContent==='Cancel'");
     await click('Restore');
     await says('backup', 'Restored my-backup.json');
+    assert.equal(nativeTheme.themeSource, 'system');
     assert.equal(await focused(), 'Import settings…');
     assert.deepEqual(engine.getSettings(), exported);
     await waitFor(`${recorder}.textContent==='CtrlShiftQChange'`);
 
+    const choose = dialog.showOpenDialog;
+    dialog.showOpenDialog = async () => {
+      throw Error('Could not show dialog');
+    };
+    await click('Import…');
+    await says('backup', 'Could not open the backup. Try importing it again.');
+    dialog.showOpenDialog = choose;
     opened = [broken];
     await click('Import…');
     await says('backup', 'That file is not valid JSON.');
@@ -526,13 +544,36 @@ async function smoke() {
     await click('Import…');
     await says('backup', 'Profiles, devices and preferences in one file');
 
-    // A session takes both confirmations away and refuses them, and still allows an export.
+    // A late dialog reply must not hide the session lock.
+    let finish = () => {};
+    const pending = new Promise<void>((resolve) => (finish = resolve));
+    dialog.showOpenDialog = async () => {
+      await pending;
+      return { canceled: false, filePaths: [backup] };
+    };
+    await click('Import…');
+    const disabled = (name: string) =>
+      `document.querySelector('button[aria-label="${name}"]').disabled`;
+    await waitFor(disabled('Import settings…'));
+    assert.ok(await run(disabled('Export settings…')));
+    assert.ok(await run(disabled('Reset to defaults…')));
+    await engine.startDock();
+    await says('backup', 'Import is locked until the session ends');
+    finish();
+    await waitFor('!' + disabled('Export settings…'));
+    await says('backup', 'Import is locked until the session ends');
+    dialog.showOpenDialog = choose;
+    await engine.stopSession();
+    await waitFor('!' + disabled('Import settings…'));
+
+    // Reset replaces the preview. A session dismisses confirmation and still allows an export.
     await engine.updateSettings({ general: { theme: 'dark' } });
     opened = [backup];
     await click('Import…');
     await waitFor("document.activeElement.textContent==='Cancel'");
     await click('Reset…');
     await says('reset', 'Deletes saved profiles and device names. No undo.');
+    assert.equal(await run(`document.querySelector('[aria-label^="Restore settings"]')`), null);
     const beforeSession = engine.getSettings();
     await engine.startDock();
     await says('backup', 'Import is locked until the session ends');
@@ -553,8 +594,17 @@ async function smoke() {
     assert.equal(await focused(), 'Reset to defaults…');
     await click('Reset…');
     await waitFor("document.activeElement.textContent==='Cancel'");
+    fs.writeFileAtomic = failWrite;
+    await click('Reset All Settings');
+    await says('reset', 'Could not save the defaults. Try resetting again.');
+    assert.equal(engine.getSettings(), beforeSession);
+    assert.equal(nativeTheme.themeSource, 'dark');
+    assert.equal(await focused(), 'Reset to defaults…');
+    fs.writeFileAtomic = write;
+    await click('Reset…');
     await click('Reset All Settings');
     await says('reset', 'All settings are back to their defaults');
+    assert.equal(nativeTheme.themeSource, 'system');
     assert.equal(await focused(), 'Reset to defaults…');
     assert.deepEqual(engine.getSettings(), {
       ...createDefaultSettings(),

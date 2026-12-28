@@ -1,4 +1,4 @@
-import { ipcMain, type BrowserWindow } from 'electron';
+import { ipcMain, nativeTheme, type BrowserWindow } from 'electron';
 import { pathToFileURL } from 'node:url';
 import type { DeviceInfo, EngineSnapshot, LogEntry, ThorEngine, ThorSettings } from '../core';
 import type { Commands } from '../shared';
@@ -172,7 +172,9 @@ export function forwardEngineEvents(
   });
 
   const offSettings = engine.onSettingsChange((settings) => {
-    if (!disposed) onSettings(settings);
+    if (disposed) return;
+    nativeTheme.themeSource = settings.general.theme;
+    onSettings(settings);
   });
 
   const offSessions = engine.onSessionsChange((sessions) => {

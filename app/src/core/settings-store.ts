@@ -10,7 +10,6 @@ import {
   arrangementOf,
   DEFAULT_PRESET,
   devicePresetChoices,
-  findProfileByName,
   isKnownPreset,
   isProfileId,
   matchPreset,
@@ -180,11 +179,15 @@ function sanitizeStream(raw: unknown): ThorSettings['stream'] {
 
 function sanitizeProfiles(raw: unknown): UserProfile[] {
   const profiles: UserProfile[] = [];
+  const ids = new Set<string>();
+  const names = new Set<string>();
   for (const entry of Array.isArray(raw) ? raw : []) {
     if (!isRecord(entry) || !isProfileId(entry.id)) continue;
     const { id } = entry;
     const name = parseProfileName(entry.name);
-    if (!name || findProfileByName(profiles, name) || profiles.some((p) => p.id === id)) continue;
+    if (!name || ids.has(id) || names.has(name.toLowerCase())) continue;
+    ids.add(id);
+    names.add(name.toLowerCase());
     profiles.push({
       id,
       name,
@@ -197,13 +200,12 @@ function sanitizeProfiles(raw: unknown): UserProfile[] {
 
 function sanitizeDevices(raw: unknown, profiles: UserProfile[]): Record<string, DevicePreference> {
   const devices: [string, DevicePreference][] = [];
-  const choices = devicePresetChoices(profiles);
+  const choices = new Map<unknown, PresetId>(devicePresetChoices(profiles).map(({ id }) => [id, id]));
   for (const [serial, entry] of Object.entries(isRecord(raw) ? raw : {})) {
     if (!isAdbSerial(serial) || !isRecord(entry)) continue;
     const nickname = parseNickname(entry.nickname);
     const preset =
-      choices.find(({ id }) => id === entry.preset)?.id ??
-      (isProfileId(entry.preset) ? DEFAULT_PRESET : null);
+      choices.get(entry.preset) ?? (isProfileId(entry.preset) ? DEFAULT_PRESET : null);
     if (nickname || preset) devices.push([serial, { nickname, preset }]);
   }
   return Object.fromEntries(devices);

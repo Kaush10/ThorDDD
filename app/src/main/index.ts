@@ -152,7 +152,6 @@ async function live() {
       });
       login = s.general.launchAtLogin;
     }
-    nativeTheme.themeSource = s.general.theme;
     send('onSettingsChange', s);
   }
   const onThemeUpdated = () => {

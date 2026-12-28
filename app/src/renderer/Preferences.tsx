@@ -725,6 +725,7 @@ function DeviceRow({ ui, item, divider }: { ui: UI; item: EditableDevice; divide
 }
 
 function General({ ui }: { ui: UI }) {
+  const [busy, setBusy] = useState(false);
   const {
     settings: { general: g },
     update,
@@ -784,72 +785,99 @@ function General({ ui }: { ui: UI }) {
         />
       </Surface>
       <Surface style={{ marginTop: 8 }}>
-        <SettingsBackup ui={ui} />
-        <ResetSettings key={String(locksSettings(ui.snapshot.state))} ui={ui} />
+        <SettingsBackup
+          key={String(locksSettings(ui.snapshot.state))}
+          ui={ui}
+          busy={busy}
+          setBusy={setBusy}
+        />
       </Surface>
     </>
   );
 }
 
-function SettingsBackup({ ui: { snapshot, isDemoMode } }: { ui: UI }) {
+function SettingsBackup({
+  ui: { snapshot, isDemoMode },
+  busy,
+  setBusy,
+}: {
+  ui: UI;
+  busy: boolean;
+  setBusy: (busy: boolean) => void;
+}) {
   const locked = locksSettings(snapshot.state);
-  const [preview, setPreview] = useState<BackupPreview | null>(null);
-  const [note, setNote] = useState<{ text: string; warn?: boolean } | null>(null);
-  // Hands keyboard focus back to Import, but not when the pane first opens.
-  const [returned, setReturned] = useState(false);
-  useEffect(() => {
-    if (!locked) return;
-    setPreview(null);
-    setNote(null);
-  }, [locked]);
+  const [confirmation, setConfirmation] = useState<BackupPreview | 'reset' | null>(null);
+  const confirming = confirmation === 'reset';
+  const preview = confirming ? null : confirmation;
+  const [note, setNote] = useState<{ text: string; warn?: boolean; reset?: boolean } | null>(null);
+  const [returned, setReturned] = useState<'import' | 'reset'>();
   const close = () => {
-    setPreview(null);
-    setReturned(true);
+    setConfirmation(null);
+    setReturned(confirming ? 'reset' : 'import');
   };
-  const exportSettings = async () => {
+  const run = async (action: () => Promise<void>) => {
     if (isDemoMode) return;
+    setBusy(true);
     setNote(null);
     try {
+      await action();
+    } finally {
+      setBusy(false);
+    }
+  };
+  const exportSettings = async () => {
+    try {
       const file = await window.thorddd.exportSettings();
-      if (file) setNote({ text: `Saved ${file}` });
+      if (!file) return;
+      if (typeof file !== 'string') setNote({ text: file.error, warn: true });
+      else setNote({ text: `Saved ${file}` });
     } catch {
       setNote({ text: 'Could not save the backup. Try another folder.', warn: true });
     }
   };
   const importSettings = async () => {
-    if (isDemoMode) return;
-    setNote(null);
     try {
       const chosen = await window.thorddd.importSettings();
       if (!chosen) return;
       if ('error' in chosen) setNote({ text: chosen.error, warn: true });
-      else if (chosen.summary) setPreview(chosen);
+      else if (chosen.summary) setConfirmation(chosen);
       else setNote({ text: `${chosen.file} matches your current settings` });
     } catch {
-      setNote({ text: 'Could not import during a session. Try again after it ends.', warn: true });
+      setNote({ text: 'Could not open the backup. Try importing it again.', warn: true });
     }
   };
   const restore = async ({ file }: BackupPreview) => {
-    close();
     const ok = await safeCall(() => window.thorddd.restoreSettings());
+    close();
     setNote(
       ok
         ? { text: `Restored ${file}` }
         : { text: 'Could not restore the backup. Import it again.', warn: true },
     );
   };
-  return (
+  const reset = async () => {
+    const ok = await safeCall(() => window.thorddd.resetSettings());
+    close();
+    setNote(
+      ok
+        ? { text: 'All settings are back to their defaults', reset: true }
+        : { text: 'Could not save the defaults. Try resetting again.', warn: true, reset: true },
+    );
+  };
+  const backupNote = note?.reset ? null : note;
+  const resetNote = note?.reset ? note : null;
+  const backupRow = (
     <PrefRow
       style={{ height: 'auto', minHeight: 56, paddingBlock: 10 }}
       label={preview ? `Restore ${preview.file}?` : 'Settings backup'}
       subtitle={
         <span
           role="status"
-          className={note?.warn ? 'wrap warn' : 'wrap'}
+          className={backupNote?.warn ? 'wrap warn' : 'wrap'}
           title={preview?.summary}
         >
           {preview?.summary ??
-            note?.text ??
+            backupNote?.text ??
             (locked
               ? 'Import is locked until the session ends'
               : 'Profiles, devices and preferences in one file')}
@@ -858,13 +886,14 @@ function SettingsBackup({ ui: { snapshot, isDemoMode } }: { ui: UI }) {
       trailing={
         preview ? (
           <Fragment key="preview">
-            <Button label="Cancel" variant="plain" autoFocus onClick={close} />
+            <Button label="Cancel" variant="plain" autoFocus disabled={busy} onClick={close} />
             <Button
               label="Restore"
               name={`Restore settings from ${preview.file}`}
               size="regular"
               variant="secondary"
-              onClick={() => void restore(preview)}
+              disabled={busy}
+              onClick={() => void run(() => restore(preview))}
             />
           </Fragment>
         ) : (
@@ -874,53 +903,32 @@ function SettingsBackup({ ui: { snapshot, isDemoMode } }: { ui: UI }) {
               name="Export settings…"
               size="regular"
               variant="secondary"
-              onClick={() => void exportSettings()}
+              disabled={busy || confirming}
+              onClick={() => void run(exportSettings)}
             />
             <Button
               label="Import…"
               name="Import settings…"
               size="regular"
               variant="secondary"
-              disabled={locked}
-              autoFocus={returned}
-              onClick={() => void importSettings()}
+              disabled={locked || busy || confirming}
+              autoFocus={returned === 'import'}
+              onClick={() => void run(importSettings)}
             />
           </Fragment>
         )
       }
     />
   );
-}
-
-function ResetSettings({ ui: { snapshot, isDemoMode } }: { ui: UI }) {
-  const locked = locksSettings(snapshot.state);
-  const [confirming, setConfirming] = useState(false);
-  const [note, setNote] = useState<{ text: string; warn?: boolean } | null>(null);
-  // Hands keyboard focus back to Reset, but not when the pane first opens.
-  const [returned, setReturned] = useState(false);
-  const close = () => {
-    setConfirming(false);
-    setReturned(true);
-  };
-  const reset = async () => {
-    close();
-    if (isDemoMode) return;
-    const ok = await safeCall(() => window.thorddd.resetSettings());
-    setNote(
-      ok
-        ? { text: 'All settings are back to their defaults' }
-        : { text: 'Could not reset the settings. Try again.', warn: true },
-    );
-  };
-  return (
+  const resetRow = (
     <PrefRow
       divider
       label={confirming ? 'Reset all settings?' : 'Reset to defaults'}
       subtitle={
-        <span role="status" className={note?.warn ? 'warn' : undefined}>
+        <span role="status" className={resetNote?.warn ? 'warn' : undefined}>
           {confirming
             ? 'Deletes saved profiles and device names. No undo.'
-            : (note?.text ??
+            : (resetNote?.text ??
               (locked
                 ? 'Locked until the session ends'
                 : 'Clears profiles, device names and preferences'))}
@@ -929,12 +937,13 @@ function ResetSettings({ ui: { snapshot, isDemoMode } }: { ui: UI }) {
       trailing={
         confirming ? (
           <Fragment key="confirm">
-            <Button label="Cancel" variant="plain" autoFocus onClick={close} />
+            <Button label="Cancel" variant="plain" autoFocus disabled={busy} onClick={close} />
             <Button
               label="Reset All Settings"
               size="regular"
               variant="destructive"
-              onClick={() => void reset()}
+              disabled={busy}
+              onClick={() => void run(reset)}
             />
           </Fragment>
         ) : (
@@ -944,16 +953,22 @@ function ResetSettings({ ui: { snapshot, isDemoMode } }: { ui: UI }) {
             name="Reset to defaults…"
             size="regular"
             variant="secondary"
-            disabled={locked}
-            autoFocus={returned}
+            disabled={locked || busy}
+            autoFocus={returned === 'reset'}
             onClick={() => {
               setNote(null);
-              setConfirming(true);
+              setConfirmation('reset');
             }}
           />
         )
       }
     />
+  );
+  return (
+    <>
+      {backupRow}
+      {resetRow}
+    </>
   );
 }
 
