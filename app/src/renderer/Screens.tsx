@@ -23,6 +23,7 @@ import {
   describeSession,
   filterLogs,
   formatLogTimestamp,
+  goesBack,
   isTyping,
   LOG_FILTERS,
   logMessage,
@@ -63,15 +64,28 @@ export function Setup({ ui: { board, go, snapshot, isDemoMode } }: { ui: UI }) {
     go('waiting');
   };
   const serial = snapshot.state === 'Unauthorized' ? snapshot.device.serial : null;
+  const backButton = useRef<HTMLButtonElement>(null);
+  const nextButton = useRef<HTMLButtonElement>(null);
+  const back = () => {
+    // Step 1 has no Back button. The one beside the dots is on every step, so it takes the focus.
+    if (step === 2 && document.activeElement === backButton.current) nextButton.current?.focus();
+    go(step === 2 ? 'onboarding-1' : 'onboarding-2');
+  };
+  useEffect(() => {
+    if (step === 1) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (!goesBack(e) || isTyping(e.target) || !canHandleKey(e)) return;
+      e.preventDefault();
+      back();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  });
   return (
     <>
       {step > 1 && (
         <div className="row step" style={{ height: step === 2 ? 32 : 28 }}>
-          <Button
-            label="‹  Back"
-            variant="link"
-            onClick={() => go(step === 2 ? 'onboarding-1' : 'onboarding-2')}
-          />
+          <Button label="‹  Back" variant="link" ref={backButton} onClick={back} />
           Step {step} of 3
         </div>
       )}
@@ -151,6 +165,7 @@ export function Setup({ ui: { board, go, snapshot, isDemoMode } }: { ui: UI }) {
             label={step === 1 ? 'Get Started' : step === 2 ? 'Continue' : 'Don’t See the Prompt?'}
             variant={step === 3 ? 'secondary' : 'primary'}
             minWidth={140}
+            ref={nextButton}
             onClick={() =>
               step !== 3
                 ? go(step === 1 ? 'onboarding-2' : 'onboarding-3')

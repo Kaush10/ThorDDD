@@ -281,6 +281,54 @@ async function smoke() {
   await board('onboarding-2');
   await click('Continue');
   await board('onboarding-3');
+  // Alt+Left goes back a step per press. The focus stays put, or leaves with Back for the next button.
+  const altLeft = (...held: ('control' | 'shift' | 'isautorepeat')[]) => {
+    page.sendInputEvent({ type: 'keyDown', keyCode: 'Left', modifiers: ['alt', ...held] });
+    page.sendInputEvent({ type: 'keyUp', keyCode: 'Left', modifiers: ['alt'] });
+  };
+  const enter = () => {
+    page.sendInputEvent({ type: 'keyDown', keyCode: 'Return' });
+    page.sendInputEvent({ type: 'char', keyCode: '\r' });
+    page.sendInputEvent({ type: 'keyUp', keyCode: 'Return' });
+  };
+  const focusedText = () => run('document.activeElement.textContent');
+  page.focus();
+  await run('window.heard=0');
+  for (const held of ['control', 'shift', 'isautorepeat'] as const) altLeft(held);
+  await waitFor('window.heard===3');
+  await run(`(() => {
+    const press = (target, options) => target.dispatchEvent(new KeyboardEvent('keydown',
+      { key: 'ArrowLeft', altKey: true, bubbles: true, cancelable: true, ...options }));
+    press(document.body, { isComposing: true });
+    press(document.body, { keyCode: 229 });
+    const field = document.body.appendChild(document.createElement('input'));
+    press(field);
+    field.remove();
+  })()`);
+  await afterPaint();
+  await board('onboarding-3');
+  await run("document.querySelector('footer .row button').focus()");
+  altLeft();
+  await board('onboarding-2');
+  assert.equal(await focusedText(), 'Continue');
+  altLeft();
+  await board('onboarding-1');
+  assert.equal(await focusedText(), 'Get Started');
+  altLeft();
+  await afterPaint();
+  await board('onboarding-1');
+  for (const goBack of [altLeft, enter]) {
+    enter();
+    await board('onboarding-2');
+    assert.equal(await focusedText(), 'Continue');
+    await run("document.querySelector('.step button').focus()");
+    goBack();
+    await board('onboarding-1');
+    assert.equal(await focusedText(), 'Get Started');
+  }
+  await click('Get Started');
+  await click('Continue');
+  await board('onboarding-3');
   attached = [first];
   status = 'device';
   await engine.pollDevicesOnce();
@@ -1661,7 +1709,7 @@ async function smoke() {
   }
   await engine.shutdown();
   console.log(
-    'Sandboxed Electron smoke & stress gauntlet passed: onboarding, preset, dock, duplicate preset, sidebar keys, screen arrangement, device choice, device nicknames and presets, stop shortcut, settings backup and reset, section keys, last pane, session history and its clear, log flood, log search, jump and clear, poll storm, hot-plug churn, hidden demo cycle, teardown, diagnostics. No renderer errors.',
+    'Sandboxed Electron smoke & stress gauntlet passed: onboarding, preset, dock, duplicate preset, sidebar keys, screen arrangement, device choice, device nicknames and presets, stop shortcut, settings backup and reset, section keys, last pane, setup back key, session history and its clear, log flood, log search, jump and clear, poll storm, hot-plug churn, hidden demo cycle, teardown, diagnostics. No renderer errors.',
   );
 }
 app.on('window-all-closed', () => {});

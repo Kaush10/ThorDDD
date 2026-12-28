@@ -238,6 +238,20 @@ export function opensLogSearch(
   return ctrlKey ? key.toLowerCase() === 'f' : key === '/' && !typing;
 }
 
+/** Alt+Left, which steps back through setup. Holding it goes back once. */
+export function goesBack({
+  key,
+  repeat,
+  ctrlKey,
+  altKey,
+  metaKey,
+  shiftKey,
+}: Pick<
+  KeyboardEvent, 'key' | 'repeat' | 'ctrlKey' | 'altKey' | 'metaKey' | 'shiftKey'
+>): boolean {
+  return key === 'ArrowLeft' && altKey && !repeat && !ctrlKey && !metaKey && !shiftKey;
+}
+
 export type Section = 'Companion' | 'Preferences' | 'Diagnostics';
 
 /** Windows virtual-key codes for 1, 2, comma and 3. AZERTY needs Shift to type a digit, but not here. */
