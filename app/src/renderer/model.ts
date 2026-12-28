@@ -15,7 +15,6 @@ import type {
   ThorSettings,
   ToolHealthReport,
   UserProfile,
-  WindowMode,
   WindowsMonitorInfo,
 } from '../core/types';
 import { modelName } from '../core/devices';
@@ -32,11 +31,6 @@ import { locksSettings } from '../core/state-machine';
 import { elapsed, type Board, type Bridge, type Patch } from '../shared';
 
 export const audio = { raw: 'Raw PCM', opus: 'Opus', aac: 'AAC', flac: 'FLAC', none: 'Off' };
-export const windowModes: Record<WindowMode, string> = {
-  auto: 'Auto',
-  fullscreen: 'Fullscreen',
-  windowed: 'Windowed',
-};
 export const presets = QUALITY_PRESETS.map((p) => p.label);
 export const presetId = (name: string, profiles: readonly UserProfile[] = []): PresetId =>
   presetChoices(profiles).find((p) => p.label === name)?.id ?? 'balanced';
@@ -242,6 +236,29 @@ export function opensLogSearch(
 ): boolean {
   if (altKey || metaKey || shiftKey) return false;
   return ctrlKey ? key.toLowerCase() === 'f' : key === '/' && !typing;
+}
+
+/** The tab a key moves to in a vertical tab list, wrapping at both ends, or null for other keys. */
+export function tabAfterKey(
+  { key, ctrlKey, altKey, metaKey, shiftKey }: Pick<
+    KeyboardEvent, 'key' | 'ctrlKey' | 'altKey' | 'metaKey' | 'shiftKey'
+  >,
+  index: number,
+  count: number,
+): number | null {
+  if (ctrlKey || altKey || metaKey || shiftKey) return null;
+  switch (key) {
+    case 'ArrowUp':
+      return (index + count - 1) % count;
+    case 'ArrowDown':
+      return (index + 1) % count;
+    case 'Home':
+      return 0;
+    case 'End':
+      return count - 1;
+    default:
+      return null;
+  }
 }
 
 export function subscribeToBridge(

@@ -1,4 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { Menu, Tray, globalShortcut, nativeImage, nativeTheme } from 'electron';
 import { companion } from '../src/main/tray';
 import {
@@ -9,7 +11,8 @@ import {
   InMemoryFileSystem,
   ThorEngine,
 } from '../src/core';
-import { fixture } from '../src/renderer/model';
+import { fixture, type UI } from '../src/renderer/model';
+import { TrayPreview } from '../src/renderer/Screens';
 
 const traySpies = {
   setImage: vi.fn(),
@@ -69,7 +72,7 @@ it('owns Ctrl+Shift+Q only between ActiveSession and cleanup', () => {
     },
     stopSession,
   };
-  const dispose = companion(engine as unknown as ThorEngine, 'assets', vi.fn(), vi.fn());
+  const dispose = companion(engine as unknown as ThorEngine, 'assets', vi.fn(), vi.fn(), vi.fn());
   try {
     expect(globalShortcut.register).not.toHaveBeenCalled();
     snapshot = fixture('active', 'dark', createDefaultSettings()).snapshot;
@@ -120,7 +123,7 @@ it('updates tooltip at 1 Hz during ActiveSession without reloading tray icons or
     stopSession: vi.fn(),
   };
 
-  const dispose = companion(engine as unknown as ThorEngine, 'assets', vi.fn(), vi.fn());
+  const dispose = companion(engine as unknown as ThorEngine, 'assets', vi.fn(), vi.fn(), vi.fn());
   try {
     const initialIconCalls = vi.mocked(nativeImage.createFromPath).mock.calls.length;
     const initialSetImageCalls = traySpies.setImage.mock.calls.length;
@@ -163,7 +166,7 @@ it('escapes ampersands in Win32 menu labels', () => {
     onStateChange: () => () => {},
   };
 
-  const dispose = companion(engine as unknown as ThorEngine, 'assets', vi.fn(), vi.fn());
+  const dispose = companion(engine as unknown as ThorEngine, 'assets', vi.fn(), vi.fn(), vi.fn());
   try {
     const firstTemplate = vi.mocked(Menu.buildFromTemplate).mock.calls[0]?.[0] as Array<{
       label?: string;
@@ -208,7 +211,8 @@ async function trayOnReadyEngine(attached = ['THOR-TEST-1'], model = 'Ayn_Thor')
   });
   await engine.start();
   await engine.pollDevicesOnce();
-  const dispose = companion(engine, 'assets', vi.fn(), vi.fn());
+  const openPreferences = vi.fn();
+  const dispose = companion(engine, 'assets', vi.fn(), openPreferences, vi.fn());
   const menu = () => vi.mocked(Menu.buildFromTemplate).mock.lastCall![0] as MenuItem[];
   const header = () => menu()[0]!.label;
   const tooltip = () => traySpies.setToolTip.mock.lastCall![0] as string;
@@ -235,8 +239,64 @@ async function trayOnReadyEngine(attached = ['THOR-TEST-1'], model = 'Ayn_Thor')
     checked,
     pick,
     pickDevice,
+    openPreferences,
   };
 }
+
+it('offers Open Preferences… after Open ThorDDD in every state', async () => {
+  const { engine, menu, dispose, openPreferences } = await trayOnReadyEngine();
+  const item = () => menu()[menu().findIndex((i) => i.label === 'Open ThorDDD') + 1]!;
+  const offered: Record<string, boolean> = {};
+  engine.onStateChange((s) => {
+    offered[s.state] = item().label === 'Open Preferences…' && item().enabled !== false;
+  });
+  try {
+    await engine.startDock();
+    await engine.stopSession();
+    expect(offered).toEqual({
+      Docking: true,
+      ActiveSession: true,
+      CleaningUp: true,
+      Connecting: true,
+    });
+    item().click!();
+    expect(openPreferences).toHaveBeenCalledOnce();
+  } finally {
+    dispose();
+  }
+});
+
+it.each([
+  ['windowed', { windowMode: 'windowed' }, 'Windowed'],
+  ['windowed on top', { windowMode: 'windowed', alwaysOnTop: true }, 'Windowed · Always on top'],
+  ['fullscreen', { windowMode: 'fullscreen' }, 'Fullscreen'],
+  ['Auto', { windowMode: 'auto' }, null],
+] as const)('names the %s window mode the session launched with', async (_name, display, mode) => {
+  const { engine, menu, tooltip, dispose } = await trayOnReadyEngine();
+  // The item under the header, and the tooltip without the session clock.
+  const shown = () => [menu()[1], tooltip().replace(/  [\d:]+/, '')];
+  const ready = [{ type: 'separator' }, 'ThorDDD · Ayn Thor · Ready · USB connected'];
+  const active = [
+    mode ? { label: mode, enabled: false } : { type: 'separator' },
+    ['ThorDDD · Ayn Thor · Dual-Screen Active', mode].filter(Boolean).join(' · '),
+  ];
+  try {
+    await engine.updateSettings({ display });
+    expect(shown()).toEqual(ready);
+    await engine.startDock();
+    expect(shown()).toEqual(active);
+    // A change saved during the session applies to the next one.
+    await engine.updateSettings({
+      display: { windowMode: mode === 'Fullscreen' ? 'windowed' : 'fullscreen', alwaysOnTop: false },
+    });
+    expect(engine.getSettings().display.windowMode).not.toBe(display.windowMode);
+    expect(shown()).toEqual(active);
+    await engine.stopSession();
+    expect(shown()).toEqual(ready);
+  } finally {
+    dispose();
+  }
+});
 
 it('ignores queued tray actions after shutdown and releases resources once', async () => {
   const { engine, dispose, pick } = await trayOnReadyEngine();
@@ -716,4 +776,33 @@ it('finishes a settings write when cleanup starts during a shortcut warning', as
   } finally {
     dispose();
   }
+});
+
+const onTop = createDefaultSettings();
+onTop.display = { ...onTop.display, windowMode: 'windowed', alwaysOnTop: true };
+
+it.each([
+  ['tray-ready', '', createDefaultSettings()],
+  ['tray-active', '', createDefaultSettings()],
+  ['tray-active', ' windowed on top', onTop],
+] as const)('draws the native menu rows in the %s%s preview', (board, _name, settings) => {
+  const data = fixture(board, 'light', settings);
+  const engine = {
+    getSnapshot: () => data.snapshot,
+    getSettings: () => data.settings,
+    reportStopShortcut: vi.fn(),
+    onSettingsChange: () => () => {},
+    onStateChange: () => () => {},
+  };
+  companion(engine as unknown as ThorEngine, 'assets', vi.fn(), vi.fn(), vi.fn())();
+  const native = (vi.mocked(Menu.buildFromTemplate).mock.lastCall![0] as MenuItem[]).flatMap(
+    ({ label, accelerator }) => [label, accelerator].filter(Boolean),
+  );
+  // The preview splits the header in two lines and adds a sample clock and submenu arrows.
+  const [device, status, ...rows] = renderToStaticMarkup(
+    createElement(TrayPreview, { ui: data as UI }),
+  )
+    .split(/<[^>]+>/)
+    .filter((text) => text && text !== '›' && text !== '00:14:32');
+  expect([`${device} · ${status}`, ...rows]).toEqual(native);
 });

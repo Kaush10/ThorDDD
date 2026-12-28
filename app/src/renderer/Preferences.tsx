@@ -12,7 +12,7 @@ import {
   QUALITY_PRESETS,
   savedDevice,
 } from '../core/presets';
-import { currentAssignment, moveScreen } from '../core/monitor-layout';
+import { currentAssignment, moveScreen, windowModes } from '../core/monitor-layout';
 import {
   checkShortcut,
   DEFAULT_STOP_SHORTCUT,
@@ -51,8 +51,8 @@ import {
   resolveThemeLabel,
   safeCall,
   settingsTiming,
+  tabAfterKey,
   type UI,
-  windowModes,
 } from './model';
 import { MonitorCanvas } from './MonitorCanvas';
 
@@ -155,17 +155,40 @@ export function Preferences({ ui }: { ui: UI }) {
   return (
     <div className="grow row prefs">
       <nav className="column">
-        {panes.map((pane, i) => (
-          <button
-            key={pane}
-            className="row"
-            aria-pressed={ui.board === pane}
-            onClick={() => ui.go(pane)}
-          >
-            <span className="center">{icons[i]}</span>
-            {['Displays', 'Video & Audio', 'Profiles', 'Devices', 'General'][i]}
-          </button>
-        ))}
+        <div
+          role="tablist"
+          aria-label="Preferences"
+          aria-orientation="vertical"
+          className="column"
+          onKeyDown={(event) => {
+            const next = tabAfterKey(
+              event,
+              panes.findIndex((pane) => pane === ui.board),
+              panes.length,
+            );
+            if (next === null) return;
+            event.preventDefault();
+            // Selection follows focus, as in any tab list.
+            (event.currentTarget.children[next] as HTMLElement).focus();
+            ui.go(panes[next]!);
+          }}
+        >
+          {panes.map((pane, i) => (
+            <button
+              key={pane}
+              id={`tab-${pane}`}
+              role="tab"
+              className="row"
+              aria-selected={ui.board === pane}
+              aria-controls="prefs-panel"
+              tabIndex={ui.board === pane ? 0 : -1}
+              onClick={() => ui.go(pane)}
+            >
+              <span className="center">{icons[i]}</span>
+              {['Displays', 'Video & Audio', 'Profiles', 'Devices', 'General'][i]}
+            </button>
+          ))}
+        </div>
         <p role="status">
           {!locked && failed === ui.board
             ? 'Could not save this change. Try again.'
@@ -173,6 +196,9 @@ export function Preferences({ ui }: { ui: UI }) {
         </p>
       </nav>
       <section
+        id="prefs-panel"
+        role="tabpanel"
+        aria-labelledby={`tab-${ui.board}`}
         className="column grow groups"
         inert={locked && ui.board === 'settings-devices'}
         aria-disabled={locked}

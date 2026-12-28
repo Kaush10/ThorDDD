@@ -19,17 +19,19 @@ const app = Object.assign(new EventEmitter(), {
   quit: () => {},
   exit: () => {},
 });
+const nativeTheme = new EventEmitter();
+const screen = new EventEmitter();
 let win: ReturnType<typeof createWindow>;
 let settings: Startup;
 let publish: (settings: Startup) => void;
-let openFromTray: () => void;
+let tray: { open: () => void; openPreferences: () => void } | undefined;
 let whileStarting: () => void;
 
 function createWindow() {
   return Object.assign(new EventEmitter(), {
     webContents: Object.assign(new EventEmitter(), {
       isDestroyed: () => false,
-      send: () => {},
+      send: vi.fn(),
       setWindowOpenHandler: () => {},
       session: { setPermissionRequestHandler: () => {} },
     }),
@@ -48,16 +50,16 @@ function createWindow() {
 Object.assign(process, { resourcesPath: 'resources' });
 vi.mock('electron', () => ({
   app,
-  nativeTheme: new EventEmitter(),
-  screen: new EventEmitter(),
+  nativeTheme,
+  screen,
   BrowserWindow: function BrowserWindow() {
     return win;
   },
   ipcMain: { handle: () => {} },
 }));
 vi.mock('../src/main/tray', () => ({
-  companion: (_engine: unknown, _assets: string, open: () => void) => {
-    openFromTray = open;
+  companion: (_engine: unknown, _assets: string, open: () => void, openPreferences: () => void) => {
+    tray = { open, openPreferences };
     return () => {};
   },
 }));
@@ -95,11 +97,12 @@ async function start(from: Startup, ...switches: string[]) {
 
 beforeEach(() => {
   vi.resetModules();
-  app.removeAllListeners();
+  for (const emitter of [app, nativeTheme, screen]) emitter.removeAllListeners();
   app.isPackaged = true;
   app.setLoginItemSettings.mockClear();
   win = createWindow();
   whileStarting = () => {};
+  tray = undefined;
 });
 
 describe('the window at startup', () => {
@@ -115,7 +118,7 @@ describe('the window at startup', () => {
   });
 
   it.each([
-    ['the tray icon', () => openFromTray()],
+    ['the tray icon', () => tray!.open()],
     ['a second launch', () => app.emit('second-instance')],
   ])('opens and takes the focus from %s after a minimized start', async (_name, summon) => {
     await start(saved({ startMinimized: true }));
@@ -123,6 +126,32 @@ describe('the window at startup', () => {
     summon();
     expect(win.show).toHaveBeenCalledOnce();
     expect(win.focus).toHaveBeenCalledOnce();
+  });
+
+  it('opens Preferences from the tray after a minimized start', async () => {
+    await start(saved({ startMinimized: true }));
+    tray!.openPreferences();
+    expect(win.show).toHaveBeenCalledOnce();
+    expect(win.focus).toHaveBeenCalledOnce();
+    expect(win.webContents.send).toHaveBeenCalledExactlyOnceWith('thor:onOpenPreferences', null);
+  });
+
+  it.each([
+    ['adds the tray icon once the page has loaded', () => {}, true],
+    [
+      'adds no tray icon when ThorDDD quits while the page loads',
+      () => app.emit('before-quit', { preventDefault: () => {} }),
+      false,
+    ],
+  ])('%s', async (_name, whileLoading, added) => {
+    let loaded = () => {};
+    win.loadFile.mockReturnValueOnce(new Promise<void>((resolve) => (loaded = resolve)));
+    await start(saved({ startMinimized: true }));
+    expect(tray).toBeUndefined();
+    whileLoading();
+    loaded();
+    await new Promise((resolve) => setTimeout(resolve));
+    expect(Boolean(tray)).toBe(added);
   });
 
   it('opens when ThorDDD is launched again while a minimized start is still loading', async () => {

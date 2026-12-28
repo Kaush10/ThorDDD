@@ -234,6 +234,15 @@ time {
   height: 54px;
   gap: 12px;
 }
+/* The modes that are on close the list. It gives up its own space, so the tallest card still fits. */
+.targets:has(p) {
+  padding-block: 8px 12px;
+}
+.targets p {
+  padding-top: 8px;
+  border-top: 1px solid var(--separator);
+  font: 12px/16px var(--font-ui);
+}
 .target:first-child,
 .stack,
 .toolbar {
@@ -436,6 +445,9 @@ footer i[aria-current='true'] {
   flex: none;
   width: 196px;
   padding: 0 12px 0 16px;
+}
+.prefs nav,
+.prefs [role='tablist'] {
   gap: 2px;
 }
 /* Level with the bottom of the pane, clear of the list. */
@@ -460,7 +472,11 @@ nav button {
 nav button:hover {
   background: var(--hover);
 }
-nav button[aria-pressed='true'] {
+/* The ring reaches 1px past the 2px gap; keep it above a hovered neighbour. */
+nav button:focus-visible {
+  z-index: 1;
+}
+nav button[aria-selected='true'] {
   background: var(--accent-soft);
   color: var(--accent-text);
   font-weight: 600;
@@ -471,7 +487,7 @@ nav button span {
   background: #8e8e93;
   border-radius: 5px;
 }
-nav button[aria-pressed='true'] span {
+nav button[aria-selected='true'] span {
   background: var(--accent);
 }
 .groups {
@@ -834,7 +850,7 @@ nav button[aria-pressed='true'] span {
   color: var(--text-primary);
   font: 13px/18px var(--font-ui);
 }
-.menu > div:nth-child(3) {
+.menu > hr:first-of-type + div {
   background: var(--hover);
   font-weight: 500;
 }

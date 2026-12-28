@@ -53,7 +53,7 @@ function createWindow(board?: Board) {
   const tray = board?.startsWith('tray-');
   const win = new BrowserWindow({
     width: (tray ? 260 : 820) + (capturing ? 4 : 0),
-    height: (board === 'tray-ready' ? 272 : tray ? 240 : 580) + (capturing ? 4 : 0),
+    height: (board === 'tray-ready' ? 304 : tray ? 272 : 580) + (capturing ? 4 : 0),
     useContentSize: true,
     show: false,
     resizable: false,
@@ -207,9 +207,20 @@ async function live() {
     win.destroy();
   };
   connectRenderer(engine, win);
-  dispose = companion(engine, assets, open, () => app.quit());
   if (!minimized) win.once('ready-to-show', open);
   await win.loadFile(renderer);
+  if (closing) return;
+  // Only a loaded page can answer Open Preferences, and a minimized start shows the tray first.
+  dispose = companion(
+    engine,
+    assets,
+    open,
+    () => {
+      send('onOpenPreferences', null);
+      open();
+    },
+    () => app.quit(),
+  );
 }
 
 function connectRenderer(engine: ThorEngine, win: BrowserWindow) {

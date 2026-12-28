@@ -5,6 +5,7 @@ import type {
   RectBounds,
   ScreenRole,
   ThorSettings,
+  WindowMode,
   WindowsMonitorInfo,
 } from './types';
 
@@ -330,6 +331,21 @@ export function currentAssignment({
     topMonitor: current(assigned.topMonitor, assigned.bottomMonitor),
     bottomMonitor: current(assigned.bottomMonitor, assigned.topMonitor),
   };
+}
+
+export const windowModes: Record<WindowMode, string> = {
+  auto: 'Auto',
+  fullscreen: 'Fullscreen',
+  windowed: 'Windowed',
+};
+
+/** How the streams open when the user chose it, or null when Auto decides. */
+export function describeWindowMode(
+  { windowMode, alwaysOnTop }: Pick<ThorSettings['display'], 'windowMode' | 'alwaysOnTop'>,
+  { fullscreen }: Pick<MonitorAssignment, 'fullscreen'>,
+): string | null {
+  if (alwaysOnTop && !fullscreen) return `${windowModes.windowed} · Always on top`;
+  return windowMode === 'auto' ? null : windowModes[windowMode];
 }
 
 /** The settings that put one screen on a monitor. If the other screen is there, the two trade places. */
