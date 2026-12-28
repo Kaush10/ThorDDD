@@ -114,11 +114,8 @@ function App({ initial }: { initial: AppBootstrapPayload }) {
         return go('onboarding-3');
       go(next);
     },
-    update: (patch) => {
-      if (!demo) {
-        safeCall(() => window.thorddd?.updateSettings(patch));
-        return;
-      }
+    update: async (patch) => {
+      if (!demo) return safeCall(() => window.thorddd.updateSettings(patch));
       const stream = { ...settings.stream, ...patch.stream };
       const general = { ...settings.general, ...patch.general };
       set({
@@ -132,6 +129,7 @@ function App({ initial }: { initial: AppBootstrapPayload }) {
           preset: patch.stream ? inferMatchingPreset(stream) : settings.preset,
         },
       });
+      return true;
     },
     preset: (name) => {
       const id = presetId(name, settings.profiles);

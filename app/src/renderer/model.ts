@@ -121,11 +121,12 @@ export function recoveryBannerKey(
   return `${recovery.sessionId}:${recovery.deviceSerial}`;
 }
 
-export function safeCall(fn: () => unknown): void {
+export async function safeCall(fn: () => unknown): Promise<boolean> {
   try {
-    void Promise.resolve(fn()).catch(() => {});
+    await fn();
+    return true;
   } catch {
-    // Ignore synchronous bridge invocation failures in renderer event handlers.
+    return false;
   }
 }
 
@@ -337,7 +338,7 @@ export function editableDevices(snapshot: EngineSnapshot, saved: ThorSettings['d
 export type UI = AppBootstrapPayload & {
   board: Board;
   go: (board: Board) => void;
-  update: (patch: Patch) => void;
+  update: (patch: Patch) => Promise<boolean>;
   preset: (name: string) => void;
   profile: {
     save: (name: string) => void;

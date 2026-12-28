@@ -41,7 +41,7 @@ export function validatePatch(value: unknown): Patch {
   >) {
     const allowed: Record<string, unknown> = clean[group];
     for (const [key, v] of Object.entries(fields)) {
-      if (key === 'globalStopShortcut') {
+      if (group === 'general' && key === 'globalStopShortcut') {
         const { shortcut, reason } = checkShortcut(v);
         if (reason !== null) throw Error(reason);
         fields[key] = shortcut;

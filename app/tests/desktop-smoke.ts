@@ -390,16 +390,21 @@ async function smoke() {
   const idle = () => waitFor(`${recorder}.textContent.includes('Change')`);
   const press = (keyCode: string, ...modifiers: ('control' | 'alt' | 'shift')[]) => {
     page.sendInputEvent({ type: 'keyDown', keyCode, modifiers });
+    if (keyCode === 'Enter') page.sendInputEvent({ type: 'char', keyCode: '\r', modifiers });
     page.sendInputEvent({ type: 'keyUp', keyCode, modifiers });
   };
-  const startRecording = async () => {
+  const startRecording = async (key = 'Space') => {
     await run(`${recorder}.querySelector('button:last-of-type').focus()`);
-    press('Space');
+    press(key);
     await waitFor(`${recorder}.textContent==='Press keys…Cancel'`);
     assert.equal(await run(`${line}.textContent`), SHORTCUT_HINT);
   };
   page.focus();
-  await startRecording();
+  await startRecording('Enter');
+  await run(`document.activeElement.dispatchEvent(new KeyboardEvent('keydown',
+    {key:'Process',keyCode:229,bubbles:true,cancelable:true}))`);
+  await afterPaint();
+  assert.equal(await run(`${line}.textContent`), SHORTCUT_HINT);
   press('Q');
   await waitFor(`${line}.textContent.startsWith('Add Ctrl or Alt')`);
   press('F4', 'alt');
@@ -422,6 +427,18 @@ async function smoke() {
   await waitFor(`${recorder}.textContent==='CtrlSpaceResetChange'`);
   await afterPaint();
   assert.equal(await run(`${recorder}.textContent`), 'CtrlSpaceResetChange');
+  // A rejected settings write leaves the saved keys visible and lets the user retry.
+  const write = fs.writeFileAtomic;
+  fs.writeFileAtomic = async () => {
+    throw Error('STORAGE_FAILED');
+  };
+  await startRecording();
+  press('F9', 'control', 'alt');
+  await waitFor(`${line}.textContent==='Could not save the shortcut. Try again.'`);
+  assert.equal(await run(`${recorder}.textContent`), 'CtrlSpaceResetChange');
+  assert.equal(stopKeys(), 'CommandOrControl+Space');
+  assert.equal(await focused(), 'Change emergency stop shortcut');
+  fs.writeFileAtomic = write;
   await startRecording();
   press('F9', 'control', 'alt');
   await waitFor(`${recorder}.textContent==='CtrlAltF9ResetChange'`);

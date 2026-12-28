@@ -794,14 +794,23 @@ function StopShortcut({ ui: { settings, snapshot, update } }: { ui: UI }) {
     snapshot.state === 'ActiveSession' && snapshot.session.stopShortcutUnavailable;
   // What to press next while recording, or null when not recording.
   const [prompt, setPrompt] = useState<string | null>(null);
+  const [saveFailed, setSaveFailed] = useState(false);
   const recording = prompt !== null;
+  const warning = saveFailed
+    ? 'Could not save the shortcut. Try again.'
+    : unavailable
+      ? 'This shortcut is unavailable'
+      : null;
   const change = useRef<HTMLButtonElement>(null);
-  const save = (globalStopShortcut: string) => {
-    if (globalStopShortcut !== saved) update({ general: { globalStopShortcut } });
+  const save = async (globalStopShortcut: string) => {
     setPrompt(null);
+    if (globalStopShortcut !== saved) {
+      const ok = await update({ general: { globalStopShortcut } });
+      setSaveFailed(!ok);
+    }
   };
   const record = (e: React.KeyboardEvent) => {
-    if (!recording || e.key === 'Tab') return;
+    if (!recording || e.key === 'Tab' || e.nativeEvent.isComposing || e.keyCode === 229) return;
     e.preventDefault();
     // Holding Enter on Change keeps sending it.
     if (e.repeat) return;
@@ -816,14 +825,11 @@ function StopShortcut({ ui: { settings, snapshot, update } }: { ui: UI }) {
       subtitle={
         <span
           role="status"
-          className={unavailable || (recording && prompt !== SHORTCUT_HINT) ? 'warn' : undefined}
+          className={warning || (recording && prompt !== SHORTCUT_HINT) ? 'warn' : undefined}
         >
           {prompt ??
-            (unavailable
-              ? 'Another app is using this shortcut'
-              : locked
-                ? 'Locked until the session ends'
-                : 'Active only during a dual-screen session')}
+            warning ??
+            (locked ? 'Locked until the session ends' : 'Active only during a dual-screen session')}
         </span>
       }
       trailing={
@@ -857,7 +863,10 @@ function StopShortcut({ ui: { settings, snapshot, update } }: { ui: UI }) {
             variant="secondary"
             minWidth={72}
             disabled={locked}
-            onClick={() => setPrompt(recording ? null : SHORTCUT_HINT)}
+            onClick={() => {
+              setSaveFailed(false);
+              setPrompt(recording ? null : SHORTCUT_HINT);
+            }}
           />
         </div>
       }

@@ -48,8 +48,7 @@ const RESERVED = new Set([
 /** The keycap and menu text, such as `Ctrl+Shift+Q`. */
 export const shortcutLabel = (shortcut: string) => shortcut.replace('CommandOrControl', 'Ctrl');
 
-export const shortcutTaken = (shortcut: string) =>
-  `Another app is using ${shortcutLabel(shortcut)}`;
+export const shortcutWarning = (shortcut: string) => `${shortcutLabel(shortcut)} unavailable`;
 
 /** Accepts an Electron accelerator in any spelling. Returns the one ThorDDD stores, or why not. */
 export function checkShortcut(
@@ -57,6 +56,8 @@ export function checkShortcut(
 ): { shortcut: string; reason: null } | { shortcut: null; reason: string } {
   const refuse = (reason: string) => ({ shortcut: null, reason });
   if (typeof value !== 'string') return refuse(SHORTCUT_HINT);
+  const unsupported = 'Use a letter, a number, F1 to F11, or an arrow key.';
+  if (/[^\x20-\x7e]/.test(value)) return refuse(unsupported);
   const held = new Set<string>();
   const keys: string[] = [];
   for (const part of value.split('+')) {
@@ -70,7 +71,7 @@ export function checkShortcut(
     return refuse('Esc cancels recording. Choose another key.');
   if (!keys.length) return refuse(SHORTCUT_HINT);
   const key = KEY_NAMES.get(keys.join('+'));
-  if (!key) return refuse('Use a letter, a number, F1 to F12, or an arrow key.');
+  if (!key) return refuse(unsupported);
   if (!held.has('CommandOrControl') && !held.has('Alt'))
     return refuse('Add Ctrl or Alt, so typing cannot trigger it.');
   const shortcut = [
@@ -78,7 +79,8 @@ export function checkShortcut(
     key,
   ].join('+');
   const label = shortcutLabel(shortcut);
-  return RESERVED.has(label)
+  // RegisterHotKey reserves F12 for the Windows debugger.
+  return key === 'F12' || RESERVED.has(label)
     ? refuse(`Windows already uses ${label}. Choose another shortcut.`)
     : { shortcut, reason: null };
 }
@@ -92,7 +94,8 @@ export function pressedShortcut(
     e.altKey && 'Alt',
     e.shiftKey && 'Shift',
     e.metaKey && 'Super',
-    KEYS.get(e.keyCode) ?? e.key,
+    // A keypad digit has the same character as a top-row digit but a different virtual key.
+    KEYS.get(e.keyCode) ?? (MODIFIERS.has(e.key.toLowerCase()) ? e.key : 'Unidentified'),
   ]
     .filter(Boolean)
     .join('+');

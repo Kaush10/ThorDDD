@@ -5,7 +5,7 @@ import { ThorPlate } from './ThorPlate';
 import { Checklist, HealthStrip } from './Screens';
 import { codecLabel, currentPreset, presetChoices, savedDevice } from '../core/presets';
 import { currentDeviceName, dockChoice } from '../core/devices';
-import { shortcutLabel, shortcutTaken } from '../core/shortcut';
+import { shortcutLabel, shortcutWarning } from '../core/shortcut';
 import { checkDevice, checkReadiness } from '../core/readiness';
 import {
   recoveryBannerKey,
@@ -270,7 +270,7 @@ export function Companion({ ui }: { ui: UI }) {
                   }
                 />
                 {session.stopShortcutUnavailable ? (
-                  <span className="warn">{shortcutTaken(general.globalStopShortcut)}</span>
+                  <span className="warn">{shortcutWarning(general.globalStopShortcut)}</span>
                 ) : (
                   <div className="row" style={{ gap: 4 }}>
                     <span>Stop with</span>
