@@ -6,7 +6,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import type { BrowserWindow, IpcRenderer } from 'electron';
-import { createDefaultSettings, dockChoice } from '../src/core';
+import { createDefaultSettings, dockChoice, LogBuffer } from '../src/core';
 import type {
   AppBootstrapPayload,
   DeviceInfo,
@@ -23,6 +23,7 @@ import { Preferences } from '../src/renderer/Preferences';
 import { Diagnostics } from '../src/renderer/Screens';
 import { Theme } from '../src/renderer/kit';
 import {
+  createLogStore,
   fixture,
   formatLogTimestamp,
   presetId,
@@ -478,6 +479,26 @@ describe('renderer IPC reconciliation, re-entrancy, and rejection handling', () 
     expect(state.recentLogs.map((l) => l.id)).toEqual([10, 11, 12]);
 
     dispose();
+  });
+
+  it('distinguishes evicted bootstrap events from a live restart at id one', async () => {
+    const buffer = new LogBuffer();
+    const first = buffer.info('engine', 'boot');
+    for (let i = 2; i <= 1001; i++) buffer.info('engine', String(i));
+    const state = fixture('waiting', 'light', createDefaultSettings());
+    state.recentLogs = buffer.getEntries();
+    const { bridge, emitter } = makeFakeBridge(async () => state);
+    const store = createLogStore([]);
+    const reconciled = new Promise<void>((resolve) => {
+      subscribeToBridge(bridge, () => resolve(), store.update);
+    });
+    emitter.emit('thor:onLogsAppend', {}, [first]);
+    await reconciled;
+    expect(store.get()).toEqual(buffer.getEntries());
+    store.clear();
+    const restarted = new LogBuffer().info('engine', 'restart');
+    emitter.emit('thor:onLogsAppend', {}, [restarted]);
+    expect(store.get()).toEqual([restarted]);
   });
 
   it('subscribeToBridge() ignores stale getInitialState() after unmount and swallows rejections without unhandledRejection', async () => {

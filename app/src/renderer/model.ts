@@ -130,43 +130,32 @@ export async function safeCall(fn: () => unknown): Promise<boolean> {
   }
 }
 
+function sameLine(a: LogEntry, b: LogEntry): boolean {
+  return (
+    a === b ||
+    (a.id === b.id &&
+      a.timestamp === b.timestamp &&
+      a.level === b.level &&
+      a.scope === b.scope &&
+      a.message === b.message)
+  );
+}
+
 export function mergeLogEntries(
-  base: readonly LogEntry[],
+  base: LogEntry[],
   incoming: readonly LogEntry[],
   limit = 1000,
 ): LogEntry[] {
-  if (incoming.length === 0) return base.length <= limit ? (base as LogEntry[]) : base.slice(-limit);
-  // Fast path: incoming IDs are strictly newer than base and monotonic (normal streaming).
-  let prevId = base.length > 0 ? base[base.length - 1]!.id : -Infinity;
-  let monotonic = true;
-  for (let i = 0; i < incoming.length; i += 1) {
-    const id = incoming[i]!.id;
-    if (id <= prevId) {
-      monotonic = false;
-      break;
-    }
-    prevId = id;
+  // A live LogBuffer starts at one. A replay of the first batch has the same first line.
+  const first = incoming[0];
+  if (first?.id === 1 && base.length && !sameLine(first, base[0]!)) return incoming.slice(-limit);
+  const last = base.at(-1);
+  if (last && first && first.id <= last.id) {
+    incoming = incoming.filter((entry) => entry.id > last.id);
   }
-  if (monotonic) {
-    if (incoming.length >= limit) return incoming.slice(-limit);
-    const keep = Math.max(0, limit - incoming.length);
-    const start = Math.max(0, base.length - keep);
-    const merged = new Array<LogEntry>(base.length - start + incoming.length);
-    let idx = 0;
-    for (let i = start; i < base.length; i += 1) merged[idx++] = base[i]!;
-    for (let i = 0; i < incoming.length; i += 1) merged[idx++] = incoming[i]!;
-    return merged;
-  }
-  const seen = new Set<number>();
-  for (let i = 0; i < base.length; i += 1) seen.add(base[i]!.id);
-  const merged = base.slice();
-  for (const entry of incoming) {
-    if (!seen.has(entry.id)) {
-      seen.add(entry.id);
-      merged.push(entry);
-    }
-  }
-  return merged.length > limit ? merged.slice(-limit) : merged;
+  if (!incoming.length) return base.length <= limit ? base : base.slice(-limit);
+  if (incoming.length >= limit) return incoming.slice(-limit);
+  return base.slice(incoming.length - limit).concat(incoming);
 }
 
 export interface LogStore {
@@ -182,7 +171,7 @@ export interface LogStore {
 export function createLogStore(initial: LogEntry[]): LogStore {
   let entries = initial;
   let shown = initial;
-  let clearedThroughId: number | null = null;
+  let clearedThrough: LogEntry | undefined;
   const listeners = new Set<() => void>();
   const show = (next: LogEntry[]) => {
     shown = next;
@@ -191,12 +180,11 @@ export function createLogStore(initial: LogEntry[]): LogStore {
   return {
     get: () => shown,
     clear: () => {
-      const newest = entries.at(-1);
-      if (!newest) return;
-      clearedThroughId = newest.id;
+      if (!shown.length) return;
+      clearedThrough = shown.at(-1);
       show([]);
     },
-    isCleared: () => clearedThroughId !== null,
+    isCleared: () => clearedThrough !== undefined,
     subscribe: (listener) => {
       listeners.add(listener);
       return () => {
@@ -206,13 +194,14 @@ export function createLogStore(initial: LogEntry[]): LogStore {
     update: (updater) => {
       const next = updater(entries);
       if (next === entries) return;
+      if (next.length === entries.length && next.every((e, i) => sameLine(e, entries[i]!))) return;
+
+      // Eviction retires the mark. A replacement snapshot can reuse its id.
+      const mark = clearedThrough;
+      const index = mark ? next.findIndex((entry) => sameLine(entry, mark)) : -1;
+      if (index < 0 || next.at(-1)!.id < entries.at(-1)!.id) clearedThrough = undefined;
       entries = next;
-      // Ids below the mark mean that the log started over, so the mark no longer applies.
-      if (clearedThroughId !== null && (next.at(-1)?.id ?? 0) < clearedThroughId) {
-        clearedThroughId = null;
-      }
-      const mark = clearedThroughId;
-      show(mark === null ? next : next.filter((e) => e.id > mark));
+      show(clearedThrough ? next.slice(index + 1) : next);
     },
   };
 }
@@ -220,22 +209,29 @@ export function createLogStore(initial: LogEntry[]): LogStore {
 export const LOG_FILTERS = { All: null, Warnings: 'warn', Errors: 'error' } as const;
 export type LogFilter = keyof typeof LOG_FILTERS;
 
+/** Each entry occupies one fixed-height row, even for multiline tool output. */
+export function logMessage(entry: LogEntry): string {
+  return entry.message.replace(/[\r\n]+/g, ' ');
+}
+
 /** The entries at this severity whose message contains the query, in any letter case. */
 export function filterLogs(entries: LogEntry[], filter: LogFilter, query: string): LogEntry[] {
   const level = LOG_FILTERS[filter];
   const text = query.trim().toLowerCase();
   if (!level && !text) return entries;
   return entries.filter(
-    (e) => (!level || e.level === level) && (!text || e.message.toLowerCase().includes(text)),
+    (e) => (!level || e.level === level) && (!text || logMessage(e).toLowerCase().includes(text)),
   );
 }
 
 /** Ctrl+F anywhere, or a slash that is not being typed into a field. */
 export function opensLogSearch(
-  { key, ctrlKey, altKey, metaKey }: Pick<KeyboardEvent, 'key' | 'ctrlKey' | 'altKey' | 'metaKey'>,
+  { key, ctrlKey, altKey, metaKey, shiftKey }: Pick<
+    KeyboardEvent, 'key' | 'ctrlKey' | 'altKey' | 'metaKey' | 'shiftKey'
+  >,
   typing: boolean,
 ): boolean {
-  if (altKey || metaKey) return false;
+  if (altKey || metaKey || shiftKey) return false;
   return ctrlKey ? key.toLowerCase() === 'f' : key === '/' && !typing;
 }
 
@@ -290,7 +286,9 @@ export function subscribeToBridge(
     .then((reconciled) => {
       reconciling = false;
       if (cancelled) return;
-      const pendingLogs = bufferedLogs.splice(0);
+      // The snapshot supersedes even buffered events it has already evicted.
+      const through = reconciled.recentLogs.at(-1)?.id ?? 0;
+      const pendingLogs = bufferedLogs.splice(0).filter((e) => e.id > through);
       const mergedLogs = mergeLogEntries(reconciled.recentLogs, pendingLogs);
       if (onLogs) onLogs(() => mergedLogs);
       set((current) => ({
