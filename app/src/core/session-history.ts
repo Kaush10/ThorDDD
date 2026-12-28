@@ -76,7 +76,7 @@ export class SessionHistoryStore {
 
   finish(record: SessionRecord): Promise<void> {
     if (this.inProgress?.sessionId === record.sessionId) this.inProgress = undefined;
-    return this.replace(this.with(record));
+    return this.replace(this.with(record, this.sessions));
   }
 
   markRecovered(sessionId: string): Promise<void> {
@@ -89,6 +89,20 @@ export class SessionHistoryStore {
     );
   }
 
+  /** Drops the runs listed now. Unlike the other writes, it rejects when the file cannot be saved. */
+  clear(): Promise<void> {
+    const listed = new Set(this.sessions.map((s) => s.sessionId));
+    const remaining = () => this.sessions.filter((s) => !listed.has(s.sessionId));
+    const cleared = this.writes.then(async () => {
+      await this.save(remaining());
+      // A run can finish during the save, so look again.
+      this.sessions = remaining();
+      this.onChange(this.sessions);
+    });
+    this.writes = cleared.catch(() => {});
+    return cleared;
+  }
+
   private replace(sessions: SessionRecord[]): Promise<void> {
     this.sessions = sessions;
     const saved = this.write();
@@ -96,20 +110,25 @@ export class SessionHistoryStore {
     return saved;
   }
 
-  private with(record: SessionRecord): SessionRecord[] {
-    const others = this.sessions.filter((s) => s.sessionId !== record.sessionId);
+  private with(record: SessionRecord, sessions: SessionRecord[]): SessionRecord[] {
+    const others = sessions.filter((s) => s.sessionId !== record.sessionId);
     return [record, ...others].slice(0, SESSION_HISTORY_LIMIT);
   }
 
   private write(): Promise<void> {
-    const sessions = this.inProgress ? this.with(this.inProgress) : this.sessions;
     this.writes = this.writes.then(async () => {
       try {
-        await this.fs.writeFileAtomic(this.filePath, `${JSON.stringify(sessions, null, 2)}\n`);
+        // Read the rows only now: a clear ahead in the queue may have dropped some.
+        await this.save(this.sessions);
       } catch (err) {
         this.logger.warn('journal', `Could not save recent sessions (${String(err)}).`);
       }
     });
     return this.writes;
+  }
+
+  private save(sessions: SessionRecord[]): Promise<void> {
+    const rows = this.inProgress ? this.with(this.inProgress, sessions) : sessions;
+    return this.fs.writeFileAtomic(this.filePath, `${JSON.stringify(rows, null, 2)}\n`);
   }
 }

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import type { AppBootstrapPayload, ThorSettings } from '../core/types';
 import {
@@ -12,11 +12,15 @@ import {
 } from '../core/presets';
 import { parseBoard, type Board } from '../shared';
 import {
+  canHandleKey,
   companionBoard,
   createLogStore,
   fixture,
+  isTyping,
+  preferencesFrom,
   presetId,
   safeCall,
+  sectionForKey,
   subscribeToBridge,
   type UI,
 } from './model';
@@ -47,6 +51,9 @@ function App({ initial }: { initial: AppBootstrapPayload }) {
   const { snapshot, settings } = data;
   const setup = route.startsWith('onboarding');
   const preferences = route.startsWith('settings');
+  // Every way into Preferences returns to the pane that was open last.
+  const [lastPane, setLastPane] = useState<Board>('settings');
+  if (preferences && lastPane !== route) setLastPane(route);
   const section = setup
     ? 'onboarding'
     : preferences
@@ -69,15 +76,12 @@ function App({ initial }: { initial: AppBootstrapPayload }) {
     }
     return subscribeToBridge(window.thorddd, set, logStore.update);
   }, [logStore]);
-  // Unfinished setup stays in front, and an open Preferences pane stays where it is.
   useEffect(() => {
     if (demo) return;
     return window.thorddd.onOpenPreferences(() =>
-      go((current) =>
-        current.startsWith('onboarding') || current.startsWith('settings') ? current : 'settings',
-      ),
+      go((current) => preferencesFrom(current, lastPane)),
     );
-  }, []);
+  }, [lastPane]);
   // Only a new approval request should advance setup after the user goes Back.
   const approvalSerial = snapshot.state === 'Unauthorized' ? snapshot.device.serial : null;
   useEffect(() => {
@@ -180,6 +184,26 @@ function App({ initial }: { initial: AppBootstrapPayload }) {
         () => window.thorddd?.updateDevice(serial, patch),
       ),
   };
+  const openSection = (next: string) =>
+    ui.go(
+      next === 'Preferences'
+        ? lastPane
+        : next === 'Diagnostics'
+          ? 'diagnostics'
+          : companionBoard(snapshot),
+    );
+  // A layout effect, so the keys stop working in the same frame that disables the title bar.
+  useLayoutEffect(() => {
+    if (setup || busy) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      const next = sectionForKey(e);
+      if (!next || isTyping(e.target) || !canHandleKey(e)) return;
+      e.preventDefault();
+      openSection(next);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  });
   const tray = board.startsWith('tray-');
   return (
     <Theme.Provider value={data.resolvedTheme}>
@@ -189,19 +213,7 @@ function App({ initial }: { initial: AppBootstrapPayload }) {
             <TrayPreview ui={ui} />
           ) : (
             <>
-              <TitleBar
-                section={section}
-                disabled={busy}
-                onChange={(value) =>
-                  ui.go(
-                    value === 'Preferences'
-                      ? 'settings'
-                      : value === 'Diagnostics'
-                        ? 'diagnostics'
-                        : companionBoard(snapshot),
-                  )
-                }
-              />
+              <TitleBar section={section} disabled={busy} onChange={openSection} />
               {setup ? (
                 <Setup ui={ui} />
               ) : preferences ? (

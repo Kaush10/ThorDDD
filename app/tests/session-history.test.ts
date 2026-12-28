@@ -1,3 +1,5 @@
+import { pathToFileURL } from 'node:url';
+import type { BrowserWindow } from 'electron';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
@@ -12,8 +14,15 @@ import {
   SessionHistoryStore,
   ThorEngine,
 } from '../src/core';
+import { commands } from '../src/main/commands';
+import { registerIPC } from '../src/main/ipc';
 import { fixture, type UI } from '../src/renderer/model';
 import { Diagnostics } from '../src/renderer/Screens';
+
+const ipc = vi.hoisted(() => new Map<string, (event: unknown, ...args: unknown[]) => unknown>());
+vi.mock('electron', () => ({
+  ipcMain: { handle: ipc.set.bind(ipc), removeHandler: ipc.delete.bind(ipc) },
+}));
 
 const SERIAL = 'THOR-HISTORY-1';
 const HISTORY = `data/${SESSION_HISTORY_FILENAME}`;
@@ -26,8 +35,20 @@ const run = {
   outcome: 'Error',
 } as const;
 
-function historyStore(fs: InMemoryFileSystem) {
-  return new SessionHistoryStore({ fs, dataDir: 'data', logger: new LogBuffer(), onChange: vi.fn() });
+function historyStore(fs: InMemoryFileSystem, onChange = vi.fn()) {
+  return new SessionHistoryStore({ fs, dataDir: 'data', logger: new LogBuffer(), onChange });
+}
+
+/** Holds the next write until `land` is called. */
+function holdWrite(fs: InMemoryFileSystem) {
+  const write = fs.writeFileAtomic.bind(fs);
+  let land = () => {};
+  const held = new Promise<void>((resolve) => (land = resolve));
+  const save = vi.spyOn(fs, 'writeFileAtomic').mockImplementationOnce(async (file, content) => {
+    await held;
+    return write(file, content);
+  });
+  return { save, land };
 }
 
 async function launch(fs = new InMemoryFileSystem()) {
@@ -85,18 +106,16 @@ describe('recent sessions', () => {
   it('persists recovery after a slow start write and a failed finish write', async () => {
     const fs = new InMemoryFileSystem();
     const history = historyStore(fs);
-    const write = fs.writeFileAtomic.bind(fs);
-    fs.writeFileAtomic = async (file, content) => {
-      const [row] = JSON.parse(content);
-      if (row.durationMs === null) await new Promise((resolve) => setImmediate(resolve));
-      else if (row.outcome === 'Error') throw Error('EPERM');
-      return write(file, content);
-    };
-    await Promise.all([
-      history.begin(run),
+    const { save, land } = holdWrite(fs);
+    save.mockRejectedValueOnce(Error('EPERM'));
+    const started = history.begin(run);
+    await vi.waitFor(() => expect(save).toHaveBeenCalledOnce());
+    const ended = [
       history.finish({ ...run, durationMs: 1000 }),
       history.markRecovered(run.sessionId),
-    ]);
+    ];
+    setImmediate(land);
+    await Promise.all([started, ...ended]);
     expect(JSON.parse(await fs.readFile(HISTORY))).toEqual([
       { ...run, durationMs: 1000, outcome: 'Recovered' },
     ]);
@@ -258,6 +277,103 @@ describe('recent sessions', () => {
     expect(engine.getLastRecoveryNotice()?.kind).toBe('emergency-restored');
   });
 
+  it('clears the finished runs and still saves the one in progress', async () => {
+    const { engine, fs } = await launch();
+    await engine.startDock();
+    await engine.stopSession();
+    const active = await engine.startDock();
+    if (active.state !== 'ActiveSession') throw Error(active.state);
+    const { sessionId } = active.session;
+
+    await engine.clearSessionHistory();
+    expect(engine.getRecentSessions()).toEqual([]);
+    expect(JSON.parse(await fs.readFile(HISTORY))).toMatchObject([{ sessionId, durationMs: null }]);
+
+    await engine.stopSession();
+    expect(engine.getRecentSessions()).toMatchObject([{ sessionId, outcome: 'Clean exit' }]);
+    expect(JSON.parse(await fs.readFile(HISTORY))).toEqual(engine.getRecentSessions());
+  });
+
+  it('clears a run whose own save is still waiting', async () => {
+    const fs = new InMemoryFileSystem();
+    const history = historyStore(fs);
+    const { land } = holdWrite(fs);
+    const saved = history.finish({ ...run, durationMs: 1000 });
+    const cleared = history.clear();
+    setImmediate(land);
+    await Promise.all([saved, cleared]);
+    expect(history.sessions).toEqual([]);
+    expect(JSON.parse(await fs.readFile(HISTORY))).toEqual([]);
+  });
+
+  it('keeps a run that finishes while the clear is being saved', async () => {
+    const fs = new InMemoryFileSystem();
+    const history = historyStore(fs);
+    await history.finish({ ...run, durationMs: 1000 });
+    const next = { ...run, sessionId: 'two' };
+    await history.begin(next);
+
+    const { save, land } = holdWrite(fs);
+    const cleared = history.clear();
+    await vi.waitFor(() => expect(save).toHaveBeenCalledOnce());
+    const recovered = history.markRecovered(run.sessionId);
+    const finished = history.finish({ ...next, durationMs: 2000 });
+    land();
+    await Promise.all([cleared, recovered, finished]);
+
+    expect(history.sessions).toEqual([{ ...next, durationMs: 2000 }]);
+    expect(JSON.parse(await fs.readFile(HISTORY))).toEqual(history.sessions);
+  });
+
+  it('keeps the runs when a clear cannot be saved, and clears them on the next try', async () => {
+    const fs = new InMemoryFileSystem();
+    const onChange = vi.fn();
+    const history = historyStore(fs, onChange);
+    await history.finish({ ...run, durationMs: 1000 });
+    const before = history.sessions;
+    onChange.mockClear();
+
+    vi.spyOn(fs, 'writeFileAtomic').mockRejectedValueOnce(Error('EPERM'));
+    await expect(history.clear()).rejects.toThrow('EPERM');
+    expect(history.sessions).toBe(before);
+    expect(onChange).not.toHaveBeenCalled();
+
+    await history.clear();
+    expect(onChange.mock.calls).toEqual([[[]]]);
+    expect(history.sessions).toEqual([]);
+    expect(JSON.parse(await fs.readFile(HISTORY))).toEqual([]);
+  });
+
+  it('clears only for the app’s own page, even mid-session, and never shows it a file path', async () => {
+    const { engine, fs, outcomes } = await launch();
+    await engine.startDock();
+    await engine.stopSession();
+    await engine.startDock();
+    const mainFrame = { url: pathToFileURL('index.html').href };
+    const page = { mainFrame, isDestroyed: () => false, once: vi.fn() };
+    registerIPC(
+      { webContents: page, isDestroyed: () => false } as unknown as BrowserWindow,
+      'index.html',
+      commands(engine, {} as Parameters<typeof commands>[1]),
+    );
+    const call = ipc.get('thor:clearSessionHistory')!;
+    const own = { sender: page, senderFrame: mainFrame };
+    expect(() => call({ ...own, sender: {} })).toThrow('Invalid request');
+    expect(() => call({ ...own, senderFrame: { ...mainFrame } })).toThrow('Invalid request');
+    expect(() => call(own, 'C:/evil.json')).toThrow('Invalid request');
+
+    const denied = Object.assign(Error("EACCES: open 'D:/Private Folder/history.json'"), {
+      code: 'EACCES',
+    });
+    vi.spyOn(fs, 'writeFileAtomic').mockRejectedValueOnce(denied);
+    await expect(call(own)).rejects.toThrow(/^STORAGE_FAILED$/);
+    expect(JSON.stringify(engine.getLogs())).not.toContain('Private Folder');
+    expect(outcomes()).toEqual(['Clean exit']);
+
+    await call(own);
+    expect(outcomes()).toEqual([]);
+  });
+
   it('lists each run in Diagnostics, and says so when there are none', () => {
     const ui: UI = {
       ...fixture('diagnostics', 'light', createDefaultSettings()),
@@ -272,8 +388,11 @@ describe('recent sessions', () => {
     expect(markup).toMatch(/09:14.*?00:14:27.*?Maximum 99M.*?Clean exit/);
     // ThorDDD was not there to see an interrupted session end.
     expect(markup).toMatch(/—<\/td><td[^>]*>Balanced<\/td><td[^>]*>Recovered/);
-    expect(
-      renderToStaticMarkup(createElement(Diagnostics, { ui: { ...ui, recentSessions: [] } })),
-    ).toContain('No sessions yet.');
+    // One quiet button that has not taken the focus, and nothing at all for an empty list.
+    expect(markup).toMatch(/<button aria-label="Clear recent sessions" style/);
+    expect(markup).not.toContain('Clear History');
+    const empty = renderToStaticMarkup(createElement(Diagnostics, { ui: { ...ui, recentSessions: [] } }));
+    expect(empty).toContain('No sessions yet.');
+    expect(empty).not.toContain('Clear recent sessions');
   });
 });

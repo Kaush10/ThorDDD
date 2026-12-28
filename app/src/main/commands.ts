@@ -310,6 +310,9 @@ export function commands(
       backup = null;
       return engine.replaceSettings(createDefaultSettings());
     }),
+    async clearSessionHistory() {
+      await engine.clearSessionHistory();
+    },
     async openExternalHelp(topic) {
       if (topic !== 'usb-debugging') throw Error('Unknown topic');
       await host.help();

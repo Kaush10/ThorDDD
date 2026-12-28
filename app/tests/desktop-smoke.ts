@@ -196,6 +196,20 @@ async function smoke() {
   const board = (name: string) => waitFor(`document.querySelector('[data-board="${name}"]')`);
   const click = (name: string) =>
     run(`[...document.querySelectorAll('button')].find(b=>b.textContent==='${name}').click()`);
+  // The section shortcuts, as real key presses. The page counts them, so an ignored one still arrived.
+  await run("window.heard=0;addEventListener('keydown',()=>window.heard++,true)");
+  const chord = (keyCode: string, ...held: 'isautorepeat'[]) => {
+    page.sendInputEvent({ type: 'keyDown', keyCode, modifiers: ['control', ...held] });
+    page.sendInputEvent({ type: 'keyUp', keyCode, modifiers: ['control'] });
+  };
+  const ignoresChords = async (name: string) => {
+    page.focus();
+    await run('window.heard=0');
+    for (const key of ['1', '2', ',', '3']) chord(key);
+    await waitFor('window.heard===4');
+    await afterPaint();
+    assert.equal(await run("document.querySelector('[data-board]').dataset.board"), name);
+  };
   assert.equal(
     await run("typeof require + ':' + typeof window.thorddd.invoke"),
     'undefined:undefined',
@@ -206,6 +220,7 @@ async function smoke() {
   openPreferences();
   await afterPaint();
   await board('onboarding-1');
+  await ignoresChords('onboarding-1');
   await click('Get Started');
   await board('onboarding-2');
   await engine.pollDevicesOnce();
@@ -238,6 +253,22 @@ async function smoke() {
   await click('Balanced');
   await waitFor("document.querySelector('input').value==='48'");
   assert.equal(engine.getSettings().preset, 'balanced');
+  // The keys, the title bar and the tray all return to the pane that was open last.
+  page.focus();
+  for (const [open, name] of [
+    [() => chord('1'), 'ready'],
+    [() => chord('2'), 'settings-video'],
+    [() => chord('2'), 'settings-video'],
+    [() => chord('3'), 'diagnostics'],
+    [() => chord(','), 'settings-video'],
+    [() => click('Diagnostics'), 'diagnostics'],
+    [openPreferences, 'settings-video'],
+    [() => click('Companion'), 'ready'],
+    [() => click('Preferences'), 'settings-video'],
+  ] as const) {
+    await open();
+    await board(name);
+  }
   await click('Companion');
   await board('ready');
   await click('Start Dual-Screen');
@@ -300,6 +331,12 @@ async function smoke() {
   finishSwitch();
   await waitFor(`!${start}.disabled`);
   assert.equal(selected(), second);
+  // The picked device keeps the focus, but takes no text, so the section keys still work from it.
+  assert.equal(await run('document.activeElement.type'), 'radio');
+  chord('3');
+  await board('diagnostics');
+  chord('1');
+  await board('ready');
   let mark = runner.calls.length;
   await click('Start Dual-Screen');
   await board('active');
@@ -321,6 +358,7 @@ async function smoke() {
   };
   const assertLocked = async (heading: string) => {
     await waitFor(`document.querySelector('h1')?.textContent==='${heading}'`);
+    await ignoresChords(await run("document.querySelector('[data-board]').dataset.board"));
     await run(`${group}.querySelector('input:not(:checked)').click()`);
     await run(`window.thorddd.selectDevice('${first}')`);
     assert.equal(await run(`${group}.querySelectorAll('input:disabled').length`), 2);
@@ -852,6 +890,15 @@ async function smoke() {
   await startRecording();
   await click('Cancel');
   await idle();
+  // A section shortcut can be recorded, and holding it down afterwards does not leave the pane.
+  await startRecording();
+  chord('3');
+  await waitFor(`${recorder}.textContent==='Ctrl3ResetChange'`);
+  await run('window.heard=0');
+  chord('3', 'isautorepeat');
+  await waitFor('window.heard===1');
+  await afterPaint();
+  await board('settings-general');
   // Releasing Space after a capture must not press the button again.
   await startRecording();
   press('Space', 'control');
@@ -1109,6 +1156,66 @@ async function smoke() {
   await afterPaint();
   assert.equal(await run("document.body.innerText.includes('Copied to the clipboard')"), true);
 
+  // Clearing the history asks first. Escape and Cancel return the focus, and nothing moves meanwhile.
+  const clearer = `document.querySelector('[aria-label="Clear recent sessions"]')`;
+  const note = "document.querySelector('.clear-sessions [role=status]').textContent";
+  const layout = () =>
+    run(`['.logs','#recent-sessions','.sessions'].map(s=>{const r=document.querySelector(s).getBoundingClientRect();return [r.x,r.y,r.height]})`);
+  const listed = await sessions();
+  const settled = await layout();
+  const ask = async () => {
+    await run(`${clearer}.focus()`);
+    press('Enter');
+    await waitFor(`${note}==='No undo.'`);
+    assert.equal(await focused(), 'Cancel');
+    assert.deepEqual(await layout(), settled);
+  };
+  page.focus();
+  await ask();
+  press('Escape');
+  await waitFor(`document.activeElement===${clearer}&&${note}===''`);
+  await ask();
+  press('Tab');
+  await waitFor("document.activeElement.textContent==='Clear History'");
+  press('Escape');
+  await waitFor(`document.activeElement===${clearer}`);
+  await ask();
+  await click('Cancel');
+  await waitFor(`document.activeElement===${clearer}`);
+  // Clear History appears under the pointer, so the second click of a double-click must not count.
+  const at = await center('[aria-label="Clear recent sessions"]');
+  for (const clickCount of [1, 2])
+    for (const type of ['mouseDown', 'mouseUp'] as const)
+      page.sendInputEvent({ type, button: 'left', clickCount, ...at });
+  await waitFor(`${note}==='No undo.'`);
+  await run('window.thorddd.getInitialState()');
+  await afterPaint();
+  assert.deepEqual(await sessions(), listed);
+  await click('Cancel');
+  // A failed write keeps every row and says so without the path.
+  fs.writeFileAtomic = async () => { throw Error("EACCES: open 'D:/Private Folder/history.json'"); };
+  await assert.rejects(run('window.thorddd.clearSessionHistory()'), /STORAGE_FAILED/);
+  await ask();
+  await click('Clear History');
+  await waitFor(`${note}==='Couldn’t clear. Try again.'&&document.activeElement===${clearer}`);
+  assert.equal(await run("document.body.innerText.includes('Private Folder')"), false);
+  assert.deepEqual(await layout(), settled);
+  assert.deepEqual(await sessions(), listed);
+  fs.writeFileAtomic = save;
+  // The run in progress outlives the clear, and is the only one listed when it ends.
+  await engine.startDock();
+  await ask();
+  press('Tab');
+  press('Enter');
+  await waitFor(`document.querySelector('.sessions').textContent==='No sessions yet.'&&${clearer}===null`);
+  press('Tab');
+  await waitFor("document.activeElement.getAttribute('aria-label')==='Copy Diagnostics'");
+  await engine.stopSession();
+  // The row arrives before cleanup ends, and Restore below is disabled until then.
+  await waitFor(`${clearer}!==null&&!document.querySelector('.titlebar button').disabled`);
+  assert.deepEqual((await sessions()).map((row: string[]) => row[1]), ['Clean exit']);
+  assert.equal(await run(`document.activeElement===${clearer}`), false);
+
   // Emergency Restore reports what the Thor answered, not that the button was pressed.
   const outcome = "document.querySelector('.status')?.textContent";
   await click('Restore Thor Display Defaults');
@@ -1166,18 +1273,22 @@ async function smoke() {
       if (tag === 'div') field.contentEditable = 'true';
       field.focus();
       check(field, '/');
+      check(field, '2', { ctrlKey: true, keyCode: 50 });
       field.remove();
     }
     const dialog = document.body.appendChild(document.createElement('dialog'));
     dialog.showModal();
     check(dialog, 'f', { ctrlKey: true });
+    check(dialog, '2', { ctrlKey: true, keyCode: 50 });
     dialog.close();
     dialog.remove();
     const overlay = document.body.appendChild(document.createElement('div'));
     overlay.popover = 'auto';
     overlay.showPopover();
     check(overlay, '/');
+    check(overlay, '2', { ctrlKey: true, keyCode: 50 });
     overlay.remove();
+    check(document.body, '2', { ctrlKey: true, keyCode: 50, isComposing: true });
     for (const options of [{ isComposing: true }, { keyCode: 229 }]) {
       check(document.body, '/', options);
       check(document.body, 'f', { ...options, ctrlKey: true });
@@ -1433,11 +1544,13 @@ async function smoke() {
   }
   await engine.shutdown();
   console.log(
-    'Sandboxed Electron smoke & stress gauntlet passed: onboarding, preset, dock, duplicate preset, sidebar keys, screen arrangement, device choice, device nicknames and presets, stop shortcut, settings backup and reset, session history, log flood, log search, jump and clear, poll storm, hot-plug churn, hidden demo cycle, teardown, diagnostics. No renderer errors.',
+    'Sandboxed Electron smoke & stress gauntlet passed: onboarding, preset, dock, duplicate preset, sidebar keys, screen arrangement, device choice, device nicknames and presets, stop shortcut, settings backup and reset, section keys, last pane, session history and its clear, log flood, log search, jump and clear, poll storm, hot-plug churn, hidden demo cycle, teardown, diagnostics. No renderer errors.',
   );
 }
 app.on('window-all-closed', () => {});
 app.disableHardwareAcceleration();
+// A hidden window soon drops to one frame a second, and most checks wait for two frames.
+app.commandLine.appendSwitch('disable-frame-rate-limit');
 app
   .whenReady()
   .then(smoke)

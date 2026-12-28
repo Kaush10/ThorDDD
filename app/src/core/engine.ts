@@ -1584,6 +1584,14 @@ export class ThorEngine {
     });
   }
 
+  async clearSessionHistory(): Promise<void> {
+    try {
+      await this.history.clear();
+    } catch {
+      throw Error('STORAGE_FAILED');
+    }
+  }
+
   private publishSettings(next: ThorSettings): void {
     if (next === this.settings) return;
     this.settings = next;
