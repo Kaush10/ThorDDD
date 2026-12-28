@@ -296,11 +296,26 @@ describe('arrangement canvas', () => {
     );
   });
 
+  it('keeps the session assignments but follows changes in Windows scale and position', () => {
+    const { snapshot, monitors } = fixture('active', 'light', createDefaultSettings());
+    const moved = { ...monitor('2', -1920, -240), scaleFactor: 1.5 };
+    const markup = render({ snapshot, monitors: [monitors[0]!, moved] });
+    expect(readout(markup)[1]).toEqual([
+      'Bottom · Monitor 2 · Left of primary',
+      '1920 × 1080 at -1920, -240 · 144 dpi',
+    ]);
+  });
+
   it('keeps showing a session on a monitor that was just unplugged', () => {
     const { snapshot, monitors } = fixture('active', 'light', createDefaultSettings());
     const markup = render({ snapshot, monitors: monitors.slice(0, 1) });
     const [top, bottom] = screens(markup);
     expect(readout(markup)[1]![0]).toBe('Bottom · Monitor 2 · Below primary');
     expect(bottom!.y).toBeGreaterThanOrEqual(top!.y + top!.height);
+    const remaining = { ...monitors[1]!, isPrimary: true };
+    expect(readout(render({ snapshot, monitors: [remaining] })).map(([place]) => place)).toEqual([
+      'Top · Monitor 2 · Above primary',
+      'Bottom · Monitor 1 · Primary',
+    ]);
   });
 });

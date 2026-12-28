@@ -37,6 +37,7 @@ export const ARRANGEMENT_KEYS = [
 ] as const satisfies readonly (keyof Arrangement)[];
 
 export const PROFILE_NAME_MAX = 32;
+export const PROFILE_LIMIT = 4000;
 
 export const DEFAULT_PRESET: PresetId = 'maximum-99m';
 
@@ -216,6 +217,7 @@ export function findProfileByName(
 /** Stores the current quality and arrangement. An existing profile with this name is replaced. */
 export function saveProfile(settings: ThorSettings, name: string, newId: ProfileId): ThorSettings {
   const existing = findProfileByName(settings.profiles, name);
+  if (!existing && settings.profiles.length >= PROFILE_LIMIT) throw Error('Profile limit reached');
   const profile: UserProfile = {
     id: existing?.id ?? newId,
     name,
@@ -233,13 +235,14 @@ export function saveProfile(settings: ThorSettings, name: string, newId: Profile
 
 /** "Couch copy", then "Couch copy 2". A copy of a copy counts on, and a long name makes room. */
 function copyName(label: string, profiles: readonly UserProfile[]): string {
+  const taken = new Set(profiles.map((p) => p.name.toLowerCase()));
   const original = label.replace(/ copy( \d+)?$/, '');
   for (let n = 1; ; n++) {
     const suffix = n === 1 ? ' copy' : ` copy ${n}`;
     const room = original.slice(0, PROFILE_NAME_MAX - suffix.length);
     // The cut can land inside an emoji, or just after a space.
     const name = room.replace(/[\uD800-\uDBFF]$/, '').trimEnd() + suffix;
-    if (!findProfileByName(profiles, name)) return name;
+    if (!taken.has(name.toLowerCase())) return name;
   }
 }
 

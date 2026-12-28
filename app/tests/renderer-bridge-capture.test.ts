@@ -301,7 +301,7 @@ describe('renderer model & component crash-safety', () => {
       dipBounds: { ...m.dipBounds },
       physicalBounds: { ...m.physicalBounds },
     }));
-    expect(resolveMonitorNumber(baseUi.monitors, clonedMonitors[1]!, 0)).toBe(2);
+    expect(resolveMonitorNumber(baseUi.monitors, clonedMonitors[1]!)).toBe(2);
     expect(resolveAudioCodec('Opus')).toBe('opus');
     expect(resolveAudioCodec('Nonexistent Audio')).toBeUndefined();
     expect(resolveThemeLabel('dark')).toBe('Dark');

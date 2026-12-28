@@ -79,10 +79,13 @@ export function resolveThemeLabel(
 export function resolveMonitorNumber(
   monitors: readonly WindowsMonitorInfo[],
   monitor: WindowsMonitorInfo,
-  fallbackIndex: number,
+  top: WindowsMonitorInfo = monitor,
 ): number {
   const idx = monitors.findIndex((item) => item.id === monitor.id);
-  return idx >= 0 ? idx + 1 : fallbackIndex + 1;
+  if (idx >= 0) return idx + 1;
+  // A running session can still hold one or both unplugged displays.
+  const topMissing = top.id !== monitor.id && !monitors.some((item) => item.id === top.id);
+  return monitors.length + (topMissing ? 2 : 1);
 }
 
 const timestampCache = new Map<string, string>();
@@ -393,12 +396,11 @@ export type UI = AppBootstrapPayload & {
 export function targets(ui: UI) {
   const { monitors } = ui;
   const { topMonitor, bottomMonitor } = currentAssignment(ui);
-  const shared = topMonitor.id === bottomMonitor.id;
   return [
-    { monitor: topMonitor, number: resolveMonitorNumber(monitors, topMonitor, 0), label: 'Top screen' },
+    { monitor: topMonitor, number: resolveMonitorNumber(monitors, topMonitor), label: 'Top screen' },
     {
       monitor: bottomMonitor,
-      number: resolveMonitorNumber(monitors, bottomMonitor, shared ? 0 : 1),
+      number: resolveMonitorNumber(monitors, bottomMonitor, topMonitor),
       label: 'Bottom screen',
     },
   ] as const;
@@ -414,7 +416,7 @@ export function fixture(
 ): AppBootstrapPayload {
   const base: ThorSettings = {
     ...defaults,
-    profiles: [
+    profiles: defaults.profiles.length ? defaults.profiles : [
       {
         id: 'profile:night-racing',
         name: 'Night racing',

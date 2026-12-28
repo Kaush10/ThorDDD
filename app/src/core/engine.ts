@@ -1512,12 +1512,15 @@ export class ThorEngine {
   }
 
   async duplicatePreset(id: PresetId): Promise<ThorSettings> {
-    return this.changeSettings((current) => {
+    const write = this.changeSettings((current) => {
       if (locksSettings(this.snapshot.state)) throw Error('Settings are locked during a session');
-      return this.settingsStore.save(
-        duplicatePreset(current, id, `profile:${crypto.randomUUID()}`),
-      );
+      const next = duplicatePreset(current, id, `profile:${crypto.randomUUID()}`);
+      return this.settingsStore.save(next).catch(() => {
+        throw Error('STORAGE_FAILED');
+      });
     });
+    this.trackPresetSwitch(write);
+    return write;
   }
 
   async renameProfile(id: ProfileId, name: string): Promise<ThorSettings> {

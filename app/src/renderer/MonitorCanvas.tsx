@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   monitorNearest,
   monitorSide,
@@ -50,11 +50,17 @@ export function MonitorCanvas({
   const stage = useRef<HTMLDivElement>(null);
   const [drag, setDrag] = useState<{
     role: ScreenRole;
+    pointerId: number;
     from: { x: number; y: number };
     by: { x: number; y: number };
     /** The pointer in Windows desktop coordinates. */
     point: { x: number; y: number };
   } | null>(null);
+  useEffect(() => {
+    const cancel = () => setDrag(null);
+    window.addEventListener('blur', cancel);
+    return () => window.removeEventListener('blur', cancel);
+  }, []);
 
   // A session can hold a monitor that Windows no longer reports.
   const { topMonitor, bottomMonitor } = assignment;
@@ -102,7 +108,7 @@ export function MonitorCanvas({
     const shared = pair.top.id === pair.bottom.id;
     const half = role === 'top' ? 'Left half' : 'Right half';
     return {
-      number: resolveMonitorNumber(monitors, monitor, role === 'top' || shared ? 0 : 1),
+      number: resolveMonitorNumber(monitors, monitor, pair.top),
       side: shared
         ? half
         : monitor.id === primary.id
@@ -113,28 +119,33 @@ export function MonitorCanvas({
     };
   };
 
-  const follow = (event: React.PointerEvent, role: ScreenRole, from = drag?.from) => {
-    const origin = stage.current?.getBoundingClientRect();
-    if (!origin || !from) return;
-    const { clientX, clientY } = event;
+  const desktopPoint = ({ clientX, clientY }: React.PointerEvent) => {
+    const origin = stage.current!.getBoundingClientRect();
+    return {
+      x: left + (clientX - origin.left) / scale,
+      y: top + (clientY - origin.top) / scale,
+    };
+  };
+  const follow = (event: React.PointerEvent, role: ScreenRole, from: { x: number; y: number }) => {
     setDrag({
       role,
+      pointerId: event.pointerId,
       from,
-      by: { x: clientX - from.x, y: clientY - from.y },
-      point: {
-        x: left + (clientX - origin.left) / scale,
-        y: top + (clientY - origin.top) / scale,
-      },
+      by: { x: event.clientX - from.x, y: event.clientY - from.y },
+      point: desktopPoint(event),
     });
   };
   const controls = (role: ScreenRole, label: string) => {
     const { number, side, size, dpi } = spot(role, current);
+    const cancel = (event: React.PointerEvent) => {
+      if (drag?.pointerId === event.pointerId) setDrag(null);
+    };
     return {
       role: 'slider',
       tabIndex: 0,
       'aria-label': label,
       'aria-valuemin': 1,
-      'aria-valuemax': monitors.length,
+      'aria-valuemax': shown.size,
       'aria-valuenow': number,
       'aria-valuetext': `Monitor ${number}, ${side}, ${size}, ${dpi}`,
       onKeyDown: (event: React.KeyboardEvent) => {
@@ -142,20 +153,26 @@ export function MonitorCanvas({
         const direction = ARROWS[event.key];
         if (!direction) return;
         event.preventDefault();
+        setDrag(null);
         const target = monitorToward(monitors, current[role], direction);
         if (target) onMove(role, target);
       },
       onPointerDown: (event: React.PointerEvent) => {
-        if (event.button !== 0) return;
+        if (drag || event.button !== 0) return;
         event.currentTarget.setPointerCapture(event.pointerId);
         follow(event, role, { x: event.clientX, y: event.clientY });
       },
-      onPointerMove: (event: React.PointerEvent) => follow(event, role),
-      onPointerUp: () => {
-        if (over && over.id !== current[role].id) onMove(role, over);
+      onPointerMove: (event: React.PointerEvent) => {
+        if (drag?.pointerId === event.pointerId) follow(event, role, drag.from);
+      },
+      onPointerUp: (event: React.PointerEvent) => {
+        if (drag?.pointerId !== event.pointerId) return;
+        const target = monitorNearest(monitors, desktopPoint(event));
+        if (target.id !== current[role].id) onMove(role, target);
         setDrag(null);
       },
-      onLostPointerCapture: () => setDrag(null),
+      onPointerCancel: cancel,
+      onLostPointerCapture: cancel,
     };
   };
 
@@ -174,7 +191,7 @@ export function MonitorCanvas({
                 title={describe(monitor)}
                 aria-hidden="true"
               >
-                {free && <b>{resolveMonitorNumber(monitors, monitor, 0)}</b>}
+                {free && <b>{resolveMonitorNumber(monitors, monitor)}</b>}
                 {free && box.width >= 80 && <code>{resolution(monitor)}</code>}
               </div>
             );

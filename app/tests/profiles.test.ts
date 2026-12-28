@@ -6,6 +6,7 @@ import {
   FakeCommandRunner,
   FakeDisplayProvider,
   InMemoryFileSystem,
+  PROFILE_LIMIT,
   SETTINGS_FILENAME,
   ThorEngine,
 } from '../src/core';
@@ -175,6 +176,31 @@ describe('named profiles through the renderer commands', () => {
     // The cut would land inside the emoji.
     const emoji = (await api.saveProfile('y'.repeat(26) + '🎮 pad')).preset;
     expect((await api.duplicatePreset(emoji)).profiles.at(-1)?.name).toBe('y'.repeat(26) + ' copy');
+  });
+
+  it('allows only one queued copy into the last free slot and still allows replacement', async () => {
+    const { api, engine } = await openApp(new InMemoryFileSystem());
+    const settings = await api.saveProfile('Desk');
+    const base = settings.profiles[0]!;
+    const profiles = Array.from({ length: PROFILE_LIMIT - 1 }, (_, i) => ({
+      ...base, id: `profile:${i}` as const, name: `Desk ${i}`,
+    }));
+    await engine.replaceSettings({ ...settings, preset: 'balanced', profiles });
+    const first = api.duplicatePreset('balanced');
+    const second = api.duplicatePreset('balanced');
+    expect((await first).profiles).toHaveLength(PROFILE_LIMIT);
+    await expect(second).rejects.toThrow(/profile limit/i);
+    await expect(api.saveProfile('New')).rejects.toThrow(/profile limit/i);
+    expect((await api.saveProfile('Desk 1')).profiles).toHaveLength(PROFILE_LIMIT);
+  });
+
+  it('does not expose a failed copy’s storage path to the renderer', async () => {
+    const fs = new InMemoryFileSystem();
+    const { api, engine } = await openApp(fs);
+    const before = engine.getSettings();
+    vi.spyOn(fs, 'writeFileAtomic').mockRejectedValueOnce(Error('private settings location'));
+    await expect(api.duplicatePreset('balanced')).rejects.toThrow(/^STORAGE_FAILED$/);
+    expect(engine.getSettings()).toBe(before);
   });
 
   it('names the active preset by what the settings are after an edit', async () => {

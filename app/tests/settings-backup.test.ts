@@ -411,8 +411,7 @@ describe('restore and reset', () => {
     await expect(api.importSettings()).rejects.toThrow(/locked during a session/);
   });
 
-  it('finishes a restore before a Start that was pressed during it', async () => {
-    const { fs, engine } = await openApp();
+  function holdNextWrite(fs: InMemoryFileSystem) {
     let release = () => {};
     const gate = new Promise<void>((resolve) => (release = resolve));
     const write = fs.writeFileAtomic.bind(fs);
@@ -420,13 +419,36 @@ describe('restore and reset', () => {
       await gate;
       return write(file, text);
     });
-    const restoring = engine.replaceSettings(personal());
-    const docking = engine.startDock();
+    return release;
+  }
+
+  it('rejects a duplicate requested while locked even if the queue drains after cleanup', async () => {
+    const { api, fs, engine } = await openApp();
+    await engine.startDock();
+    const release = holdNextWrite(fs);
+    const theme = api.updateSettings({ general: { theme: 'dark' } });
+    const copy = expect(api.duplicatePreset('balanced')).rejects.toThrow(/locked during a session/);
+    await engine.stopSession();
     release();
-    await restoring;
+    await theme;
+    await copy;
+    expect(engine.getSettings().profiles).toEqual([]);
+  });
+
+  it.each(['restore', 'duplicate'])('finishes a %s before Start locks settings', async (operation) => {
+    const { fs, engine } = await openApp();
+    const release = holdNextWrite(fs);
+    const editing = operation === 'restore'
+      ? engine.replaceSettings(personal())
+      : engine.duplicatePreset('balanced');
+    await Promise.resolve();
+    const docking = engine.startDock();
+    expect(engine.getSnapshot().state).toBe('Connecting');
+    release();
+    await editing;
     expect(await docking).toMatchObject({
       state: 'ActiveSession',
-      session: { preset: 'profile:night-racing' },
+      session: { preset: operation === 'restore' ? 'profile:night-racing' : 'maximum-99m' },
     });
   });
 
