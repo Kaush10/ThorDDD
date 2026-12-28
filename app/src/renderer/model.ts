@@ -15,6 +15,7 @@ import type {
   ThorSettings,
   ToolHealthReport,
   UserProfile,
+  WindowMode,
   WindowsMonitorInfo,
 } from '../core/types';
 import { modelName } from '../core/devices';
@@ -31,6 +32,11 @@ import { locksSettings } from '../core/state-machine';
 import { elapsed, type Board, type Bridge, type Patch } from '../shared';
 
 export const audio = { raw: 'Raw PCM', opus: 'Opus', aac: 'AAC', flac: 'FLAC', none: 'Off' };
+export const windowModes: Record<WindowMode, string> = {
+  auto: 'Auto',
+  fullscreen: 'Fullscreen',
+  windowed: 'Windowed',
+};
 export const presets = QUALITY_PRESETS.map((p) => p.label);
 export const presetId = (name: string, profiles: readonly UserProfile[] = []): PresetId =>
   presetChoices(profiles).find((p) => p.label === name)?.id ?? 'balanced';
@@ -427,6 +433,7 @@ export function fixture(
           operatingRateFps: 120,
           audioCodec: 'opus',
           gamepadUhid: true,
+          turnScreenOff: false,
         },
         arrangement: {
           ...arrangementOf(defaults.display),
@@ -445,6 +452,7 @@ export function fixture(
           operatingRateFps: 60,
           audioCodec: 'flac',
           gamepadUhid: true,
+          turnScreenOff: false,
         },
         arrangement: arrangementOf(defaults.display),
       },

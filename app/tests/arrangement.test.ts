@@ -271,6 +271,41 @@ describe('arrangement canvas', () => {
     expect(markup).toContain('One monitor. Both screens open side by side.');
   });
 
+  it('says what each window mode does with the monitors there are', () => {
+    const pane = (count: number, windowMode: ThorSettings['display']['windowMode']) => {
+      const markup = render({ monitors: [main, below].slice(0, count), settings: arranged({ windowMode }) });
+      const row = markup.slice(markup.indexOf('>Window mode<'));
+      return [
+        /aria-pressed="true"[^>]*>(?:<[^>]*>)*([^<]*)</.exec(row)?.[1],
+        /<span[^>]*>([^<]*)</.exec(row)?.[1],
+        readout(markup).map(([place]) => place!.split(' · ')[2]).join(),
+      ];
+    };
+    const [fills, floats] = ['Each screen fills its monitor', 'Each screen opens in a window you can move'];
+    expect(pane(2, 'auto')).toEqual(['Auto', fills, 'Primary,Below primary']);
+    expect(pane(2, 'fullscreen')).toEqual(['Fullscreen', fills, 'Primary,Below primary']);
+    expect(pane(2, 'windowed')).toEqual(['Windowed', floats, 'Primary,Below primary']);
+    expect(pane(1, 'auto')).toEqual(['Auto', floats, 'Left half,Right half']);
+    expect(pane(1, 'windowed')).toEqual(['Windowed', floats, 'Left half,Right half']);
+    expect(pane(1, 'fullscreen')).toEqual([
+      'Fullscreen',
+      'Both fill one monitor. Press Alt+Tab to switch.',
+      'Primary,Primary',
+    ]);
+  });
+
+  it('names a chosen window mode before the monitors a profile would store', () => {
+    const layout = (settings: ThorSettings) =>
+      /Layout: ([^<]*)\.</.exec(render({ board: 'settings-profiles', settings }))?.[1];
+    const swapped = saved('2', '1');
+    expect(layout(arranged({}))).toBe('Auto-detect');
+    expect(layout(arranged({ windowMode: 'windowed' }))).toBe('Windowed');
+    expect(layout(swapped)).toBe('Top 2 · Bottom 1');
+    expect(layout(arranged({ ...swapped.display, windowMode: 'fullscreen' }))).toBe(
+      'Fullscreen · Top 2 · Bottom 1',
+    );
+  });
+
   it('shows the running session, locked, whatever the next one would use', () => {
     const { snapshot } = fixture('active', 'light', createDefaultSettings());
     const markup = render({ snapshot, settings: saved('2', '1') });

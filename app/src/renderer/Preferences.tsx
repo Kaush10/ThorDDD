@@ -21,11 +21,13 @@ import {
 } from '../core/shortcut';
 import { locksSettings } from '../core/state-machine';
 import type {
+  Arrangement,
   PresetId,
   PresetStream,
   ScreenRole,
   ThemePreference,
   UserProfile,
+  WindowMode,
   WindowsMonitorInfo,
 } from '../core/types';
 import type { BackupPreview } from '../shared';
@@ -50,6 +52,7 @@ import {
   safeCall,
   settingsTiming,
   type UI,
+  windowModes,
 } from './model';
 import { MonitorCanvas } from './MonitorCanvas';
 
@@ -187,6 +190,8 @@ function Displays({ ui }: { ui: UI }) {
     monitors,
   } = ui;
   const assignment = currentAssignment(ui);
+  const { fullscreen } = assignment;
+  const shared = assignment.topMonitor.id === assignment.bottomMonitor.id;
   const locked = locksSettings(ui.snapshot.state);
   const move = (role: ScreenRole, target: WindowsMonitorInfo) =>
     update({ display: moveScreen(assignment, role, target) });
@@ -215,7 +220,18 @@ function Displays({ ui }: { ui: UI }) {
   );
   return (
     <>
-      <h2>Windows monitor layout</h2>
+      <div className="row between">
+        <h2>Windows monitor layout</h2>
+        <span>
+          {locked
+            ? 'In use by this session'
+            : monitors.length > 1
+              ? 'Drag a screen or use the arrow keys'
+              : fullscreen
+                ? 'One monitor. The bottom screen opens in front.'
+                : 'One monitor. Both screens open side by side.'}
+        </span>
+      </div>
       <Surface>
         {/* A drag belongs to the unlocked desktop geometry it started on. */}
         <MonitorCanvas
@@ -225,15 +241,9 @@ function Displays({ ui }: { ui: UI }) {
           onMove={move}
         />
         <PrefRow
+          style={{ height: 40 }}
           label="Arrangement"
           divider
-          subtitle={
-            locked
-              ? 'In use by this session'
-              : monitors.length > 1
-                ? 'Drag a screen or use the arrow keys'
-                : 'One monitor. Both screens open side by side.'
-          }
           trailing={
             <>
               <ValueControl
@@ -259,16 +269,39 @@ function Displays({ ui }: { ui: UI }) {
                 label="Swap Screens"
                 size="regular"
                 variant="secondary"
-                disabled={locked || assignment.topMonitor.id === assignment.bottomMonitor.id}
+                disabled={locked || shared}
                 onClick={() => move('top', assignment.bottomMonitor)}
               />
             </>
+          }
+        />
+        <PrefRow
+          label="Window mode"
+          divider
+          subtitle={
+            fullscreen
+              ? shared
+                ? 'Both fill one monitor. Press Alt+Tab to switch.'
+                : 'Each screen fills its monitor'
+              : 'Each screen opens in a window you can move'
+          }
+          trailing={
+            <Segmented
+              name="Window mode"
+              options={Object.values(windowModes)}
+              value={windowModes[d.windowMode]}
+              segmentWidth={88}
+              onChange={(name) =>
+                update({ display: { windowMode: name.toLowerCase() as WindowMode } })
+              }
+            />
           }
         />
       </Surface>
       <h2>Bottom screen · Android</h2>
       <Surface>
         <PrefRow
+          style={{ height: 40 }}
           label="Size and density"
           trailing={
             <>
@@ -281,6 +314,7 @@ function Displays({ ui }: { ui: UI }) {
           }
         />
         <PrefRow
+          style={{ height: 40 }}
           label="Display ID"
           divider
           trailing={
@@ -312,19 +346,16 @@ function Video({ ui }: { ui: UI }) {
   const { stream: v, preset, presetLabel: label } = currentPreset(settings, ui.snapshot);
   const builtIn = QUALITY_PRESETS.find(({ id }) => id === preset);
   const field = (key: 'topBitrateMbps' | 'bottomBitrateMbps', label: string) => (
-    <>
-      <ValueControl
-        name={label}
-        variant="field"
-        width={64}
-        label={String(v[key])}
-        onChange={(value) => {
-          const n = clamp(key, value);
-          if (n !== v[key]) update({ stream: { [key]: n } });
-        }}
-      />
-      <span style={{ width: 32 }}>Mbps</span>
-    </>
+    <ValueControl
+      name={label}
+      variant="field"
+      width={64}
+      label={String(v[key])}
+      onChange={(value) => {
+        const n = clamp(key, value);
+        if (n !== v[key]) update({ stream: { [key]: n } });
+      }}
+    />
   );
   return (
     <>
@@ -342,13 +373,14 @@ function Video({ ui }: { ui: UI }) {
       <h2>Video</h2>
       <Surface>
         <PrefRow
-          label="Top screen bitrate"
-          trailing={field('topBitrateMbps', 'Top screen bitrate, Mbps')}
-        />
-        <PrefRow
-          label="Bottom screen bitrate"
-          divider
-          trailing={field('bottomBitrateMbps', 'Bottom screen bitrate, Mbps')}
+          label="Bitrate"
+          trailing={
+            <>
+              <span>Top</span> {field('topBitrateMbps', 'Top screen bitrate, Mbps')}
+              <span>Bottom</span> {field('bottomBitrateMbps', 'Bottom screen bitrate, Mbps')}
+              <span>Mbps</span>
+            </>
+          }
         />
         <PrefRow
           label="Codec"
@@ -373,6 +405,19 @@ function Video({ ui }: { ui: UI }) {
               value={v.operatingRateFps + ' Hz'}
               segmentWidth={64}
               onChange={(name) => update({ stream: { operatingRateFps: name === '60 Hz' ? 60 : 120 } })}
+            />
+          }
+        />
+        <PrefRow
+          style={{ height: 54 }}
+          label="Turn off handheld screens"
+          divider
+          subtitle="Reduces heat and OLED burn-in while docked"
+          trailing={
+            <Toggle
+              label="Turn off handheld screens"
+              on={v.turnScreenOff}
+              onChange={(turnScreenOff) => update({ stream: { turnScreenOff } })}
             />
           }
         />
@@ -422,7 +467,16 @@ function Video({ ui }: { ui: UI }) {
 }
 
 const briefStream = (stream: PresetStream) =>
-  `${stream.topBitrateMbps} / ${stream.bottomBitrateMbps} Mbps · ${stream.operatingRateFps} Hz · ${codecLabel(stream)}`;
+  `${stream.topBitrateMbps} / ${stream.bottomBitrateMbps} Mbps · ${stream.operatingRateFps} Hz · ${codecLabel(stream)}${stream.turnScreenOff ? ' · Screens off' : ''}`;
+
+/** A chosen window mode comes first and stands in for Auto-detect, because a long row cuts its end. */
+const describePlacement = (arrangement: Arrangement, monitors: readonly WindowsMonitorInfo[]) => {
+  const place = describeArrangement(arrangement, monitors);
+  if (arrangement.windowMode === 'auto') return place;
+  const mode = windowModes[arrangement.windowMode];
+  const chosen = arrangement.mappingMode === 'manual' || arrangement.useManualCoordinates;
+  return chosen ? `${mode} · ${place}` : mode;
+};
 
 function Profiles({ ui, locked }: { ui: UI; locked: boolean }) {
   const {
@@ -477,7 +531,7 @@ function Profiles({ ui, locked }: { ui: UI; locked: boolean }) {
             ? `Replaces what “${replaced.name}” stores with the current setup.`
             : full
               ? 'Profile limit reached. Replace or delete a profile to make room.'
-              : `${describeStream(stream)}. Arrangement: ${describeArrangement(display, monitors)}.`}
+              : `${describeStream(stream)}. Layout: ${describePlacement(display, monitors)}.`}
       </span>
       <h2>Saved profiles</h2>
       <Surface style={{ minHeight: 0, flexShrink: 1 }}>
@@ -592,7 +646,7 @@ function ProfileRow({
           ? free
             ? 'Enter saves, Escape keeps the current name'
             : 'Choose a name no other preset or profile uses'
-          : `${briefStream(item.stream)} · ${describeArrangement(item.arrangement, monitors)}`
+          : `${briefStream(item.stream)} · ${describePlacement(item.arrangement, monitors)}`
       }
       trailing={
         mode === 'view' ? (

@@ -26,6 +26,7 @@ const PRESET_STREAM_KEYS = [
   'operatingRateFps',
   'audioCodec',
   'gamepadUhid',
+  'turnScreenOff',
 ] as const satisfies readonly (keyof PresetStream)[];
 
 export const ARRANGEMENT_KEYS = [
@@ -34,6 +35,7 @@ export const ARRANGEMENT_KEYS = [
   'bottomMonitorId',
   'useManualCoordinates',
   'manualBottomWindowY',
+  'windowMode',
 ] as const satisfies readonly (keyof Arrangement)[];
 
 export const PROFILE_NAME_MAX = 32;
@@ -53,6 +55,7 @@ export const QUALITY_PRESETS: readonly QualityPresetDefinition[] = [
       operatingRateFps: 60,
       audioCodec: 'opus',
       gamepadUhid: true,
+      turnScreenOff: false,
     },
   },
   {
@@ -66,6 +69,7 @@ export const QUALITY_PRESETS: readonly QualityPresetDefinition[] = [
       operatingRateFps: 120,
       audioCodec: 'raw',
       gamepadUhid: true,
+      turnScreenOff: false,
     },
   },
   {
@@ -79,6 +83,7 @@ export const QUALITY_PRESETS: readonly QualityPresetDefinition[] = [
       operatingRateFps: 120,
       audioCodec: 'raw',
       gamepadUhid: true,
+      turnScreenOff: false,
     },
   },
   {
@@ -122,8 +127,9 @@ export const codecLabel = ({ videoCodec }: Pick<PresetStream, 'videoCodec'>) =>
   videoCodec === 'h264' ? 'H.264' : 'H.265';
 
 export function describeStream(stream: PresetStream): string {
-  const { topBitrateMbps, bottomBitrateMbps, operatingRateFps } = stream;
-  return `Top ${topBitrateMbps} Mbps, bottom ${bottomBitrateMbps} Mbps, ${codecLabel(stream)} at ${operatingRateFps} Hz`;
+  const { topBitrateMbps, bottomBitrateMbps, operatingRateFps, turnScreenOff } = stream;
+  const video = `Top ${topBitrateMbps} Mbps, bottom ${bottomBitrateMbps} Mbps, ${codecLabel(stream)} at ${operatingRateFps} Hz`;
+  return turnScreenOff ? `${video}, handheld screens off` : video;
 }
 
 export function applyPresetToSettings(
@@ -182,9 +188,22 @@ export function presetStreamOf({ useVirtualDesktop: _, ...stream }: ThorSettings
 }
 
 export function arrangementOf(display: ThorSettings['display']): Arrangement {
-  const { mappingMode, topMonitorId, bottomMonitorId, useManualCoordinates, manualBottomWindowY } =
-    display;
-  return { mappingMode, topMonitorId, bottomMonitorId, useManualCoordinates, manualBottomWindowY };
+  const {
+    mappingMode,
+    topMonitorId,
+    bottomMonitorId,
+    useManualCoordinates,
+    manualBottomWindowY,
+    windowMode,
+  } = display;
+  return {
+    mappingMode,
+    topMonitorId,
+    bottomMonitorId,
+    useManualCoordinates,
+    manualBottomWindowY,
+    windowMode,
+  };
 }
 
 export function isProfileId(value: unknown): value is ProfileId {

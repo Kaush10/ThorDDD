@@ -462,6 +462,78 @@ async function smoke() {
   assert.deepEqual(engine.getSettings().display, third);
   page.send('thor:onDisplaysChanged', monitors);
   await engine.updateSettings({ display: { mappingMode: 'auto', topMonitorId: null, bottomMonitorId: null } });
+
+  // Window mode and screen-off save from real clicks, and take none from docking to cleanup.
+  const clickAt = async (selector: string) => {
+    const at = await center(selector);
+    page.sendInputEvent({ type: 'mouseDown', button: 'left', clickCount: 1, ...at });
+    page.sendInputEvent({ type: 'mouseUp', button: 'left', clickCount: 1, ...at });
+  };
+  const windowMode = (n: number) => `[aria-label="Window mode"] button:nth-child(${n})`;
+  const picked = `document.querySelector('[aria-label="Window mode"] [aria-pressed=true]').textContent`;
+  const screensOff = '[role=switch][aria-label="Turn off handheld screens"]';
+  const isOff = `document.querySelector('${screensOff}').getAttribute('aria-checked')`;
+  const fits = () =>
+    run(`[...document.querySelectorAll('.prefs section > *')].at(-1).getBoundingClientRect().bottom<=innerHeight-24`);
+  assert.equal(await run(picked), 'Auto');
+  assert.equal(await fits(), true, 'Displays should fit without scrolling');
+  await clickAt(windowMode(3));
+  await waitFor(`${picked}==='Windowed'`);
+  assert.equal(engine.getSettings().display.windowMode, 'windowed');
+  await click('Video & Audio');
+  await board('settings-video');
+  assert.equal(await run(isOff), 'false');
+  assert.equal(await fits(), true, 'Video & Audio should fit without scrolling');
+  await clickAt(screensOff);
+  await waitFor(`${isOff}==='true'`);
+  assert.equal(engine.getSettings().stream.turnScreenOff, true);
+  const chosen = engine.getSettings();
+  const bothLocked = async (state: string) => {
+    assert.equal(engine.getSnapshot().state, state);
+    await waitFor("document.querySelector('.prefs section[inert]')");
+    await clickAt(screensOff);
+    await click('Displays');
+    await board('settings');
+    await clickAt(windowMode(2));
+    await afterPaint();
+    assert.equal(await run(picked), 'Windowed', state);
+    await click('Video & Audio');
+    await board('settings-video');
+    assert.equal(await run(isOff), 'true', state);
+    assert.equal(engine.getSettings(), chosen, state);
+  };
+  const launches = runner.calls.length;
+  const finishModeDock = holdNext('dumpsys');
+  const modeDocking = engine.startDock();
+  await bothLocked('Docking');
+  finishModeDock();
+  await modeDocking;
+  await bothLocked('ActiveSession');
+  const streams = runner.calls.slice(launches).filter((c) => c.kind === 'spawn');
+  assert.deepEqual(
+    streams.map(({ args }) => [args.includes('--turn-screen-off'), args.includes('--fullscreen')]),
+    [
+      [true, false],
+      [false, false],
+    ],
+  );
+  await click('Companion');
+  await board('active');
+  assert.ok(await run("document.querySelector('.detail').textContent.endsWith(' · Handheld screens off')"));
+  await click('Preferences');
+  await click('Video & Audio');
+  const finishModeRestore = holdNext('reset');
+  const modeStopping = engine.stopSession();
+  await bothLocked('CleaningUp');
+  finishModeRestore();
+  await modeStopping;
+  await waitFor("document.querySelector('.prefs section:not([inert])')");
+  await clickAt(screensOff);
+  await waitFor(`${isOff}==='false'`);
+  await click('Displays');
+  await board('settings');
+  await clickAt(windowMode(1));
+  await waitFor(`${picked}==='Auto'`);
   await click('Profiles');
   await board('settings-profiles');
 

@@ -320,6 +320,9 @@ time {
   flex-shrink: 0;
   justify-content: space-between;
 }
+.between > span {
+  padding-right: 4px;
+}
 /* The heading block shrinks to its text. The choice needs the full row to truncate a serial. */
 .start > :has(> .choice) {
   align-self: stretch;
@@ -513,7 +516,7 @@ nav button[aria-pressed='true'] span {
 }
 .stack {
   background: radial-gradient(var(--hairline) 1px, transparent 1px) center / 14px 14px var(--canvas);
-  height: 228px;
+  height: 200px;
 }
 .stage {
   position: relative;
@@ -636,7 +639,6 @@ nav button[aria-pressed='true'] span {
   border-radius: 0 0 11px 11px;
 }
 .count {
-  padding-right: 4px;
   font-variant-numeric: tabular-nums;
 }
 .search {

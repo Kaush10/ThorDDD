@@ -150,7 +150,7 @@ function checkMonitors(input: Parameters<typeof checkReadiness>[0]): ReadinessCh
   if (inSession && !(number(topMonitor.id) && number(bottomMonitor.id))) {
     return note('Monitor not connected', 'End the session and start again to move its screen.');
   }
-  if (!inSession && display.useManualCoordinates) {
+  if (!inSession && display.useManualCoordinates && fullscreen) {
     return {
       label,
       level: 'ready',
@@ -159,12 +159,12 @@ function checkMonitors(input: Parameters<typeof checkReadiness>[0]): ReadinessCh
     };
   }
   if (monitors.length === 1) {
-    return note('One monitor', 'Connect a second one to use full screen.');
+    return note('One monitor', 'Connect another to give each screen its own monitor.');
   }
-  if (!fullscreen) {
+  if (topMonitor.id === bottomMonitor.id) {
     return note(
       `Both on monitor ${number(topMonitor.id)}`,
-      'Move one in Preferences to use full screen.',
+      'Move one in Preferences to use separate monitors.',
     );
   }
   const saved = [display.topMonitorId, display.bottomMonitorId];

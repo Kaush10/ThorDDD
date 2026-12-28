@@ -140,6 +140,7 @@ describe('named profiles through the renderer commands', () => {
           operatingRateFps: 60,
           audioCodec: 'opus',
           gamepadUhid: true,
+          turnScreenOff: false,
         },
         arrangement: expect.objectContaining({ topMonitorId: '2', bottomMonitorId: '1' }),
       },
@@ -152,6 +153,29 @@ describe('named profiles through the renderer commands', () => {
       stream: { topBitrateMbps: 48 },
     });
     expect((await again.api.renameProfile(copy, 'Rally')).profiles[0]?.name).toBe('Rally');
+  });
+
+  it('keeps the window mode and screen-off choice in a profile, and in a copy of it', async () => {
+    const { api } = await openApp(new InMemoryFileSystem());
+    await api.updateSettings({ stream: { turnScreenOff: true } });
+    expect((await api.updateSettings({ display: { windowMode: 'windowed' } })).preset).toBe('custom');
+    const { preset: desk } = await api.saveProfile('Desk');
+
+    // A built-in preset leaves the handheld's screens on. Where the windows go is not its business.
+    const balanced = await api.applyPreset('balanced');
+    expect([balanced.stream.turnScreenOff, balanced.display.windowMode]).toEqual([false, 'windowed']);
+    await api.updateSettings({ display: { windowMode: 'auto' } });
+
+    const chosen = { stream: { turnScreenOff: true }, display: { windowMode: 'windowed' } };
+    expect(await api.applyPreset(desk)).toMatchObject({ preset: desk, ...chosen });
+    // Either edit leaves the profile, and undoing it names the profile again.
+    expect((await api.updateSettings({ display: { windowMode: 'auto' } })).preset).toBe('custom');
+    expect((await api.updateSettings({ display: { windowMode: 'windowed' } })).preset).toBe(desk);
+    expect((await api.updateSettings({ stream: { turnScreenOff: false } })).preset).not.toBe(desk);
+
+    const [original, copy] = (await api.duplicatePreset(desk)).profiles;
+    expect(copy).toEqual({ ...original, id: copy!.id, name: 'Desk copy' });
+    expect(await api.applyPreset(copy!.id)).toMatchObject(chosen);
   });
 
   it('duplicates a profile with its own arrangement, under a free name that fits', async () => {

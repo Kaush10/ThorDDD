@@ -7,6 +7,7 @@ import {
   createDefaultSettings,
   mapDisplaysWithDipConverter,
   resolveMonitorLayout,
+  type WindowMode,
   type WindowsMonitorInfo,
 } from '../src/core';
 
@@ -282,6 +283,7 @@ describe('Windows Monitor Layout Auto-Detector & scrcpy 4.1 Arg Builder', () => 
       operatingRateFps: 120 as const,
       audioCodec: 'raw' as const,
       gamepadUhid: true,
+      turnScreenOff: false,
     };
 
     for (const badSerial of [
@@ -329,5 +331,81 @@ describe('Windows Monitor Layout Auto-Detector & scrcpy 4.1 Arg Builder', () => 
     expect(buildScrcpyArgs({ ...validBase, serial: 'emulator-5554' })).toContain(
       '--serial=emulator-5554',
     );
+  });
+});
+
+describe('the window mode', () => {
+  const monitor = (id: string, x: number, y: number, width = 1920, height = 1080) => {
+    const bounds = { x, y, width, height };
+    const isPrimary = x === 0 && y === 0;
+    return { id, label: id, isPrimary, scaleFactor: 1, dipBounds: bounds, physicalBounds: bounds };
+  };
+  const main = monitor('main', 0, 0, 2560, 1440);
+  const below = monitor('below', 0, 1440);
+  const left = monitor('left', -1920, 0);
+  const wide = monitor('wide', 0, 0, 5120, 1440);
+  const settingsFor = (windowMode: WindowMode, display = {}) => {
+    const settings = createDefaultSettings();
+    return { ...settings, display: { ...settings.display, ...display, windowMode } };
+  };
+  const place = (monitors: WindowsMonitorInfo[], windowMode: WindowMode, display = {}) => {
+    const { mode, fullscreen, topWindowOrigin, bottomWindowOrigin } = resolveMonitorLayout(
+      monitors,
+      settingsFor(windowMode, display),
+    );
+    return [mode, fullscreen, topWindowOrigin, bottomWindowOrigin];
+  };
+  const stacked = [{ x: 64, y: 64 }, { x: 64, y: 1504 }];
+  const halves = [{ x: 40, y: 40 }, { x: 2816, y: 40 }];
+  const fixed = { useManualCoordinates: true, manualBottomWindowY: 1440 };
+
+  it.each([
+    ['auto', [main, below], ['dual-auto', true, ...stacked]],
+    ['fullscreen', [main, below], ['dual-auto', true, ...stacked]],
+    ['windowed', [main, below], ['dual-auto', false, ...stacked]],
+    ['auto', [wide], ['single-windowed', false, ...halves]],
+    ['windowed', [wide], ['single-windowed', false, ...halves]],
+    ['fullscreen', [wide], ['single-fullscreen', true, { x: 64, y: 64 }, { x: 64, y: 64 }]],
+  ] as const)('%s on %j', (windowMode, monitors, expected) => {
+    expect(place([...monitors], windowMode)).toEqual(expected);
+  });
+
+  it('keeps a chosen pair of monitors, and opens each window inside its own', () => {
+    const chosen = { mappingMode: 'manual', topMonitorId: 'left', bottomMonitorId: 'below' };
+    expect(place([main, below, left], 'windowed', chosen)).toEqual([
+      'dual-manual',
+      false,
+      { x: -1856, y: 64 },
+      { x: 64, y: 1504 },
+    ]);
+  });
+
+  it('uses fixed coordinates only for full screen, where they cannot hide a title bar', () => {
+    const exact = ['dual-manual', true, { x: 0, y: 0 }, { x: 0, y: 1440 }];
+    expect(place([main, below], 'auto', fixed)).toEqual(exact);
+    expect(place([main, below], 'fullscreen', fixed)).toEqual(exact);
+    expect(place([main, below], 'windowed', fixed)).toEqual(['dual-manual', false, ...stacked]);
+    expect(place([wide], 'windowed', fixed)).toEqual(['single-windowed', false, ...halves]);
+  });
+});
+
+describe('turning the handheld screens off', () => {
+  it('asks once, on the top stream, and only when chosen', () => {
+    const args = (turnScreenOff: boolean) => {
+      const settings = createDefaultSettings();
+      return buildDualScrcpyArgs({
+        serial: 'THOR2026A01',
+        bottomDisplayId: 4,
+        topWindowOrigin: { x: 64, y: 64 },
+        bottomWindowOrigin: { x: 64, y: 1504 },
+        fullscreen: true,
+        settings: { ...settings, stream: { ...settings.stream, turnScreenOff } },
+      });
+    };
+    const on = args(false);
+    const off = args(true);
+    expect(off.topArgs.filter((arg) => !on.topArgs.includes(arg))).toEqual(['--turn-screen-off']);
+    expect(on.topArgs.every((arg) => off.topArgs.includes(arg))).toBe(true);
+    expect(off.bottomArgs).toEqual(on.bottomArgs);
   });
 });
