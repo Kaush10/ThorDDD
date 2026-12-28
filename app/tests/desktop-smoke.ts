@@ -1451,7 +1451,59 @@ async function smoke() {
   await board('diagnostics');
   assert.deepEqual(await logView(), ['All', '']);
 
+  // Restoring would close live streams, so it asks first. Every way out leaves the session running.
+  const outcome = "document.querySelector('.status')?.textContent";
+  const restorer = 'main section:first-child button';
+  const card = () =>
+    run(`[...document.querySelectorAll('main section:first-child > *')].map(e=>{const r=e.getBoundingClientRect();return [r.y,r.height]})`);
+  const asks = async () => {
+    await waitFor("document.activeElement.textContent==='Cancel'");
+    assert.deepEqual(await card(), resting);
+    assert.equal(engine.getSnapshot().state, 'ActiveSession');
+  };
+  const declined = () =>
+    waitFor("document.activeElement.textContent==='Restore Thor Display Defaults'");
+  const resting = await card();
+  await doubleClick(restorer);
+  await run('window.thorddd.getInitialState()');
+  await asks();
+  press('Escape');
+  await declined();
+  press('Enter');
+  await asks();
+  press('Tab');
+  await waitFor("document.activeElement.textContent==='Restore Now'");
+  press('Escape');
+  await declined();
+  press('Enter');
+  await asks();
+  await click('Cancel');
+  await declined();
+  // The question goes away with its session, and does not come back with the next one.
+  press('Enter');
+  await asks();
   await engine.stopSession();
+  await declined();
+  assert.deepEqual((await sessions())[0]?.[1], 'Clean exit');
+  await engine.startDock();
+  await waitFor("document.querySelector('main').textContent.includes('on Display ')");
+  assert.equal(await run("document.body.innerText.includes('Restore Now')"), false);
+  press('Enter');
+  await asks();
+  const finishReset = holdNext('reset');
+  press('Tab');
+  press('Enter');
+  await waitFor(`${outcome}==='Restoring…'&&document.querySelector('${restorer}').disabled`);
+  finishReset();
+  await waitFor(`${outcome}==='Restored'`);
+  await declined();
+  assert.deepEqual((await sessions())[0]?.[1], 'Recovered');
+  // The answer belongs to the session it ended.
+  await engine.startDock();
+  await waitFor(`${outcome}===undefined`);
+  await engine.stopSession();
+  await waitFor(`!document.querySelector('${restorer}').disabled`);
+  assert.equal(await run(outcome), undefined);
 
   // After a crash, View Diagnostics shows every line, whatever the log was narrowed to before.
   await click('Warnings');
@@ -1465,8 +1517,7 @@ async function smoke() {
   await engine.dismissError();
   await waitFor("document.body.innerText.includes('on the lower display')");
 
-  // Emergency Restore reports what the Thor answered, not that the button was pressed.
-  const outcome = "document.querySelector('.status')?.textContent";
+  // With no session one click is enough. It reports what the Thor answered, not that it was pressed.
   await click('Restore Thor Display Defaults');
   await waitFor(`${outcome}==='Restored'`);
   attached = [];
@@ -1800,7 +1851,7 @@ async function smoke() {
   }
   await engine.shutdown();
   console.log(
-    'Sandboxed Electron smoke & stress gauntlet passed: onboarding, preset, dock, duplicate preset, sidebar keys, screen arrangement, device choice, device nicknames and presets, stop shortcut, settings backup and reset, section keys, last pane, setup back key, target rows, session health links, session history and its clear, log flood, log search, jump and clear, poll storm, hot-plug churn, hidden demo cycle, teardown, diagnostics. No renderer errors.',
+    'Sandboxed Electron smoke & stress gauntlet passed: onboarding, preset, dock, duplicate preset, sidebar keys, screen arrangement, device choice, device nicknames and presets, stop shortcut, settings backup and reset, section keys, last pane, setup back key, target rows, session health links, guarded restore, session history and its clear, log flood, log search, jump and clear, poll storm, hot-plug churn, hidden demo cycle, teardown, diagnostics. No renderer errors.',
   );
 }
 app.on('window-all-closed', () => {});

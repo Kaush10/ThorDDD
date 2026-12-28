@@ -13,6 +13,7 @@ import { currentDeviceName, dockChoice } from '../core/devices';
 import { describeWindowMode } from '../core/monitor-layout';
 import { currentPreset } from '../core/presets';
 import { shortcutLabel, shortcutWarning } from '../core/shortcut';
+import { locksSettings } from '../core/state-machine';
 import { checkReadiness, type ReadinessCheck } from '../core/readiness';
 import type { ActiveSessionContext, LogEntry } from '../core/types';
 import { AppIcon, Button, LogsContext, PrefRow, Segmented, Status, Surface } from './kit';
@@ -472,6 +473,94 @@ function ClearSessions({ history, empty }: { history: HistoryClear; empty: boole
   );
 }
 
+/** One click outside a session. During one it asks first, because it closes both streams. */
+function EmergencyRestore({ ui: { snapshot, isDemoMode } }: { ui: UI }) {
+  const [step, setStep] = useState<'idle' | 'asking' | 'restoring' | 'restored' | 'failed'>('idle');
+  const session = snapshot.state === 'ActiveSession' ? snapshot.session : null;
+  const asking = step === 'asking' && session !== null;
+  const restoring = step === 'restoring' || snapshot.state === 'CleaningUp';
+  const trigger = useRef<HTMLButtonElement>(null);
+  const returning = useRef(false);
+  // A session or cleanup that begins retires the last answer and an open question, except for the
+  // cleanup that is this restore. Its answer can arrive before the snapshot that announces it.
+  const ownCleanup = useRef(false);
+  useLayoutEffect(() => {
+    if (!locksSettings(snapshot.state)) return;
+    if (snapshot.state !== 'CleaningUp' || !ownCleanup.current) setStep('idle');
+    ownCleanup.current = false;
+  }, [snapshot.state]);
+  useLayoutEffect(() => {
+    if (asking || restoring || !returning.current) return;
+    returning.current = false;
+    if (document.activeElement === document.body) trigger.current?.focus();
+  }, [asking, restoring]);
+  const restore = async () => {
+    ownCleanup.current = true;
+    setStep('restoring');
+    const ok = isDemoMode || (await window.thorddd.emergencyRestore().catch(() => false));
+    setStep(ok ? 'restored' : 'failed');
+  };
+  return (
+    <Surface padding={16} gap={14}>
+      <div className="column secondary" style={{ gap: 3, lineHeight: '17px' }}>
+        <strong>Stuck resolution or screen won’t sleep?</strong>
+        {step === 'failed'
+          ? 'ThorDDD couldn’t reset the display. Connect and unlock your Ayn Thor, then try again.'
+          : `Resets size and density on ${
+              session ? `Display ${session.bottomDisplayId}` : 'the lower display'
+            }, turns off stay-awake, and closes both streams.`}
+      </div>
+      <div
+        className="row"
+        style={{ justifyContent: 'space-between', gap: 12 }}
+        {...confirmationClicks}
+        // The note replaces the button under the pointer. Pressing it must not take the focus from Cancel.
+        onMouseDown={(e) => {
+          if (asking) e.preventDefault();
+        }}
+        onKeyDown={(e) => {
+          if (e.key === 'Escape' && asking && canHandleKey(e.nativeEvent)) setStep('idle');
+        }}
+      >
+        {asking ? (
+          <Fragment key="confirm">
+            <span role="status" className="grow secondary">Ends this session.</span>
+            <Button label="Cancel" variant="plain" autoFocus onClick={() => setStep('idle')} />
+            <Button
+              label="Restore Now"
+              variant="destructive"
+              size="regular"
+              onClick={() => void restore()}
+            />
+          </Fragment>
+        ) : (
+          <Fragment key="view">
+            <Button
+              label="Restore Thor Display Defaults"
+              variant="secondary"
+              size="regular"
+              disabled={restoring}
+              ref={trigger}
+              onClick={() => {
+                returning.current = true;
+                if (session) setStep('asking');
+                else void restore();
+              }}
+            />
+            {restoring ? (
+              <Status label="Restoring…" tone="accent" live />
+            ) : step === 'restored' ? (
+              <Status label="Restored" tone="green" />
+            ) : step === 'failed' ? (
+              <Status label="Not restored" tone="amber" />
+            ) : null}
+          </Fragment>
+        )}
+      </div>
+    </Surface>
+  );
+}
+
 function DiagnosticsPage({
   ui,
   history,
@@ -481,10 +570,6 @@ function DiagnosticsPage({
   const { snapshot, isDemoMode, recentSessions } = ui;
   const [reported, setReported] = useState('');
   const reportRequest = useRef(0);
-  const [restored, setRestored] = useState<boolean | null>(null);
-  const target = snapshot.state === 'ActiveSession'
-    ? `Display ${snapshot.session.bottomDisplayId}`
-    : 'the lower display';
   useEffect(() => {
     if (!reported) return;
     const id = setTimeout(() => setReported(''), 6000);
@@ -509,11 +594,6 @@ function DiagnosticsPage({
     }
     if (request === reportRequest.current) setReported(feedback);
   };
-  const restoring = snapshot.state === 'CleaningUp';
-  const restore = async () => {
-    setRestored(null);
-    setRestored(isDemoMode || (await window.thorddd.emergencyRestore().catch(() => false)));
-  };
   return (
     <main>
       <section className="column groups" style={{ width: 356, flexShrink: 0 }}>
@@ -534,31 +614,7 @@ function DiagnosticsPage({
           <Checklist checks={checkReadiness(ui)} />
         </Surface>
         <h2>Emergency recovery</h2>
-        <Surface padding={16} gap={14}>
-          <div className="column secondary" style={{ gap: 3, lineHeight: '17px' }}>
-            <strong>Stuck resolution or screen won’t sleep?</strong>
-            {restored === false
-              ? 'ThorDDD couldn’t reset the display. Connect and unlock your Ayn Thor, then try again.'
-              : `Resets size and density on ${target}, turns off stay-awake, and closes both streams.`}
-          </div>
-          <div className="row" style={{ justifyContent: 'space-between' }}>
-            <Button
-              label="Restore Thor Display Defaults"
-              variant="secondary"
-              size="regular"
-              disabled={restoring}
-              onClick={() => safeCall(restore)}
-            />
-            {restoring ? (
-              <Status label="Restoring…" tone="accent" live />
-            ) : restored !== null ? (
-              <Status
-                label={restored ? 'Restored' : 'Not restored'}
-                tone={restored ? 'green' : 'amber'}
-              />
-            ) : null}
-          </div>
-        </Surface>
+        <EmergencyRestore ui={ui} />
       </section>
       <section className="column groups grow" style={{ minWidth: 0 }}>
         <SessionLog
