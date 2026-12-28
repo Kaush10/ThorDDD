@@ -6,6 +6,10 @@ import type { Commands } from '../shared';
 const LOG_FLUSH_INTERVAL_MS = 16;
 const MAX_PENDING_LOGS = 1000;
 
+export function canSendTo(win: BrowserWindow) {
+  return !win.isDestroyed() && !win.webContents.isDestroyed();
+}
+
 function sameDevice(a: DeviceInfo, b: DeviceInfo): boolean {
   return (
     a.serial === b.serial &&
@@ -108,7 +112,7 @@ export function forwardEngineEvents(
   let logMicrotaskQueued = false;
   let logCooldownTimer: ReturnType<typeof setTimeout> | null = null;
 
-  const canSend = () => !disposed && !win.isDestroyed() && !win.webContents.isDestroyed();
+  const canSend = () => !disposed && canSendTo(win);
 
   const flushState = () => {
     stateQueued = false;

@@ -1568,19 +1568,10 @@ export class ThorEngine {
     return run;
   }
 
-  async shutdown(timeoutMs = 8_000): Promise<void> {
+  async shutdown(): Promise<void> {
     this.isShutdown = true;
     this.stopPolling();
-
-    const timer = new AbortController();
-    try {
-      await Promise.race([
-        Promise.all([this.stopSession('app-quit'), this.settingsWrites]),
-        this.clock.sleep(timeoutMs, timer.signal).catch(() => undefined),
-      ]);
-    } finally {
-      timer.abort();
-    }
+    await Promise.all([this.stopSession('app-quit'), this.settingsWrites]);
   }
 
   async formatDiagnostics(host: DiagnosticsHost): Promise<string> {

@@ -85,7 +85,7 @@ export async function selfTest(
         ].every((file) => existsSync(join(resources, file))),
       },
       settingsAndMigration: { ok: settings.migration.legacyConfigImported },
-      journalAndRecovery: { ok: dirty?.dirty === true && !clean?.dirty },
+      journalAndRecovery: { ok: dirty?.dirty === true && clean?.dirty === false },
       engineSmoke: {
         ok:
           initial.state === 'WaitingForDevice' &&

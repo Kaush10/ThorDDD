@@ -66,6 +66,22 @@ function setup(displays = 'DisplayInfo{"Lower", displayId 4, type INTERNAL}') {
 }
 
 describe('device and process boundaries', () => {
+  it('does not report shutdown complete while display restoration is still pending', async () => {
+    const { engine, runner, ready, journal } = setup();
+    await ready();
+    await engine.startDock();
+    let release!: () => void;
+    const pending = new Promise<void>((resolve) => { release = resolve; });
+    runner.onExecOnce((c) => c.args.includes('reset'), () => pending.then(() => ({})));
+    const done = vi.fn();
+    const shutdown = engine.shutdown().then(done);
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(done).not.toHaveBeenCalled();
+    release();
+    await shutdown;
+    expect((await journal.load())?.dirty).toBe(false);
+  });
+
   it('rejects option-like serials, prose and partial display IDs without leaking section context', () => {
     expect(
       parseAdbDevicesOutput('--help device\nno device found\n' + list).map((d) => d.serial),

@@ -166,6 +166,7 @@ namespace ThorDockMock
                             state["disconnected"] = "1";
                         }
                         SaveKeyValueFile(statePath, state);
+                        if (val == "7") HoldAfter("wake");
                         return 0;
                     }
 
@@ -537,8 +538,16 @@ namespace ThorDockMock
                 var outLines = new List<string> { activeIndex.ToString(CultureInfo.InvariantCulture) };
                 outLines.AddRange(desktops);
                 File.WriteAllLines(vdPath, outLines.ToArray());
+                if (args.Contains("/New")) HoldAfter("desktop");
                 return rc;
             });
+        }
+
+        private static void HoldAfter(string step)
+        {
+            if (GetStr(_cfg, "hold_after", "") != step) return;
+            File.WriteAllText(Path.Combine(_mockDir, "changed"), step);
+            Thread.Sleep(750);
         }
 
         private static int ResolveDesktopIndex(List<string> desktops, string param, int pipelineIndex)

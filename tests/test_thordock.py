@@ -61,6 +61,12 @@ class ThorDockTestBase(unittest.TestCase):
             raise RuntimeError(
                 f"Failed to compile mock_bin.cs:\nSTDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}"
             )
+        # Start-Process launches the stream separately. Give that mock no console.
+        cls._stream_exe = cls._build_dir / "stream.exe"
+        subprocess.run(
+            [str(CSC_PATH), "/nologo", "/target:winexe", f"/out:{cls._stream_exe}", str(MOCK_SRC)],
+            check=True, creationflags=subprocess.CREATE_NO_WINDOW, timeout=30,
+        )
 
     @classmethod
     def tearDownClass(cls) -> None:
@@ -89,7 +95,14 @@ class ThorDockTestBase(unittest.TestCase):
             mock_dir = sb["mock_dir"]
             for pid in self._read_recorded_pids(mock_dir):
                 if _is_pid_alive(pid):
-                    _kill_pid_tree(pid)
+                    # A stale log can point outside this sandbox after PID reuse.
+                    subprocess.run(
+                        ["powershell.exe", "-NoProfile", "-Command",
+                         f"$p = Get-Process -Id {pid} -ErrorAction SilentlyContinue; "
+                         "if ($p.Path -eq $env:MOCK_STREAM) { $p.Kill(); $p.WaitForExit() }"],
+                        env={**os.environ, "MOCK_STREAM": str(sb["bin_dir"] / "scrcpy.exe")},
+                        creationflags=subprocess.CREATE_NO_WINDOW, timeout=10, check=True,
+                    )
             time.sleep(0.05)
             shutil.rmtree(sb["root"], ignore_errors=True)
 
@@ -121,7 +134,7 @@ class ThorDockTestBase(unittest.TestCase):
         if include_adb:
             shutil.copy2(self._mock_exe, bin_dir / "adb.exe")
         if include_scrcpy:
-            shutil.copy2(self._mock_exe, bin_dir / "scrcpy.exe")
+            shutil.copy2(self._stream_exe, bin_dir / "scrcpy.exe")
         if include_vd:
             shutil.copy2(self._mock_exe, bin_dir / "VirtualDesktop11-24H2.exe")
 
@@ -153,6 +166,7 @@ class ThorDockTestBase(unittest.TestCase):
 
     def build_env(self, sb: dict, extra_env: dict = None) -> dict:
         env = os.environ.copy()
+        env["TEMP"] = str(sb["root"])
         env["THORDOCK_MOCK_DIR"] = str(sb["mock_dir"])
         env["THORDOCK_FAST_TIMING"] = "1"
         env["THORDOCK_WAIT_TIMEOUT"] = "2"
@@ -413,6 +427,26 @@ class ThorDockReliabilityTests(ThorDockTestBase):
         self.assertFalse(res["timed_out"], "Infinite loop when adb.exe missing!")
         self.assertNotEqual(res["returncode"], 0, "Expected non-zero exit code despite ERRORLEVEL=0 env!")
 
+    def test_missing_parser_and_invalid_serial_do_not_fall_back_to_another_device(self):
+        for missing in (True, False):
+            with self.subTest(missing_parser=missing):
+                sb = self.create_sandbox(
+                    settings_text="DEVICE_SERIAL=bad serial\nBOTTOM_WIDTH=1\n" if not missing else "BOTTOM_WIDTH=1\n",
+                    scenario={"adb_devices": "PHONE:device"},
+                )
+                if missing:
+                    parser = sb["app_dir"] / "scripts" / "parse-config.ps1"
+                    parser.rename(parser.with_suffix(".disabled"))
+                result = self.run_bat(sb, timeout=15)
+                self.assertFalse(result["timed_out"])
+                self.assertEqual(self.read_events(sb), [])
+                self.assertNotEqual(result["returncode"], 0)
+
+    def test_invalid_wait_override_keeps_configured_timeout(self):
+        sb = self.create_sandbox(settings_text="WAIT_TIMEOUT=1\n", scenario={"adb_devices": "THOR:offline"})
+        result = self.run_bat(sb, extra_env={"THORDOCK_WAIT_TIMEOUT": "2147483648"}, timeout=5)
+        self.assertIn("Timed out after 1s", result["stdout"])
+
     # --- C. ADB Edge Cases ---
 
     def test_07_adb_missing_fails_fast(self):
@@ -454,6 +488,12 @@ class ThorDockReliabilityTests(ThorDockTestBase):
             f"Expected clear multi-device error, got:\n{combined}",
         )
         self.assertIsNone(self.read_vd_state(sb))
+
+    def test_discovered_serial_is_not_rewritten_by_cmd_expansion(self):
+        sb = self.create_sandbox(scenario={"adb_devices": "THOR!_001:device"})
+        result = self.run_bat(sb, stdin_text="")
+        self.assertFalse(result["timed_out"])
+        self.assertTrue(all(e["args"] == ["devices"] for e in self.read_events(sb)))
 
     def test_11_adb_multiple_devices_with_device_serial_and_mid_session_plug(self):
         # Part 1: Explicit DEVICE_SERIAL selects target when 2 devices present
@@ -641,14 +681,56 @@ class ThorDockReliabilityTests(ThorDockTestBase):
         )
         self.assertNoLiveScrcpy(sb)
 
+    def test_watchdog_covers_interrupted_tools_and_a_persistent_shell(self):
+        for step in ("wake", "desktop", "caller"):
+            with self.subTest(step=step):
+                sb = self.create_sandbox(scenario={"hold_after": step})
+                if step == "caller":
+                    # An aborted batch can return to an existing command prompt.
+                    sb["bat"].write_text(sb["bat"].read_text().replace(
+                        "echo Launching Thor Top Screen...", 'echo changed>"%THORDOCK_MOCK_DIR%\\changed"\nexit /b 2'
+                    ))
+                parent = subprocess.Popen(
+                    f'cmd.exe /d /q /k call "{sb["bat"]}"',
+                    cwd=sb["app_dir"], env=self.build_env(sb),
+                    creationflags=subprocess.CREATE_NO_WINDOW,
+                    stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                )
+                self._spawned_procs.append(parent)
+                marker = sb["mock_dir"] / "changed"
+                deadline = time.monotonic() + 12
+                while not marker.exists() and time.monotonic() < deadline:
+                    time.sleep(0.05)
+                self.assertTrue(marker.exists())
+                if step != "caller":
+                    parent.kill()
+                    parent.wait(timeout=5)
+                deadline = time.monotonic() + 10
+                while list(sb["root"].glob("thordock_state_*.cfg")) and time.monotonic() < deadline:
+                    time.sleep(0.1)
+                self.assertEqual(self.read_adb_state(sb).get("stay_on"), "0")
+                if step == "caller":
+                    self.assertIsNone(parent.poll())
+                if step != "wake":
+                    self.assertEqual(self.read_vd_state(sb), {"active": 0, "desktops": ["Desktop 1"]})
+
     def test_20_abrupt_termination_triggers_watchdog_cleanup(self):
         sb = self.create_sandbox(
+            subdir_name="Dock & Mirror (test)",
+            settings_text="DEVICE_SERIAL=THOR_001\nBOTTOM_DISPLAY_ID=2\n",
             scenario={
-                "adb_devices": "THOR_001:device",
+                "adb_devices": "THOR_001:device,PHONE:device",
+                "valid_displays": "0,2",
                 "vd_initial_count": "2",
                 "vd_initial_active": "1",
             }
         )
+        # Close cmd after the second stream starts but before its PID is recorded.
+        launcher = sb["app_dir"] / "scripts" / "launch-scrcpy.ps1"
+        launcher.write_text(launcher.read_text().replace(
+            "if ($null -eq $proc)",
+            "if ($env:THORDOCK_DISPLAY_ID -eq '2') { Start-Sleep -Seconds 2 }\nif ($null -eq $proc)",
+        ))
         env = self.build_env(sb)
         bat_str = str(sb["bat"])
         proc = subprocess.Popen(
@@ -701,7 +783,8 @@ class ThorDockReliabilityTests(ThorDockTestBase):
         self.assertNoLiveScrcpy(sb, wait_s=0.5)
         adb_state = self.read_adb_state(sb)
         self.assertEqual(adb_state.get("stay_on"), "0", f"Watchdog did not reset stay_on: {adb_state}")
-        self.assertEqual(adb_state.get("display_4_size"), "reset", f"Watchdog did not reset Display 4 size: {adb_state}")
+        self.assertEqual(adb_state.get("display_2_size"), "reset")
+        self.assertEqual(adb_state.get("display_2_density"), "reset")
         self.assertEqual(adb_state.get("slept"), "1", f"Watchdog did not sleep device: {adb_state}")
         self.assertEqual(
             self.read_vd_state(sb),
@@ -715,14 +798,16 @@ class ThorDockReliabilityTests(ThorDockTestBase):
                 "adb_devices": "THOR_001:device",
                 "vd_initial_count": "2",
                 "vd_initial_active": "1",
-                "scrcpy_exit_after_ms": "1200",
+                "scrcpy_exit_after_ms": "4200",
                 "disconnect_adb_on_scrcpy_exit": "1",
             }
         )
-        # No Q pressed: scrcpy exits after 1.2s because USB was unplugged
+        # Hold the connection through startup, then disconnect without pressing Q.
         res = self.run_bat(sb, stdin_text="", timeout=15)
 
         self.assertFalse(res["timed_out"], "Hung after mid-session USB unplug!")
+        self.assertIn("ACTIVE SESSION", res["stdout"])
+        self.assertNotIn("System restored cleanly", res["stdout"])
         self.assertNoLiveScrcpy(sb)
         self.assertEqual(
             self.read_vd_state(sb),
@@ -867,9 +952,10 @@ class ThorDockReliabilityTests(ThorDockTestBase):
         self.assertEqual(quoted_lines[3], r'"a\"b"')
         self.assertEqual(quoted_lines[4], r'"a\\\"b\\"')
 
-        # Part B: Verify watchdog does NOT kill a reused non-scrcpy PID and sanitizes invalid BOTTOM_DISPLAY_ID
+        # A recycled PID can belong to another instance of the same executable.
         unrelated = subprocess.Popen(
-            [sys.executable, "-c", "import time; time.sleep(20)"],
+            [str(sb["bin_dir"] / "scrcpy.exe"), "--display-id=99"],
+            env=self.build_env(sb),
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
         )
@@ -887,6 +973,7 @@ class ThorDockReliabilityTests(ThorDockTestBase):
             "\n".join(
                 [
                     f"TOP_PID={unrelated.pid}",
+                    "TOP_STARTED=1",
                     "ANDROID_MODIFIED=1",
                     f"ADB_PATH={sb['bin_dir'] / 'adb.exe'}",
                     "ACTIVE_SERIAL=THOR_001",
@@ -921,7 +1008,7 @@ class ThorDockReliabilityTests(ThorDockTestBase):
             self.assertEqual(res_w.returncode, 0, res_w.stdout + res_w.stderr)
             self.assertTrue(
                 _is_pid_alive(unrelated.pid),
-                "Watchdog blindly killed an unrelated non-scrcpy process via PID reuse!",
+                "Watchdog killed another stream after PID reuse!",
             )
             adb_events = [e["args"] for e in self.read_events(sb) if e["tool"] == "adb"]
             joined_adb = [" ".join(a) for a in adb_events]
@@ -933,6 +1020,11 @@ class ThorDockReliabilityTests(ThorDockTestBase):
                 any("4;evil" in line for line in joined_adb),
                 f"Watchdog passed unsanitized BOTTOM_DISPLAY_ID to adb: {joined_adb}",
             )
+            state_file.write_text("ANDROID_MODIFIED=1\nACTIVE_SERIAL=THOR_001\nBOTTOM_DISPLAY_ID=0\n"
+                                  f"ADB_PATH={sb['bin_dir'] / 'adb.exe'}\n", encoding="utf-8")
+            subprocess.run(res_w.args, env=self.build_env(sb), check=True, timeout=10,
+                           creationflags=subprocess.CREATE_NO_WINDOW)
+            self.assertNotIn("display_0_size", self.read_adb_state(sb))
         finally:
             _kill_pid_tree(unrelated.pid)
             unrelated.wait(timeout=5)

@@ -20,6 +20,65 @@ import { fileDialogs } from '../src/main/dialogs';
 import { forwardEngineEvents, registerIPC } from '../src/main/ipc';
 import type { Commands } from '../src/shared';
 
+async function checkDocs(page: Electron.WebContents) {
+  const run = (code: string) => page.executeJavaScript(code);
+  const debug = page.debugger;
+  debug.attach();
+  const resize = (height: number) => debug.sendCommand('Emulation.setDeviceMetricsOverride', {
+    width: 1440, height, deviceScaleFactor: 1, mobile: false,
+  });
+  const motion = (value: string) => debug.sendCommand('Emulation.setEmulatedMedia', {
+    features: [{ name: 'prefers-reduced-motion', value }],
+  });
+  const settle = () => run('new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))');
+  const selected = () => run("document.querySelector('[name=tour]:checked').value");
+  try {
+    await resize(900);
+    await motion('no-preference');
+    await debug.sendCommand('Page.enable');
+    await debug.sendCommand('Page.addScriptToEvaluateOnNewDocument', {
+      source: `Object.defineProperty(window, 'chrome', {configurable: false}); delete window.ViewTimeline;`,
+    });
+    for (const file of ['index.html', 'about/index.html']) {
+      await page.loadFile(resolve('../docs', file));
+      assert.ok(await run("document.querySelector('[data-theme-toggle]').hasAttribute('aria-checked')"), file);
+    }
+    await motion('reduce');
+    await settle();
+    assert.equal(await run("document.querySelector('.strips').classList.contains('parked')"), false);
+    await motion('no-preference');
+    await settle();
+    await run(`scrollTo({top: document.querySelector('.tour').offsetTop - 120, behavior: 'instant'})`);
+    await settle();
+    const before = await run('scrollY');
+    await run("document.querySelector('[name=tour][value=preferences]').click()");
+    assert.equal(await run('scrollY'), before);
+    await run(`scrollTo({top: document.querySelector('.tour').offsetTop + 450, behavior: 'instant'})`);
+    await settle();
+    assert.equal(await selected(), 'docked');
+    await resize(1200);
+    await settle();
+    assert.equal(await selected(), 'ready');
+    await motion('reduce');
+    await settle();
+    assert.equal(await run(`(() => {
+      const request = window.requestAnimationFrame;
+      let calls = 0;
+      window.requestAnimationFrame = () => ++calls;
+      dispatchEvent(new Event('scroll'));
+      window.requestAnimationFrame = request;
+      return calls;
+    })()`), 0);
+    await run("document.querySelector('[name=tour][value=preferences]').click()");
+    assert.equal(await selected(), 'preferences');
+    await motion('no-preference');
+    await settle();
+    assert.equal(await selected(), 'ready');
+  } finally {
+    debug.detach();
+  }
+}
+
 async function smoke() {
   const fs = new InMemoryFileSystem();
   const clock = new FakeClock({ instantSleep: true });
@@ -1255,6 +1314,7 @@ async function smoke() {
       }
     })()`);
     assert.equal(demoWin.isVisible(), false);
+    await checkDocs(demoWin.webContents);
   } finally {
     if (!demoWin.isDestroyed()) {
       const demoGone = new Promise<void>((resolve) =>

@@ -1,4 +1,4 @@
-import { execFileSync, spawnSync } from 'node:child_process';
+import { spawnSync } from 'node:child_process';
 import electron from 'electron';
 import { build } from 'esbuild';
 const mode = process.argv[2];
@@ -15,30 +15,24 @@ if (mode === '--smoke')
   });
 const env = { ...process.env };
 delete env.ELECTRON_RUN_AS_NODE;
+delete env.NODE_OPTIONS;
 const args = mode === '--smoke' ? [outfile, '--mute-audio'] : ['.', mode, '--mute-audio'];
+// On Windows Start-Process -Wait waits for the whole job, even when a helper's parent
+// has already exited. A snapshot by parent PID after all five runs misses those helpers.
+const launcher = [
+  '-NoProfile', '-NonInteractive', '-Command',
+  `$ErrorActionPreference = 'Stop'
+   $app = Start-Process -FilePath $env:THOR_ELECTRON -ArgumentList '${args.join(' ')}' -NoNewWindow -PassThru -Wait
+   exit $app.ExitCode`,
+];
 const run = (stderr) =>
-  spawnSync(electron, args, {
+  spawnSync('powershell.exe', launcher, {
     stdio: ['ignore', mode === '--self-test' ? 'pipe' : 'inherit', stderr],
     encoding: 'utf8',
-    env,
+    env: { ...env, THOR_ELECTRON: electron },
     timeout: 120000,
     windowsHide: true,
   });
-
-function checkLeftoverElectrons(pids) {
-  const valid = pids.filter(Boolean);
-  if (valid.length === 0) return '';
-  const parents = valid.map((pid) => `ParentProcessId=${pid}`).join(' OR ');
-  return execFileSync(
-    'powershell.exe',
-    [
-      '-NoProfile',
-      '-Command',
-      `(Get-CimInstance Win32_Process -Filter "Name='electron.exe' AND (${parents})").ProcessId`,
-    ],
-    { encoding: 'utf8', windowsHide: true },
-  ).trim();
-}
 
 if (mode === '--self-test') {
   // Teardown races show up only on some runs, as a late warning after every check has passed.
@@ -55,21 +49,10 @@ if (mode === '--self-test') {
     }
     if (status !== 0 || stderr || !parsedOk) process.exitCode = 1;
   }
-  const orphans = checkLeftoverElectrons(runs.map(({ pid }) => pid));
-  if (orphans) {
-    console.error('Electron processes outlived their self-test:', orphans);
-    process.exitCode = 1;
-  }
   console.log(
     process.exitCode ? 'Self-test failed.' : `${runs.length} clean self-tests, no leftovers.`,
   );
 } else {
   const result = run('inherit');
-  const orphans = checkLeftoverElectrons([result.pid]);
-  if (orphans) {
-    console.error('Electron processes outlived verification:', orphans);
-    process.exitCode = 1;
-  } else {
-    process.exitCode = result.status ?? 1;
-  }
+  process.exitCode = result.status ?? 1;
 }
