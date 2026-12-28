@@ -136,9 +136,19 @@ async function live() {
       () => app.exit(1),
     );
   });
+  // Another launch during startup asks for the window, even when this start is minimized.
+  let summoned = false;
+  app.once('second-instance', () => {
+    summoned = true;
+  });
   await engine.start();
   if (closing) return;
-  nativeTheme.themeSource = engine.getSettings().general.theme;
+  const { onboardingCompleted, general } = engine.getSettings();
+  const minimized =
+    onboardingCompleted &&
+    !summoned &&
+    (general.startMinimized || app.commandLine.hasSwitch('minimized'));
+  nativeTheme.themeSource = general.theme;
   const win = createWindow();
   const open = () => {
     if (closing || win.isDestroyed()) return;
@@ -155,14 +165,14 @@ async function live() {
   function send<K extends keyof Events>(event: K, data: Events[K]) {
     if (!closing && canSendTo(win)) win.webContents.send('thor:' + event, data);
   }
-  let login = engine.getSettings().general.launchAtLogin;
+  let { launchAtLogin, startMinimized } = general;
   function settings(s: ThorSettings) {
-    if (login !== s.general.launchAtLogin) {
+    if (launchAtLogin !== s.general.launchAtLogin || startMinimized !== s.general.startMinimized) {
+      ({ launchAtLogin, startMinimized } = s.general);
       app.setLoginItemSettings({
-        openAtLogin: s.general.launchAtLogin,
-        args: app.isPackaged ? [] : [root],
+        openAtLogin: launchAtLogin,
+        args: [...(app.isPackaged ? [] : [root]), ...(startMinimized ? ['--minimized'] : [])],
       });
-      login = s.general.launchAtLogin;
     }
     send('onSettingsChange', s);
   }
@@ -195,7 +205,7 @@ async function live() {
   };
   connectRenderer(engine, win);
   dispose = companion(engine, assets, open, () => app.quit());
-  win.once('ready-to-show', open);
+  if (!minimized) win.once('ready-to-show', open);
   await win.loadFile(renderer);
 }
 

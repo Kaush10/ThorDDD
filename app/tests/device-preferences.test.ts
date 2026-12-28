@@ -475,7 +475,7 @@ describe('the window mode and screen-off choice during a session', () => {
     const { engine, api, fs, runner } = await launch([A]);
     const release = holdNextWrite(fs);
     const edit = api.updateSettings({
-      stream: { turnScreenOff: true }, display: { windowMode: 'windowed' },
+      stream: { turnScreenOff: true }, display: { windowMode: 'windowed', alwaysOnTop: true },
     });
     await Promise.resolve();
     const start = engine.startDock();
@@ -488,6 +488,7 @@ describe('the window mode and screen-off choice during a session', () => {
     const streams = runner.calls.filter((c) => c.kind === 'spawn');
     expect(streams.map((c) => c.args.includes('--turn-screen-off'))).toEqual([true, false]);
     expect(streams.flatMap((c) => c.args)).not.toContain('--fullscreen');
+    expect(streams.map((c) => c.args.includes('--always-on-top'))).toEqual([true, true]);
   });
 
   it('records the selected profile when Start follows Save Profile immediately', async () => {
@@ -529,6 +530,13 @@ describe('the window mode and screen-off choice during a session', () => {
     expect([...pairs]).toEqual(['Docking 2', 'CleaningUp 2']);
   });
 
+  it('saves how the app starts during a session, because it does not touch the streams', async () => {
+    const { engine, api } = await launch([A]);
+    await engine.startDock();
+    expect((await api.updateSettings({ general: { startMinimized: true } })).general.startMinimized).toBe(true);
+    expect(engine.getSnapshot().state).toBe('ActiveSession');
+  });
+
   it('rejects locked renderer writes at arrival, including mixed patches and profile selection', async () => {
     const { engine, api, fs } = await launch([A]);
     const profile = (await api.saveProfile('Desk')).profiles[0]!.id;
@@ -541,6 +549,7 @@ describe('the window mode and screen-off choice during a session', () => {
       for (const change of [
         () => api.updateSettings({ stream: { turnScreenOff: true } }),
         () => api.updateSettings({ display: { windowMode: 'fullscreen' } }),
+        () => api.updateSettings({ display: { alwaysOnTop: true } }),
         () => api.updateSettings({ display: { windowMode: 'windowed' }, general: { theme: 'dark' } }),
         () => api.applyPreset(profile),
         () => api.applyPreset('balanced'),

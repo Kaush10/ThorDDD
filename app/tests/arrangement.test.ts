@@ -295,6 +295,24 @@ describe('arrangement canvas', () => {
     ]);
   });
 
+  it('offers to keep windows on top only while the screens open in windows', () => {
+    const row = (count: number, display: Partial<ThorSettings['display']>) => {
+      const markup = render({ monitors: [main, below].slice(0, count), settings: arranged(display) });
+      const from = markup.slice(markup.indexOf('>Keep windows on top<'));
+      const toggle = /<button role="switch"[^>]*>/.exec(from)?.[0] ?? '';
+      return [
+        /aria-checked="(\w+)"/.exec(toggle)?.[1],
+        toggle.includes('disabled=""') ? 'disabled' : 'enabled',
+        from.slice(0, from.indexOf(toggle)).includes('Only for windowed streams'),
+      ];
+    };
+    expect(row(2, { windowMode: 'windowed' })).toEqual(['false', 'enabled', false]);
+    expect(row(1, { alwaysOnTop: true })).toEqual(['true', 'enabled', false]);
+    // Two monitors on Auto fill both, the same as Fullscreen. The saved choice stays visible.
+    expect(row(2, { alwaysOnTop: true })).toEqual(['true', 'disabled', true]);
+    expect(row(1, { windowMode: 'fullscreen' })).toEqual(['false', 'disabled', true]);
+  });
+
   it('names a chosen window mode before the monitors a profile would store', () => {
     const layout = (settings: ThorSettings) =>
       /Layout: ([^<]*)\.</.exec(render({ board: 'settings-profiles', settings }))?.[1];
@@ -302,6 +320,11 @@ describe('arrangement canvas', () => {
     expect(layout(arranged({}))).toBe('Auto-detect');
     expect(layout(arranged({ windowMode: 'windowed' }))).toBe('Windowed');
     expect(layout(swapped)).toBe('Top 2 · Bottom 1');
+    expect(layout(arranged({ alwaysOnTop: true }))).toBe('Auto-detect · On top');
+    expect(layout(arranged({ ...swapped.display, windowMode: 'windowed', alwaysOnTop: true }))).toBe(
+      'Windowed on top · Top 2 · Bottom 1',
+    );
+    expect(layout(arranged({ windowMode: 'fullscreen', alwaysOnTop: true }))).toBe('Fullscreen');
     expect(layout(arranged({ ...swapped.display, windowMode: 'fullscreen' }))).toBe(
       'Fullscreen · Top 2 · Bottom 1',
     );

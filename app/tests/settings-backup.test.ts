@@ -85,21 +85,25 @@ describe('backup file', () => {
     });
   });
 
-  it('restores a backup from before the window mode and screen-off choices unchanged', () => {
+  it('restores a backup from before the newer window, screen and startup choices unchanged', () => {
     const { preset, profiles, devices, display, stream, general } = personal();
     const old = edited(({ settings }) => {
       delete settings.display.windowMode;
+      delete settings.display.alwaysOnTop;
       delete settings.stream.turnScreenOff;
+      delete settings.general.startMinimized;
       for (const profile of settings.profiles) {
         delete profile.arrangement.windowMode;
+        delete profile.arrangement.alwaysOnTop;
         delete profile.stream.turnScreenOff;
       }
     });
-    expect(old).not.toMatch(/windowMode|turnScreenOff/);
+    expect(old).not.toMatch(/windowMode|alwaysOnTop|turnScreenOff|startMinimized/);
     expect(parseBackup(old)).toEqual({
       settings: { preset, profiles, devices, display, stream, general },
     });
     expect([display.windowMode, stream.turnScreenOff]).toEqual(['auto', false]);
+    expect([display.alwaysOnTop, general.startMinimized]).toEqual([false, false]);
   });
 
   it.each([
@@ -127,6 +131,9 @@ describe('backup file', () => {
     ['general.globalStopShortcut', (s) => (s.general.globalStopShortcut = 'CommandOrControl+C')],
     ['stream.turnScreenOff', (s) => (s.stream.turnScreenOff = 'yes')],
     ['display.windowMode', (s) => (s.display.windowMode = 'maximized')],
+    ['display.alwaysOnTop', (s) => (s.display.alwaysOnTop = 'yes')],
+    ['general.startMinimized', (s) => (s.general.startMinimized = 1)],
+    ['profiles.0.arrangement.alwaysOnTop', (s) => (s.profiles[0].arrangement.alwaysOnTop = null)],
     ['profiles.1.stream.turnScreenOff', (s) => (s.profiles[1].stream.turnScreenOff = 1)],
     ['profiles.0.arrangement.windowMode', (s) => (s.profiles[0].arrangement.windowMode = null)],
     ['general.telemetry', (s) => (s.general.telemetry = true)],
@@ -170,6 +177,18 @@ describe('backup file', () => {
     docked.stream.turnScreenOff = true;
     docked.display.windowMode = 'windowed';
     expect(describeChanges(personal(), docked)).toBe('Video & audio · Displays');
+    const pinned = personal();
+    pinned.display.alwaysOnTop = true;
+    pinned.profiles[0]!.arrangement.alwaysOnTop = true;
+    pinned.general.startMinimized = true;
+    expect(describeChanges(personal(), pinned)).toBe('Profiles: 2 replaced · Displays · Behavior');
+    expect(parseBackup(serializeBackup(pinned))).toMatchObject({
+      settings: {
+        display: { alwaysOnTop: true },
+        profiles: [{ arrangement: { alwaysOnTop: true } }, { arrangement: { alwaysOnTop: false } }],
+        general: { startMinimized: true },
+      },
+    });
   });
 });
 

@@ -165,6 +165,10 @@ describe('SettingsStore, Presets & Commands Hardening', () => {
       expect(() => validatePatch({ display: { windowMode } })).toThrow('Invalid setting');
     }
     expect(() => validatePatch({ stream: { turnScreenOff: 'true' } })).toThrow('Invalid setting');
+    const pinned = { display: { alwaysOnTop: true }, general: { startMinimized: true } };
+    expect(validatePatch(pinned)).toEqual(pinned);
+    expect(() => validatePatch({ display: { alwaysOnTop: 1 } })).toThrow('Invalid setting');
+    expect(() => validatePatch({ general: { startMinimized: 'yes' } })).toThrow('Invalid setting');
 
     // Non-plain prototypes at root or group level are rejected
     const customProtoRoot = Object.create({ stream: { audioCodec: 'opus' } });

@@ -14,6 +14,7 @@ interface ScrcpyScreenArgsInput {
   audioCodec: AudioCodec;
   gamepadUhid: boolean;
   turnScreenOff: boolean;
+  alwaysOnTop: boolean;
 }
 
 function buildCodecOptionsString(operatingRateFps: 60 | 120): string {
@@ -80,8 +81,11 @@ export function buildScrcpyArgs(input: ScrcpyScreenArgsInput): string[] {
 
   if (input.fullscreen) {
     args.push('--fullscreen');
-  } else if (input.windowSize) {
-    args.push(`--window-width=${input.windowSize.width}`, `--window-height=${input.windowSize.height}`);
+  } else {
+    if (input.windowSize) {
+      args.push(`--window-width=${input.windowSize.width}`, `--window-height=${input.windowSize.height}`);
+    }
+    if (input.alwaysOnTop) args.push('--always-on-top');
   }
 
   args.push(`--video-bit-rate=${Math.max(1, Math.trunc(input.bitrateMbps))}M`);
@@ -123,10 +127,11 @@ export function buildDualScrcpyArgs(params: Placement & {
   bottomDisplayId: number;
   settings: ThorSettings;
 }): { topArgs: string[]; bottomArgs: string[] } {
-  const { stream } = params.settings;
+  const { stream, display } = params.settings;
   const shared = {
     serial: params.serial,
     fullscreen: params.fullscreen,
+    alwaysOnTop: display.alwaysOnTop,
     videoCodec: stream.videoCodec,
     operatingRateFps: stream.operatingRateFps,
   };
