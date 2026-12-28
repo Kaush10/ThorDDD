@@ -238,6 +238,52 @@ export function opensLogSearch(
   return ctrlKey ? key.toLowerCase() === 'f' : key === '/' && !typing;
 }
 
+export type Section = 'Companion' | 'Preferences' | 'Diagnostics';
+
+/** Windows virtual-key codes for 1, 2, comma and 3. AZERTY needs Shift to type a digit, but not here. */
+const SECTION_KEYS = new Map<number, Section>([
+  [49, 'Companion'],
+  [50, 'Preferences'],
+  [188, 'Preferences'],
+  [51, 'Diagnostics'],
+]);
+
+/** The section that Ctrl+1, Ctrl+2, Ctrl+comma or Ctrl+3 opens. */
+export function sectionForKey({
+  keyCode,
+  repeat,
+  ctrlKey,
+  altKey,
+  metaKey,
+  shiftKey,
+}: Pick<
+  KeyboardEvent, 'keyCode' | 'repeat' | 'ctrlKey' | 'altKey' | 'metaKey' | 'shiftKey'
+>): Section | undefined {
+  // Keys still held after recording a stop shortcut keep repeating.
+  if (repeat || !ctrlKey || altKey || metaKey || shiftKey) return undefined;
+  return SECTION_KEYS.get(keyCode);
+}
+
+/** Where Open Preferences… leads. Unfinished setup stays in front, and an open pane stays open. */
+export const preferencesFrom = (current: Board, lastPane: Board): Board =>
+  current.startsWith('onboarding') || current.startsWith('settings') ? current : lastPane;
+
+/** Whether the focus is in a control that uses ordinary keys itself. */
+export const isTyping = (target: EventTarget | null): boolean =>
+  target instanceof HTMLElement &&
+  (target.isContentEditable || target.matches('input:not([type=radio]), textarea, select'));
+
+/** False for a key that something else has handled, or that belongs to an IME or an open overlay. */
+export function canHandleKey(e: KeyboardEvent): boolean {
+  return (
+    !e.defaultPrevented &&
+    !e.isComposing &&
+    e.keyCode !== 229 &&
+    !document.querySelector('dialog[open], :popover-open, [aria-modal="true"]:not([hidden])') &&
+    !(e.target instanceof Element && e.target.closest('[role="dialog"], [role="alertdialog"]'))
+  );
+}
+
 /** The tab a key moves to in a vertical tab list, wrapping at both ends, or null for other keys. */
 export function tabAfterKey(
   { key, ctrlKey, altKey, metaKey, shiftKey }: Pick<

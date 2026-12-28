@@ -71,6 +71,8 @@ export type Commands = {
   /** Applies the backup from the last `importSettings`, once. */
   restoreSettings: () => Promise<ThorSettings>;
   resetSettings: () => Promise<ThorSettings>;
+  /** Forgets the finished sessions. One still running is kept. */
+  clearSessionHistory: () => Promise<void>;
   openExternalHelp: (topic: 'usb-debugging') => Promise<void>;
 };
 export interface Events {

@@ -1,4 +1,5 @@
 import {
+  Fragment,
   memo,
   useContext,
   useEffect,
@@ -17,9 +18,11 @@ import type { ActiveSessionContext, LogEntry } from '../core/types';
 import { AppIcon, Button, LogsContext, PrefRow, Segmented, Status, Surface } from './kit';
 import { ThorPlate } from './ThorPlate';
 import {
+  canHandleKey,
   describeSession,
   filterLogs,
   formatLogTimestamp,
+  isTyping,
   LOG_FILTERS,
   logMessage,
   opensLogSearch,
@@ -194,16 +197,6 @@ export function Checklist({
 
 const outcomeTone = { 'Clean exit': undefined, Recovered: 'warn', Error: 'error' } as const;
 
-function canHandleLogKey(e: KeyboardEvent) {
-  return (
-    !e.defaultPrevented &&
-    !e.isComposing &&
-    e.keyCode !== 229 &&
-    !document.querySelector('dialog[open], :popover-open, [aria-modal="true"]:not([hidden])') &&
-    !(e.target instanceof Element && e.target.closest('[role="dialog"], [role="alertdialog"]'))
-  );
-}
-
 function atBottom(el: HTMLDivElement) {
   return el.scrollHeight - el.scrollTop - el.clientHeight < 18;
 }
@@ -246,10 +239,7 @@ const SessionLog = memo(function SessionLog({
   }, [entries, anchor, row]);
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      const typing =
-        e.target instanceof HTMLElement &&
-        (e.target.isContentEditable || e.target.matches('input, textarea, select'));
-      if (!opensLogSearch(e, typing) || !canHandleLogKey(e)) return;
+      if (!opensLogSearch(e, isTyping(e.target)) || !canHandleKey(e)) return;
       e.preventDefault();
       search.current?.focus();
       search.current?.select();
@@ -290,7 +280,7 @@ const SessionLog = memo(function SessionLog({
               onChange={(e) => searchFor(e.target.value)}
               onKeyDown={(e) => {
                 if (e.key !== 'Escape' || e.ctrlKey || e.altKey || e.metaKey || e.shiftKey) return;
-                if (!canHandleLogKey(e.nativeEvent)) return;
+                if (!canHandleKey(e.nativeEvent)) return;
                 e.preventDefault();
                 if (query) searchFor('');
                 else e.currentTarget.blur();
@@ -369,6 +359,63 @@ const SessionLog = memo(function SessionLog({
     </>
   );
 });
+
+/** Asks once before it clears the list. A run in progress is not in the list yet, so it is kept. */
+function ClearSessions({ isDemoMode }: Pick<UI, 'isDemoMode'>) {
+  const [step, setStep] = useState<'idle' | 'confirming' | 'clearing' | 'returned' | 'failed'>('idle');
+  const clearing = step === 'clearing';
+  const asking = clearing || step === 'confirming';
+  const clear = async () => {
+    setStep('clearing');
+    const ok = isDemoMode || (await safeCall(() => window.thorddd.clearSessionHistory()));
+    setStep(ok ? 'returned' : 'failed');
+  };
+  return (
+    <div
+      className="row grow clear-sessions"
+      // Clear History appears under the pointer. The second click of a double-click must not reach it.
+      onClickCapture={(e) => {
+        if (e.detail > 1) e.stopPropagation();
+      }}
+      onKeyDown={(e) => {
+        if (e.key === 'Escape' && step === 'confirming') setStep('returned');
+      }}
+    >
+      <span role="status" className={step === 'failed' ? 'warn' : undefined}>
+        {asking ? 'No undo.' : step === 'failed' && 'Couldn’t clear. Try again.'}
+      </span>
+      {asking ? (
+        <Fragment key="confirm">
+          <Button
+            label="Cancel"
+            variant="plain"
+            autoFocus
+            disabled={clearing}
+            onClick={() => setStep('returned')}
+          />
+          <Button
+            label="Clear History"
+            size="regular"
+            variant="destructive"
+            disabled={clearing}
+            // Taller than the heading, but it takes no more room, so the log above stays put.
+            style={{ height: 24, marginBlock: -3, paddingInline: 10 }}
+            onClick={() => void clear()}
+          />
+        </Fragment>
+      ) : (
+        <Button
+          key="view"
+          label="Clear"
+          name="Clear recent sessions"
+          variant="plain"
+          autoFocus={step !== 'idle'}
+          onClick={() => setStep('confirming')}
+        />
+      )}
+    </div>
+  );
+}
 
 export function Diagnostics({ ui }: { ui: UI }) {
   const { snapshot, isDemoMode, recentSessions } = ui;
@@ -455,7 +502,10 @@ export function Diagnostics({ ui }: { ui: UI }) {
       </section>
       <section className="column groups grow" style={{ minWidth: 0 }}>
         <SessionLog recentLogs={ui.recentLogs} isDemoMode={isDemoMode} />
-        <h2 id="recent-sessions">Recent sessions</h2>
+        <div className="row" style={{ marginTop: 12 }}>
+          <h2 id="recent-sessions">Recent sessions</h2>
+          {recentSessions.length > 0 && <ClearSessions isDemoMode={isDemoMode} />}
+        </div>
         <Surface>
           <div className="sessions">
             {recentSessions.length ? (

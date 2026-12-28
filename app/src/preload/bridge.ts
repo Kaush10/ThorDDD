@@ -44,6 +44,7 @@ export function createBridge(ipc: Pick<IpcRenderer, 'invoke' | 'on' | 'removeLis
     importSettings: command('importSettings'),
     restoreSettings: command('restoreSettings'),
     resetSettings: command('resetSettings'),
+    clearSessionHistory: command('clearSessionHistory'),
     openExternalHelp: command('openExternalHelp'),
     onStateChange: subscribe('onStateChange'),
     onLogsAppend: subscribe('onLogsAppend'),

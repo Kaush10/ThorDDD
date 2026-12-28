@@ -712,6 +712,13 @@ nav button[aria-selected='true'] span {
 .menu > div > span {
   color: var(--text-tertiary);
 }
+.clear-sessions {
+  /* The list below would cover the bottom edge of a focus ring. */
+  position: relative;
+  justify-content: end;
+  gap: 12px;
+  padding-right: 4px;
+}
 /* The header and four sessions. Older ones scroll. */
 .sessions {
   max-height: 128px;
