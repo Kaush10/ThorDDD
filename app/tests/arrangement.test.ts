@@ -16,6 +16,7 @@ import {
   type WindowsMonitorInfo,
 } from '../src/core';
 import { commands } from '../src/main/commands';
+import { Companion } from '../src/renderer/Companion';
 import { Preferences } from '../src/renderer/Preferences';
 import { fixture, type UI } from '../src/renderer/model';
 
@@ -313,9 +314,35 @@ describe('arrangement canvas', () => {
       'Monitor 1, Primary, 2560 × 1440, 96 dpi',
       'Monitor 2, Below primary, 1920 × 1080, 96 dpi',
     ]);
-    expect(markup).toMatch(/<section[^>]* inert=""/);
+    expect(markup).not.toContain('inert=""');
+    expect(markup).toMatch(/<fieldset[^>]* disabled=""/);
+    expect(markup).toMatch(/role="slider"[^>]*aria-disabled="true"/);
     expect(markup).toContain('Locked until the session ends');
     expect(render()).not.toMatch(/inert=""|Locked/);
+  });
+
+  it('shows the launch mode and pair when later settings would window and swap the screens', () => {
+    const { snapshot } = fixture('active', 'light', createDefaultSettings());
+    const settings = saved('2', '1');
+    settings.display.windowMode = 'windowed';
+    const markup = render({ settings, snapshot });
+    const mode = markup.slice(markup.indexOf('>Window mode<'));
+    expect(mode).toMatch(/aria-pressed="true"[^>]*><span[^>]*>Auto</);
+    expect(markup).toContain('Each screen fills its monitor');
+    expect(markup).toContain('>Top 1 · Bottom 2<');
+    expect(markup).not.toContain('>Top 2 · Bottom 1</span>');
+  });
+
+  it('distinguishes the fallback preview from a connected display', () => {
+    const markup = render({ monitors: [] });
+    expect(markup).toContain('No monitors');
+    expect(markup).not.toContain('One monitor.');
+  });
+
+  it('does not describe an ignored fixed coordinate as the windowed placement', () => {
+    const settings = arranged({ useManualCoordinates: true, windowMode: 'windowed' });
+    expect(render({ settings })).not.toContain('Fixed window position');
+    expect(render({ settings, board: 'settings-profiles' })).not.toContain('Fixed window position');
   });
 
   it('says on every pane when an edit takes effect, and still names the preset in a session', () => {
@@ -345,6 +372,7 @@ describe('arrangement canvas', () => {
     const { snapshot, monitors } = fixture('active', 'light', createDefaultSettings());
     const markup = render({ snapshot, monitors: monitors.slice(0, 1) });
     const [top, bottom] = screens(markup);
+    expect(markup).toContain('Monitor not connected');
     expect(readout(markup)[1]![0]).toBe('Bottom · Monitor 2 · Below primary');
     expect(bottom!.y).toBeGreaterThanOrEqual(top!.y + top!.height);
     const remaining = { ...monitors[1]!, isPrimary: true };
@@ -352,5 +380,25 @@ describe('arrangement canvas', () => {
       'Top · Monitor 2 · Above primary',
       'Bottom · Monitor 1 · Primary',
     ]);
+  });
+
+  it('marks a disconnected stream when the remaining display moves into its old position', () => {
+    const active = fixture('active', 'light', createDefaultSettings());
+    const monitors = [monitor('2', 0, 0)];
+    const markup = render({ ...active, monitors });
+    const [top, bottom] = screens(markup);
+    expect(top!.y + top!.height).toBeLessThanOrEqual(bottom!.y);
+    const companion = (connected: WindowsMonitorInfo[]) =>
+      renderToStaticMarkup(createElement(Companion, {
+        ui: { ...active, board: 'active', monitors: connected } as UI,
+      }));
+    expect(companion(monitors)).toMatch(/Top screen.*Disconnected.*Bottom screen.*1920 × 1080/);
+    expect(companion(active.monitors)).not.toContain('Disconnected');
+  });
+
+  it('keeps a disconnected tile clear of a surviving display that changed resolution', () => {
+    const { snapshot } = fixture('active', 'light', createDefaultSettings());
+    const [top, bottom] = screens(render({ snapshot, monitors: [monitor('1', 0, 0, 3840, 2160)] }));
+    expect(bottom!.y).toBeGreaterThanOrEqual(top!.y + top!.height);
   });
 });

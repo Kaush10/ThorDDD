@@ -18,7 +18,7 @@ import {
 } from '../core/settings-backup';
 import { createDefaultSettings, sanitizeSettings } from '../core/settings-store';
 import { checkShortcut } from '../core/shortcut';
-import { locksSettings } from '../core/state-machine';
+import { blocksDocking, locksSettings } from '../core/state-machine';
 import type {
   DevicePreference,
   DiagnosticsHost,
@@ -165,9 +165,11 @@ export function commands(
   });
 
   let busy = false;
+  const requireUnlocked = () => {
+    if (locksSettings(engine.getSnapshot().state)) throw Error('Settings are locked during a session');
+  };
   const exclusive = <T>(mode: 'export' | 'change', action: () => Promise<T>) => async () => {
-    if (mode === 'change' && locksSettings(engine.getSnapshot().state))
-      throw Error('Settings are locked during a session');
+    if (mode === 'change') requireUnlocked();
     if (busy) throw Error('Another file or settings operation is in progress');
     busy = true;
     try {
@@ -192,7 +194,7 @@ export function commands(
     },
     async startDock() {
       const s = engine.getSnapshot();
-      if (s.state === 'Connecting' && !s.pendingRecovery?.pendingAndroidRestore)
+      if (s.state === 'Connecting' && !blocksDocking(s.pendingRecovery))
         await engine.startDock();
     },
     async stopSession() {
@@ -215,27 +217,34 @@ export function commands(
       await engine.selectDevice(adbSerial(serial));
     },
     updateSettings(patch) {
-      return engine.updateSettings(validatePatch(patch));
+      const valid = validatePatch(patch);
+      if (valid.display || valid.stream) requireUnlocked();
+      return engine.updateSettings(valid);
     },
     applyPreset(id) {
+      requireUnlocked();
       if (!isKnownPreset(id, engine.getSettings().profiles)) throw Error('Unknown preset');
       return engine.applyPreset(id);
     },
     async saveProfile(name) {
+      requireUnlocked();
       return engine.saveProfile(profileName(name));
     },
     async duplicatePreset(id) {
       // A queued request can outlive cleanup. Reject it at arrival as well as at write time.
-      if (locksSettings(engine.getSnapshot().state)) throw Error('Settings are locked during a session');
+      requireUnlocked();
       return engine.duplicatePreset(id);
     },
     async renameProfile(id, name) {
+      requireUnlocked();
       return engine.renameProfile(profileId(id), profileName(name));
     },
     async deleteProfile(id) {
+      requireUnlocked();
       return engine.deleteProfile(profileId(id));
     },
     async updateDevice(serial, patch) {
+      requireUnlocked();
       return engine.updateDevice(
         adbSerial(serial),
         devicePatch(patch, engine.getSettings().profiles),

@@ -196,6 +196,17 @@ const restored = {
 };
 
 describe('crash recovery', () => {
+  it('restores the original power setting after a screen-off session is interrupted', async () => {
+    const world = new World();
+    const engine = await relaunch(world);
+    await engine.updateSettings({ display: ARRANGEMENT, stream: { turnScreenOff: true } });
+    expect(await engine.startDock()).toMatchObject({
+      state: 'ActiveSession', session: { stream: { turnScreenOff: true } },
+    });
+    expect(await world.journal()).toMatchObject({ dirty: true, originalStayOnValue: 3 });
+    expect(await outcome(world, await relaunch(world))).toEqual(restored);
+  });
+
   it('puts the handheld and the PC back after a crash at any step of a session', async () => {
     const whole = new World();
     await session(whole);

@@ -63,17 +63,36 @@ function anyOf(values: readonly string[], start = '', end = ''): RegExp | null {
     : null;
 }
 
+const MAX_FIELD = 4096;
+
+// A backup can hold more identifiers than the regex compiler accepts in one expression.
+// Values longer than an entire retained field cannot match it.
+function literalGroups(values: readonly string[]): RegExp[] {
+  const groups: RegExp[] = [];
+  let pattern = '';
+  for (const value of [...new Set(values)].sort((a, b) => b.length - a.length)) {
+    if (!value || value.length > MAX_FIELD) continue;
+    pattern += (pattern ? '|' : '') + escapeRegExp(value);
+    if (pattern.length >= 32_768) {
+      groups.push(new RegExp(pattern, 'gi'));
+      pattern = '';
+    }
+  }
+  if (pattern) groups.push(new RegExp(pattern, 'gi'));
+  return groups;
+}
+
 // Folder names may hold spaces and apostrophes, so the name runs to the next separator. Without one
 // it runs to a character Windows forbids in names, which can take the rest of the sentence with it.
 const HOME_FOLDER = new RegExp(
-  String.raw`(${SEPARATOR}(?:Users|home)${SEPARATOR})(?:[^\\/"<>|:;,*?\r\n]+?(?=${SEPARATOR})|[^\\/"<>|:;,*?\r\n]+)`,
+  String.raw`(${SEPARATOR}(?:Users|home)${SEPARATOR})(?:[^\\/"<>|:*?\r\n]+?(?=${SEPARATOR})|[^\\/"<>|:*?\r\n]+)`,
   'giu',
 );
 
 // Serials that adb or scrcpy prints for a device this app never listed.
 const TOKEN_START = String.raw`(?<=^|\s|\\[nrt])`;
 const PRINTED_SERIALS = [
-  /(?<=--serial[= ]|(?:^|\s)-s )[^\s"'`<>,;\\]+/giu,
+  /(?<=(?:--serial[= ]|(?:^|\s)-s\s+)[\\"']*)[^\s"'`<>,;\\]+/giu,
   /(?<=\bserial[\\"']*\s*[:=]\s*[\\"']*)[^\s"'`<>,;}\\]+/giu,
   /(?<=\bdevice \\?['"])[^'"<>\\]+(?=\\?['"])/giu,
   /\badb-[\w-]+\._adb-tls-\w+\._tcp\b/giu,
@@ -120,7 +139,7 @@ export function createRedactor(known: KnownIdentifiers): (text: string) => strin
 
   // Windows also shows a host by its first label, or by its first 15 characters.
   const hosts = known.hostnames.flatMap((h) => [h, h.split('.')[0] ?? '', h.slice(0, 15)]);
-  const serials = anyOf(known.serials);
+  const serials = literalGroups(known.serials);
   const hostnames = anyOf(hosts, WORD_START, WORD_END);
   const usernames = anyOf(known.usernames, WORD_START, WORD_END);
 
@@ -130,8 +149,8 @@ export function createRedactor(known: KnownIdentifiers): (text: string) => strin
       /\b(ANDROID_SERIAL|ADB_VENDOR_KEYS|ADB|SCRCPY_SERVER_PATH|THORDDD_BIN_DIR|USERPROFILE|USERNAME|COMPUTERNAME)\s*=[^\r\n]*/giu,
       '$1=<redacted>',
     );
-    if (serials) out = out.replace(serials, standIn('serial'));
     for (const pattern of PRINTED_SERIALS) out = out.replace(pattern, standIn('serial'));
+    for (const group of serials) out = out.replace(group, standIn('serial'));
     out = out.replace(HOME_FOLDER, '$1<user>');
     if (hostnames) out = out.replace(hostnames, '<this-pc>');
     if (usernames) out = out.replace(usernames, '<user>');
@@ -224,7 +243,7 @@ export function formatDiagnostics(input: DiagnosticsInput): string {
     usernames: host.usernames,
   });
   // A name may itself contain a username or serial. Match what remains after redaction.
-  const givenNames = anyOf(
+  const givenNames = literalGroups(
     [
       ...settings.profiles.map((p) => p.name),
       ...input.sessions.filter((s) => isProfileId(s.preset)).map((s) => s.presetLabel),
@@ -251,10 +270,11 @@ export function formatDiagnostics(input: DiagnosticsInput): string {
   // Reject whole fields before matching identifiers. Cutting a raw line can expose half a serial.
   function replace(_key: string, value: unknown) {
     if (typeof value !== 'string') return value;
-    if (value.length > 4096) return '<long output omitted>';
+    if (value.length > MAX_FIELD) return '<long output omitted>';
     if (/[\0\uFFFD]/u.test(value)) return '<binary output omitted>';
-    const clean = redact(install ? value.replace(install, '<bin>') : value);
-    return givenNames ? clean.replace(givenNames, hideName) : clean;
+    let clean = redact(install ? value.replace(install, '<bin>') : value);
+    for (const group of givenNames) clean = clean.replace(group, hideName);
+    return clean;
   }
 
   const report = {

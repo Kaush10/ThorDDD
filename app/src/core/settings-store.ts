@@ -325,9 +325,9 @@ export class SettingsStore {
         settings: sanitizeSettings(parsed),
         corruptRecovered: false,
       };
-    } catch (err) {
-      const reason = err instanceof Error ? err.message : 'JSON parse error';
-      return await this.quarantineCorruptFile(reason);
+    } catch {
+      // Parser messages can quote private file contents in diagnostics.
+      return this.quarantineCorruptFile('Invalid JSON');
     }
   }
 

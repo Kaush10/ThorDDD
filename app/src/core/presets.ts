@@ -116,11 +116,11 @@ export function resolvePresetLabel(
 
 /** The launch values stay visible until cleanup finishes, even if a settings write completes. */
 export function currentPreset(
-  { preset, profiles, stream }: ThorSettings,
+  { preset, profiles, stream, display }: ThorSettings,
   snapshot?: EngineSnapshot,
 ): SessionPreset {
   const launch = snapshot && sessionPreset(snapshot);
-  return launch ?? { preset, presetLabel: resolvePresetLabel(preset, profiles), stream };
+  return launch ?? { preset, presetLabel: resolvePresetLabel(preset, profiles), stream, display };
 }
 
 export const codecLabel = ({ videoCodec }: Pick<PresetStream, 'videoCodec'>) =>

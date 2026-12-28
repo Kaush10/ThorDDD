@@ -7,6 +7,7 @@ import type {
   EngineSnapshot,
   EngineStateName,
   ErrorCode,
+  MonitorAssignment,
   SessionHealth,
   SessionJournal,
   SessionPreset,
@@ -30,10 +31,15 @@ export function locksSettings(state: EngineStateName): boolean {
   return state === 'Docking' || state === 'ActiveSession' || state === 'CleaningUp';
 }
 
+/** A deferred desktop can be carried forward, a live stream or Android reset cannot. */
+export function blocksDocking(journal?: SessionJournal | null): boolean {
+  return !!(journal?.pendingAndroidRestore || journal?.scrcpyPids.top || journal?.scrcpyPids.bottom);
+}
+
 export function sessionPreset(snapshot: EngineSnapshot): SessionPreset | undefined {
   if (snapshot.state === 'ActiveSession') {
-    const { preset, presetLabel, stream } = snapshot.session;
-    return { preset, presetLabel, stream };
+    const { preset, presetLabel, stream, display, monitorAssignment } = snapshot.session;
+    return { preset, presetLabel, stream, display, monitorAssignment };
   }
   if (snapshot.state === 'Docking' || snapshot.state === 'CleaningUp') return snapshot.launch;
 }
@@ -150,7 +156,12 @@ export type StateMachineEvent =
       pendingRecovery?: SessionJournal;
     }
   | { type: 'START_DOCK'; launch: SessionPreset; step?: DockingStep; progressPct?: number }
-  | { type: 'DOCK_STEP_PROGRESS'; step: DockingStep; progressPct: number }
+  | {
+      type: 'DOCK_STEP_PROGRESS';
+      step: DockingStep;
+      progressPct: number;
+      monitorAssignment?: MonitorAssignment;
+    }
   | { type: 'DOCK_READY'; session: ActiveSessionContext; journalDirty: boolean }
   | { type: 'SESSION_HEALTH'; health: SessionHealth }
   | { type: 'STOP_SHORTCUT'; unavailable: boolean }
@@ -297,10 +308,10 @@ export function transitionSnapshot(
       if (current.state !== 'Connecting') {
         throw new InvalidTransitionError(current.state, 'Docking', event.type);
       }
-      if (current.pendingRecovery?.pendingAndroidRestore) {
+      if (blocksDocking(current.pendingRecovery)) {
         throw new InvalidStateInvariantError(
           'PENDING_RECOVERY_GUARD',
-          'Cannot start docking while pendingAndroidRestore is unresolved',
+          'Cannot start docking until the prior streams and Android settings are restored',
         );
       }
       const initialProgressPct =
@@ -328,6 +339,9 @@ export function transitionSnapshot(
       return {
         ...current,
         step: event.step,
+        ...(event.monitorAssignment && {
+          launch: { ...current.launch, monitorAssignment: event.monitorAssignment },
+        }),
         progressPct: nextProgressPct,
       };
     }

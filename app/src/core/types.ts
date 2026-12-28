@@ -219,13 +219,15 @@ export interface SessionPreset {
   preset: PresetId;
   presetLabel: string;
   stream: ThorSettings['stream'];
+  display: ThorSettings['display'];
+  monitorAssignment?: MonitorAssignment;
 }
 
 export const SESSION_OUTCOMES = ['Clean exit', 'Recovered', 'Error'] as const;
 export type SessionOutcome = (typeof SESSION_OUTCOMES)[number];
 
 /** One dock run, kept after it ends. It never names the device. */
-export interface SessionRecord extends Omit<SessionPreset, 'stream'> {
+export interface SessionRecord extends Pick<SessionPreset, 'preset' | 'presetLabel'> {
   sessionId: string;
   startedAt: string;
   /** Null when ThorDDD stopped before the session did. */

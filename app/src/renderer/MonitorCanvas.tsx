@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   monitorNearest,
   monitorSide,
@@ -45,7 +45,7 @@ export function MonitorCanvas({
 }: {
   monitors: readonly WindowsMonitorInfo[];
   assignment: MonitorAssignment;
-  onMove: (role: ScreenRole, target: WindowsMonitorInfo) => void;
+  onMove?: (role: ScreenRole, target: WindowsMonitorInfo) => void;
 }) {
   const stage = useRef<HTMLDivElement>(null);
   const [drag, setDrag] = useState<{
@@ -64,6 +64,7 @@ export function MonitorCanvas({
 
   // A session can hold a monitor that Windows no longer reports.
   const { topMonitor, bottomMonitor } = assignment;
+  useLayoutEffect(() => setDrag(null), [topMonitor.id, bottomMonitor.id, assignment.fullscreen]);
   const shown = new Map([topMonitor, bottomMonitor, ...monitors].map((m) => [m.id, m]));
   const bounds = [...shown.values()].map((m) => m.physicalBounds);
   const left = Math.min(...bounds.map((b) => b.x));
@@ -93,6 +94,7 @@ export function MonitorCanvas({
   };
 
   const current: Pair = { top: topMonitor, bottom: bottomMonitor };
+  const disconnected = (monitor: WindowsMonitorInfo) => !monitors.some((m) => m.id === monitor.id);
   const over = drag && monitorNearest(monitors, drag.point);
   const move = over && moveScreen(assignment, drag.role, over);
   const next: Pair = move
@@ -142,13 +144,17 @@ export function MonitorCanvas({
     };
     return {
       role: 'slider',
-      tabIndex: 0,
+      tabIndex: onMove ? 0 : -1,
+      'aria-disabled': !onMove,
       'aria-label': label,
       'aria-valuemin': 1,
       'aria-valuemax': shown.size,
       'aria-valuenow': number,
-      'aria-valuetext': `Monitor ${number}, ${side}, ${size}, ${dpi}`,
+      'aria-valuetext': disconnected(current[role])
+        ? `Monitor ${number}, disconnected`
+        : `Monitor ${number}, ${side}, ${size}, ${dpi}`,
       onKeyDown: (event: React.KeyboardEvent) => {
+        if (!onMove) return;
         if (event.key === 'Escape') setDrag(null);
         const direction = ARROWS[event.key];
         if (!direction) return;
@@ -158,7 +164,7 @@ export function MonitorCanvas({
         if (target) onMove(role, target);
       },
       onPointerDown: (event: React.PointerEvent) => {
-        if (drag || event.button !== 0) return;
+        if (!onMove || drag || event.button !== 0) return;
         event.currentTarget.setPointerCapture(event.pointerId);
         follow(event, role, { x: event.clientX, y: event.clientY });
       },
@@ -166,7 +172,7 @@ export function MonitorCanvas({
         if (drag?.pointerId === event.pointerId) follow(event, role, drag.from);
       },
       onPointerUp: (event: React.PointerEvent) => {
-        if (drag?.pointerId !== event.pointerId) return;
+        if (!onMove || drag?.pointerId !== event.pointerId) return;
         const target = monitorNearest(monitors, desktopPoint(event));
         if (target.id !== current[role].id) onMove(role, target);
         setDrag(null);
@@ -211,7 +217,7 @@ export function MonitorCanvas({
                 {...(monitors.length > 1 && controls(role, label))}
               >
                 <b>{small ? number : `${number} · ${label}`}</b>
-                <code>{small ? name : size}</code>
+                <code>{disconnected(next[role]) ? 'Disconnected' : small ? name : size}</code>
               </div>
             );
           })}
@@ -224,7 +230,7 @@ export function MonitorCanvas({
           return (
             <div key={role}>
               <dt>{`${name} · Monitor ${number} · ${side}`}</dt>
-              <dd>{`${size} at ${x}, ${y} · ${dpi}`}</dd>
+              <dd>{disconnected(next[role]) ? 'Disconnected' : `${size} at ${x}, ${y} · ${dpi}`}</dd>
             </div>
           );
         })}

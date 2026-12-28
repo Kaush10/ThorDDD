@@ -1,11 +1,12 @@
 import { isAdbSerial } from './adb-client';
-import type { AudioCodec, ScreenRole, ThorSettings, VideoCodec } from './types';
+import type { AudioCodec, MonitorAssignment, ScreenRole, ThorSettings, VideoCodec } from './types';
 
 interface ScrcpyScreenArgsInput {
   role: ScreenRole;
   serial: string;
   displayId: number;
   windowOrigin: { x: number; y: number };
+  windowSize?: { width: number; height: number };
   fullscreen: boolean;
   bitrateMbps: number;
   videoCodec: VideoCodec;
@@ -79,6 +80,8 @@ export function buildScrcpyArgs(input: ScrcpyScreenArgsInput): string[] {
 
   if (input.fullscreen) {
     args.push('--fullscreen');
+  } else if (input.windowSize) {
+    args.push(`--window-width=${input.windowSize.width}`, `--window-height=${input.windowSize.height}`);
   }
 
   args.push(`--video-bit-rate=${Math.max(1, Math.trunc(input.bitrateMbps))}M`);
@@ -99,12 +102,25 @@ export function buildScrcpyArgs(input: ScrcpyScreenArgsInput): string[] {
   return args;
 }
 
-export function buildDualScrcpyArgs(params: {
+type Placement = Pick<MonitorAssignment, 'topWindowOrigin' | 'bottomWindowOrigin'> &
+  ({ fullscreen: true } | Pick<MonitorAssignment, 'fullscreen' | 'topMonitor' | 'bottomMonitor'>);
+
+/** Bound the client area on its actual monitor, leaving room for window borders and the taskbar. */
+function windowSize(layout: Placement, role: ScreenRole) {
+  if (layout.fullscreen) return undefined;
+  const { physicalBounds: b, scaleFactor } = layout[`${role}Monitor`];
+  const origin = layout[`${role}WindowOrigin`];
+  const shared = layout.topMonitor.id === layout.bottomMonitor.id;
+  const right = b.x + (shared && role === 'top' ? b.width / 2 : b.width);
+  return {
+    width: Math.max(1, Math.floor(right - origin.x - 32 * scaleFactor)),
+    height: Math.max(1, Math.floor(b.y + b.height - origin.y - 80 * scaleFactor)),
+  };
+}
+
+export function buildDualScrcpyArgs(params: Placement & {
   serial: string;
   bottomDisplayId: number;
-  topWindowOrigin: { x: number; y: number };
-  bottomWindowOrigin: { x: number; y: number };
-  fullscreen: boolean;
   settings: ThorSettings;
 }): { topArgs: string[]; bottomArgs: string[] } {
   const { stream } = params.settings;
@@ -120,6 +136,7 @@ export function buildDualScrcpyArgs(params: {
       role: 'top',
       displayId: 0,
       windowOrigin: params.topWindowOrigin,
+      windowSize: windowSize(params, 'top'),
       bitrateMbps: stream.topBitrateMbps,
       audioCodec: stream.audioCodec,
       gamepadUhid: stream.gamepadUhid,
@@ -130,6 +147,7 @@ export function buildDualScrcpyArgs(params: {
       role: 'bottom',
       displayId: params.bottomDisplayId,
       windowOrigin: params.bottomWindowOrigin,
+      windowSize: windowSize(params, 'bottom'),
       bitrateMbps: stream.bottomBitrateMbps,
       audioCodec: 'none',
       gamepadUhid: false,

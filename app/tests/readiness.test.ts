@@ -12,6 +12,7 @@ import {
   type ThorSettings,
 } from '../src/core';
 import { Companion } from '../src/renderer/Companion';
+import { Preferences } from '../src/renderer/Preferences';
 import { companionBoard, fixture, type UI } from '../src/renderer/model';
 import { Diagnostics } from '../src/renderer/Screens';
 
@@ -239,6 +240,20 @@ describe('readiness of the monitor layout', () => {
 });
 
 describe('the checklist on screen', () => {
+  it('describes automatic recovery without promising a fixed display ID', () => {
+    const { ui } = setup();
+    const ready = ui();
+    const diagnostics = renderToStaticMarkup(createElement(Diagnostics, { ui: ready }));
+    expect(diagnostics).not.toContain('Resets Display 4');
+    const active = fixture('active', 'light', createDefaultSettings());
+    if (active.snapshot.state !== 'ActiveSession') throw Error('Expected a session');
+    active.snapshot.session.bottomDisplayId = 7;
+    const displays = ui({ ...active, board: 'settings' });
+    const markup = renderToStaticMarkup(createElement(Preferences, { ui: displays }));
+    expect(markup).toContain('Auto (7)');
+    expect(markup).not.toContain('Auto (4)');
+  });
+
   const render = (board: typeof Companion | typeof Diagnostics, ui: UI) =>
     renderToStaticMarkup(createElement(board, { ui }));
 

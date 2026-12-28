@@ -1,4 +1,5 @@
 import { currentAssignment } from './monitor-layout';
+import { sessionPreset } from './state-machine';
 import type { EngineSnapshot, ThorSettings, ToolHealthReport, WindowsMonitorInfo } from './types';
 
 /**
@@ -109,6 +110,9 @@ export function checkDevice(snapshot: EngineSnapshot): ReadinessCheck {
       );
     case 'Connecting': {
       const { device, pendingRecovery } = snapshot;
+      if (pendingRecovery?.scrcpyPids.top || pendingRecovery?.scrcpyPids.bottom) {
+        return blocked('Cleanup pending', 'Close the remaining scrcpy windows and retry cleanup.');
+      }
       if (pendingRecovery?.pendingAndroidRestore) {
         return blocked(
           'Cleanup pending',
@@ -135,7 +139,8 @@ export function checkDevice(snapshot: EngineSnapshot): ReadinessCheck {
 
 function checkMonitors(input: Parameters<typeof checkReadiness>[0]): ReadinessCheck {
   const { snapshot, monitors, settings } = input;
-  const { display } = settings;
+  const launch = sessionPreset(snapshot);
+  const { display } = launch ?? settings;
   const label = 'Monitor layout';
   const note = (status: string, detail: string) =>
     ({ label, level: 'note', status, detail }) as const;
@@ -144,7 +149,7 @@ function checkMonitors(input: Parameters<typeof checkReadiness>[0]): ReadinessCh
   }
 
   const { topMonitor, bottomMonitor, fullscreen } = currentAssignment(input);
-  const inSession = snapshot.state === 'ActiveSession';
+  const inSession = !!launch?.monitorAssignment;
   const number = (id: string | null) => monitors.findIndex((m) => m.id === id) + 1;
   const pair = `Top ${number(topMonitor.id)} · Bottom ${number(bottomMonitor.id)}`;
   if (inSession && !(number(topMonitor.id) && number(bottomMonitor.id))) {

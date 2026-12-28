@@ -241,7 +241,8 @@ async function smoke() {
     assert.equal(await run(`${group}.querySelectorAll('input:disabled').length`), 2);
     assert.equal(await run(`${group}.querySelector('label:has(:checked)').title`), second);
   };
-  const finishDock = holdNext('dumpsys');
+  // Cancel after the first mutation so cleanup has a display to restore.
+  const finishDock = holdNext('dismiss-keyguard');
   holdSwitch();
   await run(`${group}.querySelector('input:not(:checked)').click()`);
   await waitFor(`${start}.disabled`);
@@ -414,9 +415,21 @@ async function smoke() {
     assert.equal(await run(spots), home, String(cancel));
     release();
     if (engine.getSnapshot().state === 'ActiveSession') await engine.stopSession();
-    await waitFor("document.querySelector('.prefs section:not([inert])')");
+    await waitFor("document.querySelector('.prefs fieldset:not(:disabled)')");
     assert.equal(engine.getSettings().display.topMonitorId, '1');
   }
+  // A device preset can swap the pair under a held pointer.
+  await preview();
+  await engine.updateSettings({ display: { topMonitorId: '2', bottomMonitorId: '1' } });
+  await waitFor(`${top}.getAttribute('aria-valuenow')==='2'`);
+  await afterPaint();
+  assert.equal(await run("document.querySelector('.monitor.held')===null"), true);
+  page.sendInputEvent({ type: 'mouseUp', button: 'left', clickCount: 1, ...from });
+  await afterPaint();
+  assert.equal(engine.getSettings().display.topMonitorId, '2');
+  await engine.updateSettings({ display: { topMonitorId: '1', bottomMonitorId: '2' } });
+  await waitFor(`${spots}==='${home}'`);
+
   // The release can arrive at a different point from the last move.
   await preview();
   page.sendInputEvent({ type: 'mouseUp', button: 'left', clickCount: 1, ...from });
@@ -474,29 +487,57 @@ async function smoke() {
   const screensOff = '[role=switch][aria-label="Turn off handheld screens"]';
   const isOff = `document.querySelector('${screensOff}').getAttribute('aria-checked')`;
   const fits = () =>
-    run(`[...document.querySelectorAll('.prefs section > *')].at(-1).getBoundingClientRect().bottom<=innerHeight-24`);
+    run(`[...document.querySelectorAll('.prefs fieldset > *')].at(-1).getBoundingClientRect().bottom<=innerHeight-24`);
   assert.equal(await run(picked), 'Auto');
   assert.equal(await fits(), true, 'Displays should fit without scrolling');
+  const save = fs.writeFileAtomic;
+  const rejectSave = async () => { throw Error('STORAGE_FAILED'); };
+  const notice = "document.querySelector('.prefs nav [role=status]').textContent";
+  fs.writeFileAtomic = rejectSave;
   await clickAt(windowMode(3));
+  await waitFor(`${notice}.includes('Could not save')`);
+  assert.equal(await run(picked), 'Auto');
+  fs.writeFileAtomic = save;
+  await run(`document.querySelector('${windowMode(3)}').focus()`);
+  pressKey('Space');
   await waitFor(`${picked}==='Windowed'`);
+  await waitFor(`!${notice}.includes('Could not save')`);
   assert.equal(engine.getSettings().display.windowMode, 'windowed');
   await click('Video & Audio');
   await board('settings-video');
   assert.equal(await run(isOff), 'false');
   assert.equal(await fits(), true, 'Video & Audio should fit without scrolling');
+  fs.writeFileAtomic = rejectSave;
   await clickAt(screensOff);
+  await waitFor(`${notice}.includes('Could not save')`);
+  assert.equal(await run(isOff), 'false');
+  fs.writeFileAtomic = save;
+  await run(`document.querySelector('${screensOff}').focus()`);
+  pressKey('Space');
   await waitFor(`${isOff}==='true'`);
+  await waitFor(`!${notice}.includes('Could not save')`);
   assert.equal(engine.getSettings().stream.turnScreenOff, true);
   const chosen = engine.getSettings();
   const bothLocked = async (state: string) => {
     assert.equal(engine.getSnapshot().state, state);
-    await waitFor("document.querySelector('.prefs section[inert]')");
+    await waitFor(`document.querySelector('${screensOff}').matches(':disabled')`);
+    await assert.rejects(run('window.thorddd.updateSettings({stream:{turnScreenOff:false}})'), /locked during a session/);
+    await assert.rejects(run('window.thorddd.updateSettings({display:{windowMode:"auto"}})'), /locked during a session/);
     await clickAt(screensOff);
     await click('Displays');
     await board('settings');
+    assert.equal(await run(`document.querySelectorAll('[aria-label="Window mode"] button:disabled').length`), 3);
     await clickAt(windowMode(2));
     await afterPaint();
     assert.equal(await run(picked), 'Windowed', state);
+    if (state === 'ActiveSession') {
+      const bottomReadout = "document.querySelector('.readout div:last-child dd').textContent";
+      page.send('thor:onDisplaysChanged', monitors.slice(0, 1));
+      await waitFor(`${bottomReadout}==='Disconnected'`);
+      assert.equal(await run(picked), 'Windowed');
+      page.send('thor:onDisplaysChanged', monitors);
+      await waitFor(`${bottomReadout}==='1920 × 1080 at 0, 1440 · 96 dpi'`);
+    }
     await click('Video & Audio');
     await board('settings-video');
     assert.equal(await run(isOff), 'true', state);
@@ -527,7 +568,7 @@ async function smoke() {
   await bothLocked('CleaningUp');
   finishModeRestore();
   await modeStopping;
-  await waitFor("document.querySelector('.prefs section:not([inert])')");
+  await waitFor("document.querySelector('.prefs fieldset:not(:disabled)')");
   await clickAt(screensOff);
   await waitFor(`${isOff}==='false'`);
   await click('Displays');

@@ -423,6 +423,24 @@ it('offers the device choice only while two or more authorized devices are conne
   }
 });
 
+it('blocks Start even from a stale tray menu until stream cleanup is confirmed', async () => {
+  const { engine, runner, header, menu, dispose } = await trayOnReadyEngine();
+  const start = () => menu().find((item) => item.label === 'Start Dual-Screen')!;
+  try {
+    const stale = start();
+    await engine.startDock();
+    runner.spawned[0]!.ignoreSigterm = true;
+    runner.onExec((c) => c.basename === 'tasklist', () => ({ exitCode: 1 }));
+    await engine.emergencyRestore();
+    expect(header()).toContain('Cleanup pending');
+    expect(start().enabled).toBe(false);
+    stale.click!();
+    expect(engine.getSnapshot().state).toBe('Connecting');
+  } finally {
+    dispose();
+  }
+});
+
 it('ignores Start from a menu opened for another handheld with the same name', async () => {
   const { engine, usb, dispose, menu } = await trayOnReadyEngine([A]);
   const start = () => menu().find((item) => item.label === 'Start Dual-Screen')!;
