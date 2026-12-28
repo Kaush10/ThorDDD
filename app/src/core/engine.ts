@@ -12,6 +12,7 @@ import { NodeFileSystemPort, SleepAbortedError, SystemClock } from './ports';
 import {
   currentPreset,
   deleteProfile,
+  duplicatePreset,
   devicePreset,
   renameProfile,
   saveProfile,
@@ -1508,6 +1509,15 @@ export class ThorEngine {
     return this.changeSettings((current) =>
       this.settingsStore.save(saveProfile(current, name, `profile:${crypto.randomUUID()}`)),
     );
+  }
+
+  async duplicatePreset(id: PresetId): Promise<ThorSettings> {
+    return this.changeSettings((current) => {
+      if (locksSettings(this.snapshot.state)) throw Error('Settings are locked during a session');
+      return this.settingsStore.save(
+        duplicatePreset(current, id, `profile:${crypto.randomUUID()}`),
+      );
+    });
   }
 
   async renameProfile(id: ProfileId, name: string): Promise<ThorSettings> {

@@ -1,5 +1,11 @@
 import { useRef, useState } from 'react';
-import { monitorNearest, monitorToward, moveScreen, type Direction } from '../core/monitor-layout';
+import {
+  monitorNearest,
+  monitorSide,
+  monitorToward,
+  moveScreen,
+  type Direction,
+} from '../core/monitor-layout';
 import type { MonitorAssignment, ScreenRole, WindowsMonitorInfo } from '../core/types';
 import { resolution, resolveMonitorNumber } from './model';
 
@@ -16,12 +22,21 @@ const SCREENS = [
   { role: 'top', name: 'Top', scene: 'peaks' },
   { role: 'bottom', name: 'Bottom', scene: 'valley' },
 ] as const;
+const SIDES: Record<Direction, string> = {
+  left: 'Left of primary',
+  right: 'Right of primary',
+  up: 'Above primary',
+  down: 'Below primary',
+};
+/** What Windows calls 100% scale. */
+const BASE_DPI = 96;
 const describe = (monitor: WindowsMonitorInfo) => `${monitor.label}, ${resolution(monitor)}`;
 
 /**
  * Every Windows monitor at its real position and scale, with the Thor's two screens on top. A screen
  * moves by drag or arrow keys and always lands on a monitor. The assignment is the only record of
- * where they are, so a move that is not saved puts the screen back.
+ * where they are, so a move that is not saved puts the screen back. The readout below follows a drag
+ * to where the screens would land.
  */
 export function MonitorCanvas({
   monitors,
@@ -80,6 +95,24 @@ export function MonitorCanvas({
       }
     : current;
 
+  const primary = monitors.find((m) => m.isPrimary) ?? topMonitor;
+  /** A screen's monitor, the side it is on, its size and its Windows density. */
+  const spot = (role: ScreenRole, pair: Pair) => {
+    const monitor = pair[role];
+    const shared = pair.top.id === pair.bottom.id;
+    const half = role === 'top' ? 'Left half' : 'Right half';
+    return {
+      number: resolveMonitorNumber(monitors, monitor, role === 'top' || shared ? 0 : 1),
+      side: shared
+        ? half
+        : monitor.id === primary.id
+          ? 'Primary'
+          : SIDES[monitorSide(primary, monitor)],
+      size: resolution(monitor),
+      dpi: `${Math.round(monitor.scaleFactor * BASE_DPI)} dpi`,
+    };
+  };
+
   const follow = (event: React.PointerEvent, role: ScreenRole, from = drag?.from) => {
     const origin = stage.current?.getBoundingClientRect();
     if (!origin || !from) return;
@@ -94,74 +127,91 @@ export function MonitorCanvas({
       },
     });
   };
-  const controls = (role: ScreenRole, label: string) => ({
-    role: 'slider',
-    tabIndex: 0,
-    'aria-label': label,
-    'aria-valuemin': 1,
-    'aria-valuemax': monitors.length,
-    'aria-valuenow': resolveMonitorNumber(monitors, current[role], 0),
-    'aria-valuetext': `Monitor ${resolveMonitorNumber(monitors, current[role], 0)}, ${resolution(current[role])}`,
-    onKeyDown: (event: React.KeyboardEvent) => {
-      if (event.key === 'Escape') setDrag(null);
-      const direction = ARROWS[event.key];
-      if (!direction) return;
-      event.preventDefault();
-      const target = monitorToward(monitors, current[role], direction);
-      if (target) onMove(role, target);
-    },
-    onPointerDown: (event: React.PointerEvent) => {
-      if (event.button !== 0) return;
-      event.currentTarget.setPointerCapture(event.pointerId);
-      follow(event, role, { x: event.clientX, y: event.clientY });
-    },
-    onPointerMove: (event: React.PointerEvent) => follow(event, role),
-    onPointerUp: () => {
-      if (over && over.id !== current[role].id) onMove(role, over);
-      setDrag(null);
-    },
-    onLostPointerCapture: () => setDrag(null),
-  });
+  const controls = (role: ScreenRole, label: string) => {
+    const { number, side, size, dpi } = spot(role, current);
+    return {
+      role: 'slider',
+      tabIndex: 0,
+      'aria-label': label,
+      'aria-valuemin': 1,
+      'aria-valuemax': monitors.length,
+      'aria-valuenow': number,
+      'aria-valuetext': `Monitor ${number}, ${side}, ${size}, ${dpi}`,
+      onKeyDown: (event: React.KeyboardEvent) => {
+        if (event.key === 'Escape') setDrag(null);
+        const direction = ARROWS[event.key];
+        if (!direction) return;
+        event.preventDefault();
+        const target = monitorToward(monitors, current[role], direction);
+        if (target) onMove(role, target);
+      },
+      onPointerDown: (event: React.PointerEvent) => {
+        if (event.button !== 0) return;
+        event.currentTarget.setPointerCapture(event.pointerId);
+        follow(event, role, { x: event.clientX, y: event.clientY });
+      },
+      onPointerMove: (event: React.PointerEvent) => follow(event, role),
+      onPointerUp: () => {
+        if (over && over.id !== current[role].id) onMove(role, over);
+        setDrag(null);
+      },
+      onLostPointerCapture: () => setDrag(null),
+    };
+  };
 
   return (
-    <div className="center stack">
-      <div ref={stage} className="stage" style={{ width: width * scale, height: height * scale }}>
-        {[...shown.values()].map((monitor) => {
-          const box = frame(monitor);
-          const free = monitor.id !== next.top.id && monitor.id !== next.bottom.id;
-          return (
-            <div
-              key={monitor.id}
-              className={`column center slot ${over?.id === monitor.id ? 'over' : ''}`}
-              style={box}
-              title={describe(monitor)}
-              aria-hidden="true"
-            >
-              {free && <b>{resolveMonitorNumber(monitors, monitor, 0)}</b>}
-              {free && box.width >= 80 && <code>{resolution(monitor)}</code>}
-            </div>
-          );
-        })}
-        {SCREENS.map(({ role, name, scene }) => {
-          const label = `${name} screen`;
-          const held = drag?.role === role;
-          const box = place(role, held ? current : next);
-          const small = box.width < 130 || box.height < 58;
-          const number = resolveMonitorNumber(monitors, next[role], role === 'top' ? 0 : 1);
-          return (
-            <div
-              key={role}
-              className={`column monitor ${scene} ${small ? 'small' : ''} ${held ? 'held' : ''}`}
-              style={{ ...box, ...(held && { translate: `${drag.by.x}px ${drag.by.y}px` }) }}
-              title={describe(next[role])}
-              {...(monitors.length > 1 && controls(role, label))}
-            >
-              <b>{small ? number : `${number} · ${label}`}</b>
-              <code>{small ? name : resolution(next[role])}</code>
-            </div>
-          );
-        })}
+    <>
+      <div className="center stack">
+        <div ref={stage} className="stage" style={{ width: width * scale, height: height * scale }}>
+          {[...shown.values()].map((monitor) => {
+            const box = frame(monitor);
+            const free = monitor.id !== next.top.id && monitor.id !== next.bottom.id;
+            return (
+              <div
+                key={monitor.id}
+                className={`column center slot ${over?.id === monitor.id ? 'over' : ''}`}
+                style={box}
+                title={describe(monitor)}
+                aria-hidden="true"
+              >
+                {free && <b>{resolveMonitorNumber(monitors, monitor, 0)}</b>}
+                {free && box.width >= 80 && <code>{resolution(monitor)}</code>}
+              </div>
+            );
+          })}
+          {SCREENS.map(({ role, name, scene }) => {
+            const label = `${name} screen`;
+            const held = drag?.role === role;
+            const box = place(role, held ? current : next);
+            const small = box.width < 130 || box.height < 58;
+            const { number, size } = spot(role, next);
+            return (
+              <div
+                key={role}
+                className={`column monitor ${scene} ${small ? 'small' : ''} ${held ? 'held' : ''}`}
+                style={{ ...box, ...(held && { translate: `${drag.by.x}px ${drag.by.y}px` }) }}
+                title={describe(next[role])}
+                {...(monitors.length > 1 && controls(role, label))}
+              >
+                <b>{small ? number : `${number} · ${label}`}</b>
+                <code>{small ? name : size}</code>
+              </div>
+            );
+          })}
+        </div>
       </div>
-    </div>
+      <dl className="readout">
+        {SCREENS.map(({ role, name }) => {
+          const { number, side, size, dpi } = spot(role, next);
+          const { x, y } = next[role].physicalBounds;
+          return (
+            <div key={role}>
+              <dt>{`${name} · Monitor ${number} · ${side}`}</dt>
+              <dd>{`${size} at ${x}, ${y} · ${dpi}`}</dd>
+            </div>
+          );
+        })}
+      </dl>
+    </>
   );
 }

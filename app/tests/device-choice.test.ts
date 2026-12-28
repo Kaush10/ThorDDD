@@ -2,6 +2,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import {
+  applyPresetToSettings,
   createDefaultSettings,
   FakeClock,
   FakeCommandRunner,
@@ -57,11 +58,28 @@ function companion(snapshot: EngineSnapshot, settings = createDefaultSettings())
     go: vi.fn(),
     update: vi.fn(),
     preset: vi.fn(),
-    profile: { save: vi.fn(), rename: vi.fn(), remove: vi.fn() },
+    profile: { save: vi.fn(), duplicate: vi.fn(), rename: vi.fn(), remove: vi.fn() },
     device: vi.fn(),
   };
   return renderToStaticMarkup(createElement(Companion, { ui }));
 }
+
+describe('the preset summary', () => {
+  it('reads the same with one device, with several, and during the session', () => {
+    const summary = (board: 'ready' | 'multi-device' | 'active') => {
+      const { snapshot, settings } = fixture(board, 'light', createDefaultSettings());
+      const markup = companion(snapshot, applyPresetToSettings(settings, 'profile:night-racing'));
+      expect(markup).toContain('Opus audio');
+      expect(markup).toContain('Night racing');
+      return /<div class="targets">.*?<div class="column actions">/.exec(markup)?.[0];
+    };
+    const ready = summary('ready');
+    expect(ready).toContain('120 Hz · 80 Mbps · H.265');
+    expect(ready).toContain('120 Hz · 24 Mbps · H.265');
+    expect(summary('multi-device')).toBe(ready);
+    expect(summary('active')).toBe(ready);
+  });
+});
 
 describe('choosing between connected devices', () => {
   it('offers an authorized fallback without auto-starting it or forgetting the pick', async () => {

@@ -384,6 +384,7 @@ export type UI = AppBootstrapPayload & {
   preset: (name: string) => void;
   profile: {
     save: (name: string) => void;
+    duplicate: (id: PresetId) => void;
     rename: (id: ProfileId, name: string) => void;
     remove: (id: ProfileId) => void;
   };

@@ -224,6 +224,9 @@ export function commands(
     async saveProfile(name) {
       return engine.saveProfile(profileName(name));
     },
+    async duplicatePreset(id) {
+      return engine.duplicatePreset(id);
+    },
     async renameProfile(id, name) {
       return engine.renameProfile(profileId(id), profileName(name));
     },

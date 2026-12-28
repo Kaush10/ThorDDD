@@ -31,6 +31,7 @@ export function createBridge(ipc: Pick<IpcRenderer, 'invoke' | 'on' | 'removeLis
     updateSettings: command('updateSettings'),
     applyPreset: command('applyPreset'),
     saveProfile: command('saveProfile'),
+    duplicatePreset: command('duplicatePreset'),
     renameProfile: command('renameProfile'),
     deleteProfile: command('deleteProfile'),
     updateDevice: command('updateDevice'),

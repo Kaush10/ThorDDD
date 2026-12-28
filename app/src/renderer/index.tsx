@@ -4,6 +4,7 @@ import type { AppBootstrapPayload, ThorSettings } from '../core/types';
 import {
   applyPresetToSettings,
   deleteProfile,
+  duplicatePreset,
   inferMatchingPreset,
   renameProfile,
   saveProfile,
@@ -143,6 +144,11 @@ function App({ initial }: { initial: AppBootstrapPayload }) {
         change(
           (s) => saveProfile(s, name, `profile:${crypto.randomUUID()}`),
           () => window.thorddd?.saveProfile(name),
+        ),
+      duplicate: (id) =>
+        change(
+          (s) => duplicatePreset(s, id, `profile:${crypto.randomUUID()}`),
+          () => window.thorddd?.duplicatePreset(id),
         ),
       rename: (id, name) =>
         change(

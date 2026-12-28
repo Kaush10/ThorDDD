@@ -631,6 +631,8 @@ export function TextField({
         placeholder={placeholder}
         maxLength={maxLength}
         autoFocus={autoFocus}
+        // A field that opens for an edit is ready to be typed over.
+        onFocus={autoFocus ? (e) => e.target.select() : undefined}
         spellCheck={false}
         value={value}
         onChange={(e) => onChange(e.target.value)}

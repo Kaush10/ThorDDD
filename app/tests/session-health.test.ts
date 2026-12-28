@@ -61,7 +61,7 @@ function sessionUi(board: 'active' | 'settings-video'): UI {
     go: vi.fn(),
     update: vi.fn(),
     preset: vi.fn(),
-    profile: { save: vi.fn(), rename: vi.fn(), remove: vi.fn() },
+    profile: { save: vi.fn(), duplicate: vi.fn(), rename: vi.fn(), remove: vi.fn() },
     device: vi.fn(),
   };
 }

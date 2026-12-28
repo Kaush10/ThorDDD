@@ -119,6 +119,64 @@ describe('named profiles through the renderer commands', () => {
     expect(preset).toBe(before.id);
   });
 
+  it('duplicates a built-in preset with the current arrangement, and leaves the setup alone', async () => {
+    const fs = new InMemoryFileSystem();
+    const { api, engine } = await openApp(fs);
+    await api.updateSettings({
+      display: { mappingMode: 'manual', topMonitorId: '2', bottomMonitorId: '1' },
+    });
+    const before = engine.getSettings();
+    const { profiles, ...rest } = await api.duplicatePreset('balanced');
+    expect({ profiles: [], ...rest }).toEqual(before);
+    expect(profiles).toEqual([
+      {
+        id: expect.stringMatching(/^profile:/),
+        name: 'Balanced copy',
+        stream: {
+          topBitrateMbps: 48,
+          bottomBitrateMbps: 24,
+          videoCodec: 'h264',
+          operatingRateFps: 60,
+          audioCodec: 'opus',
+          gamepadUhid: true,
+        },
+        arrangement: expect.objectContaining({ topMonitorId: '2', bottomMonitorId: '1' }),
+      },
+    ]);
+    // The copy is a profile like any other, after a restart too.
+    const again = await openApp(fs);
+    const copy = profiles[0]!.id;
+    expect(await again.api.applyPreset(copy)).toMatchObject({
+      preset: copy,
+      stream: { topBitrateMbps: 48 },
+    });
+    expect((await again.api.renameProfile(copy, 'Rally')).profiles[0]?.name).toBe('Rally');
+  });
+
+  it('duplicates a profile with its own arrangement, under a free name that fits', async () => {
+    const { api } = await openApp(new InMemoryFileSystem());
+    await api.updateSettings({ display: { mappingMode: 'manual', topMonitorId: '2' } });
+    const couch = (await api.saveProfile('Couch')).profiles[0]!;
+    await api.updateSettings({ display: { mappingMode: 'auto' } });
+    const first = (await api.duplicatePreset(couch.id)).profiles[1]!;
+    expect(first).toEqual({ ...couch, id: first.id, name: 'Couch copy' });
+    expect(first.id).not.toBe(couch.id);
+    await api.duplicatePreset(couch.id);
+    const { profiles } = await api.duplicatePreset(first.id);
+    expect(profiles.map((p) => p.name)).toEqual([
+      'Couch',
+      'Couch copy',
+      'Couch copy 2',
+      'Couch copy 3',
+    ]);
+
+    const long = (await api.saveProfile('x'.repeat(32))).preset;
+    expect((await api.duplicatePreset(long)).profiles.at(-1)?.name).toBe('x'.repeat(27) + ' copy');
+    // The cut would land inside the emoji.
+    const emoji = (await api.saveProfile('y'.repeat(26) + '🎮 pad')).preset;
+    expect((await api.duplicatePreset(emoji)).profiles.at(-1)?.name).toBe('y'.repeat(26) + ' copy');
+  });
+
   it('names the active preset by what the settings are after an edit', async () => {
     const { api } = await openApp(new InMemoryFileSystem());
     await api.updateSettings({ stream: { topBitrateMbps: 70 } });
@@ -152,6 +210,8 @@ describe('named profiles through the renderer commands', () => {
     for (const id of ['balanced', 'profile:', 'profile:../x', null, {}])
       await expect(api.deleteProfile(id as never)).rejects.toThrow('Unknown profile');
     expect(() => api.applyPreset('profile:gone')).toThrow('Unknown preset');
+    for (const id of ['profile:gone', 'Balanced', null, {}])
+      await expect(api.duplicatePreset(id as never)).rejects.toThrow('Unknown preset');
     expect(engine.getSettings()).toBe(before);
 
     // Deleting twice is harmless, and changing only the case of a name is a rename.

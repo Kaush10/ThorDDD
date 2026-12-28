@@ -315,6 +315,24 @@ export function moveScreen(
 
 export type Direction = 'left' | 'right' | 'up' | 'down';
 
+/** How far another monitor's center lies past each edge of this one. Negative means it is not past. */
+function pastEdges(from: WindowsMonitorInfo, to: WindowsMonitorInfo): Record<Direction, number> {
+  const { x, y, width, height } = from.physicalBounds;
+  const center = centerOf(to.physicalBounds);
+  return {
+    left: x - center.x,
+    right: center.x - (x + width),
+    up: y - center.y,
+    down: center.y - (y + height),
+  };
+}
+
+/** The side of one monitor that another is on. A diagonal neighbor is on the side it is further past. */
+export function monitorSide(from: WindowsMonitorInfo, to: WindowsMonitorInfo): Direction {
+  const past = pastEdges(from, to);
+  return (['left', 'right', 'up', 'down'] as const).reduce((a, b) => (past[b] > past[a] ? b : a));
+}
+
 /**
  * The closest monitor in one direction. A neighbor counts once its center is past this monitor's
  * edge, so rounded edges that overlap by a pixel and stacks of unequal width still read correctly.
@@ -324,16 +342,9 @@ export function monitorToward(
   from: WindowsMonitorInfo,
   direction: Direction,
 ): WindowsMonitorInfo | undefined {
-  const { x, y, width, height } = from.physicalBounds;
-  const isPast = {
-    left: (center: Point) => center.x < x,
-    right: (center: Point) => center.x > x + width,
-    up: (center: Point) => center.y < y,
-    down: (center: Point) => center.y > y + height,
-  }[direction];
   const start = centerOf(from.physicalBounds);
   return closest(
-    monitors.filter((m) => isPast(centerOf(m.physicalBounds))),
+    monitors.filter((m) => pastEdges(from, m)[direction] > 0),
     (m) => distance(centerOf(m.physicalBounds), start),
   );
 }

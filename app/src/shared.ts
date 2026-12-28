@@ -52,6 +52,8 @@ export type Commands = {
   applyPreset: (preset: PresetId) => Promise<ThorSettings>;
   /** Saves the current quality and arrangement. An existing profile with this name is replaced. */
   saveProfile: (name: string) => Promise<ThorSettings>;
+  /** Adds a profile with this preset's values. The setup in use stays as it is. */
+  duplicatePreset: (preset: PresetId) => Promise<ThorSettings>;
   renameProfile: (id: ProfileId, name: string) => Promise<ThorSettings>;
   deleteProfile: (id: ProfileId) => Promise<ThorSettings>;
   /** Null clears a choice. A field left out keeps what is saved. */
