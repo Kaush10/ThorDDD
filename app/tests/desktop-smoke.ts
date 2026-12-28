@@ -448,6 +448,7 @@ async function smoke() {
   };
   const assertLocked = async (heading: string) => {
     await waitFor(`document.querySelector('h1')?.textContent==='${heading}'`);
+    assert.equal(await run("document.querySelectorAll('.targets button').length"), 0);
     await ignoresChords(await run("document.querySelector('[data-board]').dataset.board"));
     await run(`${group}.querySelector('input:not(:checked)').click()`);
     await run(`window.thorddd.selectDevice('${first}')`);
@@ -1234,10 +1235,35 @@ async function smoke() {
   await waitFor(`${bitrate}.value==='150'`);
   assert.equal(engine.getSettings().stream.topBitrateMbps, 150);
 
-  // One more session, so the log is longer than its panel.
+  // A target opens Displays from the pointer or the keyboard, whichever pane was open last.
+  const rows = () =>
+    run(`(() => {const {top}=document.querySelector('.targets').getBoundingClientRect();
+      return [...document.querySelectorAll('.target > *')].map(e=>{const r=e.getBoundingClientRect();return [r.x,r.y-top,r.width,r.height]})})()`);
   await click('Companion');
+  await board('ready');
+  const unlocked = await rows();
+  for (const [row, key] of [[1], [2, 'Enter'], [1, 'Space']] as const) {
+    await click('Preferences');
+    await click('Video & Audio');
+    await board('settings-video');
+    await click('Companion');
+    await board('ready');
+    if (key) {
+      await run(`document.querySelector('.target:nth-child(${row})').focus()`);
+      press(key);
+    } else await clickAt(`.target:nth-child(${row})`);
+    await board('settings');
+    await click('Companion');
+    await board('ready');
+  }
+  // One more session, so the log is longer than its panel. The targets keep their place, and only read.
   await click('Start Dual-Screen');
   await board('active');
+  assert.deepEqual(await rows(), unlocked);
+  await clickAt('.target:nth-child(1)');
+  await afterPaint();
+  await board('active');
+  assert.equal(await run("document.querySelectorAll('.targets button').length"), 0);
   await click('End Session');
   await board('ready');
   await click('Diagnostics');
@@ -1372,6 +1398,73 @@ async function smoke() {
   assert.deepEqual((await sessions()).map((row: string[]) => row[1]), ['Clean exit']);
   assert.equal(await run(`document.activeElement===${clearer}`), false);
 
+  // The section keys and the title bar bring the session log back as it was left.
+  const search = "document.querySelector('[aria-label=\"Filter session log\"]')";
+  const count = "document.querySelector('.count').textContent";
+  const logView = () =>
+    run(`[document.querySelector('[aria-label=Show] [aria-pressed=true]').textContent,${search}.value]`);
+  await run(`${search}.focus()`);
+  await page.insertText('lost');
+  chord('1');
+  await afterPaint();
+  await run('document.activeElement.blur()');
+  chord('1');
+  await board('ready');
+  chord('3');
+  await board('diagnostics');
+  assert.deepEqual(await logView(), ['Errors', 'lost']);
+
+  // A count above zero opens the log on just those lines, and View Log on all of them.
+  const strip = () =>
+    run("[...document.querySelectorAll('.health, .health :is(dt, dd)')].map(e=>{const r=e.getBoundingClientRect();return [r.x,r.y,r.width,r.height]})");
+  const counts = "[...document.querySelectorAll('.health dd button')].map(b=>b.textContent).join()";
+  await click('Companion');
+  await click('Start Dual-Screen');
+  await board('active');
+  assert.equal(await run(counts), '');
+  const quiet = await strip();
+  await clickAt('.health div:nth-child(4)');
+  await afterPaint();
+  await board('active');
+  runner.spawned.at(-2)!.emitStderr('WARN: slow frame\n');
+  runner.spawned.at(-1)!.emitStderr('ERROR: bad frame\n');
+  await engine.pollDevicesOnce();
+  await waitFor(`${counts}==='1,1'`);
+  assert.deepEqual(await strip(), quiet);
+  await clickAt('.health div:nth-child(4) dt');
+  await board('diagnostics');
+  assert.deepEqual(await logView(), ['Warnings', '']);
+  assert.ok(await run(`${log}.textContent.includes('slow frame')&&!${log}.textContent.includes('bad frame')`));
+  chord('1');
+  await board('active');
+  await run("document.querySelector('.health div:nth-child(5) button').focus()");
+  press('Enter');
+  await board('diagnostics');
+  assert.deepEqual(await logView(), ['Errors', '']);
+  assert.ok(await run(`${log}.textContent.includes('bad frame')&&!${log}.textContent.includes('slow frame')`));
+  await click('Companion');
+  await click('Diagnostics');
+  await board('diagnostics');
+  assert.deepEqual(await logView(), ['Errors', '']);
+  await click('Companion');
+  await click('View Log');
+  await board('diagnostics');
+  assert.deepEqual(await logView(), ['All', '']);
+
+  await engine.stopSession();
+
+  // After a crash, View Diagnostics shows every line, whatever the log was narrowed to before.
+  await click('Warnings');
+  await click('Companion');
+  await engine.startDock();
+  runner.spawned.at(-1)!.crash(1, 'ERROR: lost');
+  await board('error');
+  await click('View Diagnostics');
+  await board('diagnostics');
+  assert.deepEqual(await logView(), ['All', '']);
+  await engine.dismissError();
+  await waitFor("document.body.innerText.includes('on the lower display')");
+
   // Emergency Restore reports what the Thor answered, not that the button was pressed.
   const outcome = "document.querySelector('.status')?.textContent";
   await click('Restore Thor Display Defaults');
@@ -1414,8 +1507,6 @@ async function smoke() {
   await waitFor(`${log}.textContent.includes('Stress error #1500')`);
 
   // Shortcuts must leave composition, editable controls and open overlays alone.
-  const search = "document.querySelector('[aria-label=\"Filter session log\"]')";
-  const count = "document.querySelector('.count').textContent";
   const jump = "document.querySelector('.jump')";
   const pinned = `${log}.scrollHeight-${log}.scrollTop-${log}.clientHeight<2`;
   const stolen = await run(`(() => {
@@ -1709,7 +1800,7 @@ async function smoke() {
   }
   await engine.shutdown();
   console.log(
-    'Sandboxed Electron smoke & stress gauntlet passed: onboarding, preset, dock, duplicate preset, sidebar keys, screen arrangement, device choice, device nicknames and presets, stop shortcut, settings backup and reset, section keys, last pane, setup back key, session history and its clear, log flood, log search, jump and clear, poll storm, hot-plug churn, hidden demo cycle, teardown, diagnostics. No renderer errors.',
+    'Sandboxed Electron smoke & stress gauntlet passed: onboarding, preset, dock, duplicate preset, sidebar keys, screen arrangement, device choice, device nicknames and presets, stop shortcut, settings backup and reset, section keys, last pane, setup back key, target rows, session health links, session history and its clear, log flood, log search, jump and clear, poll storm, hot-plug churn, hidden demo cycle, teardown, diagnostics. No renderer errors.',
   );
 }
 app.on('window-all-closed', () => {});

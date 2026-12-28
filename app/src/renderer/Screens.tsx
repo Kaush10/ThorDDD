@@ -18,6 +18,7 @@ import type { ActiveSessionContext, LogEntry } from '../core/types';
 import { AppIcon, Button, LogsContext, PrefRow, Segmented, Status, Surface } from './kit';
 import { ThorPlate } from './ThorPlate';
 import {
+  ALL_LOGS,
   canHandleKey,
   confirmationClicks,
   describeSession,
@@ -30,6 +31,7 @@ import {
   opensLogSearch,
   safeCall,
   type LogFilter,
+  type LogView,
   type UI,
 } from './model';
 
@@ -217,15 +219,18 @@ function atBottom(el: HTMLDivElement) {
   return el.scrollHeight - el.scrollTop - el.clientHeight < 18;
 }
 
+type LogViewState = { logView: LogView; setLogView: (view: LogView) => void };
+
 const SessionLog = memo(function SessionLog({
   recentLogs,
   isDemoMode,
-}: Pick<UI, 'recentLogs' | 'isDemoMode'>) {
+  logView,
+  setLogView,
+}: Pick<UI, 'recentLogs' | 'isDemoMode'> & LogViewState) {
   const logStore = useContext(LogsContext);
   const getLogs = () => (logStore ? logStore.get() : recentLogs);
   const logs = useSyncExternalStore(logStore ? logStore.subscribe : NOOP_SUBSCRIBE, getLogs, getLogs);
-  const [filter, setFilter] = useState<LogFilter>('All');
-  const [query, setQuery] = useState('');
+  const { filter, query } = logView;
   const search = useRef<HTMLInputElement>(null);
   // Track the line being read, since eviction moves it to a different index.
   const [anchor, setAnchor] = useState<number | null>(null);
@@ -245,7 +250,7 @@ const SessionLog = memo(function SessionLog({
   const followNewest = () => setAnchor(null);
   const searchFor = (text: string) => {
     followNewest();
-    setQuery(text);
+    setLogView({ filter, query: text });
   };
   // The newest line is the one worth seeing, unless the user has scrolled up to read.
   useLayoutEffect(() => {
@@ -279,7 +284,7 @@ const SessionLog = memo(function SessionLog({
             value={filter}
             onChange={(value) => {
               followNewest();
-              setFilter(value as LogFilter);
+              setLogView({ filter: value as LogFilter, query });
             }}
           />
           <div className="row control text-field search">
@@ -377,7 +382,12 @@ const SessionLog = memo(function SessionLog({
 });
 
 /** A write can outlive a visit to Diagnostics. An unanswered confirmation cannot. */
-export function Diagnostics({ ui, visible = true }: { ui: UI; visible?: boolean }) {
+export function Diagnostics({
+  ui,
+  visible = true,
+  logView = ALL_LOGS,
+  setLogView = () => {},
+}: { ui: UI; visible?: boolean } & Partial<LogViewState>) {
   const [status, setStatus] = useState<HistoryClear['status']>('idle');
   const clear = async () => {
     setStatus('clearing');
@@ -385,7 +395,9 @@ export function Diagnostics({ ui, visible = true }: { ui: UI; visible?: boolean 
     setStatus(ok ? 'idle' : 'failed');
   };
   const history = { status, clear, dismissFailure: () => setStatus('idle') };
-  return visible ? <DiagnosticsPage ui={ui} history={history} /> : null;
+  return visible ? (
+    <DiagnosticsPage ui={ui} history={history} logView={logView} setLogView={setLogView} />
+  ) : null;
 }
 
 type HistoryClear = {
@@ -460,7 +472,12 @@ function ClearSessions({ history, empty }: { history: HistoryClear; empty: boole
   );
 }
 
-function DiagnosticsPage({ ui, history }: { ui: UI; history: HistoryClear }) {
+function DiagnosticsPage({
+  ui,
+  history,
+  logView,
+  setLogView,
+}: { ui: UI; history: HistoryClear } & LogViewState) {
   const { snapshot, isDemoMode, recentSessions } = ui;
   const [reported, setReported] = useState('');
   const reportRequest = useRef(0);
@@ -544,7 +561,12 @@ function DiagnosticsPage({ ui, history }: { ui: UI; history: HistoryClear }) {
         </Surface>
       </section>
       <section className="column groups grow" style={{ minWidth: 0 }}>
-        <SessionLog recentLogs={ui.recentLogs} isDemoMode={isDemoMode} />
+        <SessionLog
+          recentLogs={ui.recentLogs}
+          isDemoMode={isDemoMode}
+          logView={logView}
+          setLogView={setLogView}
+        />
         <div className="row" style={{ marginTop: 12 }}>
           <h2 id="recent-sessions" tabIndex={-1}>Recent sessions</h2>
           <ClearSessions history={history} empty={!recentSessions.length} />
@@ -614,7 +636,7 @@ export function HealthStrip({
   openLog,
 }: {
   session: ActiveSessionContext;
-  openLog: () => void;
+  openLog: (filter: LogFilter) => void;
 }) {
   const { top, bottom, reconnects } = health;
   const warnings = top.warnings + bottom.warnings;
@@ -632,11 +654,23 @@ export function HealthStrip({
         {cells.map(([name, value, meaning, tone]) => (
           <div key={name} title={meaning}>
             <dt>{name}</dt>
-            <dd className={value ? tone : undefined}>{value}</dd>
+            <dd className={value ? tone : undefined}>
+              {value && (name === 'Warnings' || name === 'Errors') ? (
+                <button
+                  className="opens"
+                  aria-label={`${name}: ${value}. View in log`}
+                  onClick={() => openLog(name)}
+                >
+                  {value}
+                </button>
+              ) : (
+                value
+              )}
+            </dd>
           </div>
         ))}
       </dl>
-      <Button label="View Log" variant="link" onClick={openLog} />
+      <Button label="View Log" variant="link" onClick={() => openLog('All')} />
     </div>
   );
 }
