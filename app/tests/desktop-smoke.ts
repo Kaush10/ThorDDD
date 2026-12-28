@@ -719,27 +719,81 @@ async function smoke() {
   await click('All');
   await waitFor(`${log}.textContent.includes('Stress error #1500')`);
 
-  // Reading older lines holds the view still as new ones arrive, until Jump to latest.
+  // Shortcuts must leave composition, editable controls and open overlays alone.
   const search = "document.querySelector('[aria-label=\"Filter session log\"]')";
   const count = "document.querySelector('.count').textContent";
   const jump = "document.querySelector('.jump')";
   const pinned = `${log}.scrollHeight-${log}.scrollTop-${log}.clientHeight<2`;
+  const stolen = await run(`(() => {
+    const stolen = [];
+    const check = (target, key, options = {}) => {
+      const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...options });
+      if (!target.dispatchEvent(event)) stolen.push([target.tagName, key, options]);
+    };
+    for (const tag of ['input', 'textarea', 'select', 'div']) {
+      const field = document.body.appendChild(document.createElement(tag));
+      if (tag === 'div') field.contentEditable = 'true';
+      field.focus();
+      check(field, '/');
+      field.remove();
+    }
+    const dialog = document.body.appendChild(document.createElement('dialog'));
+    dialog.showModal();
+    check(dialog, 'f', { ctrlKey: true });
+    dialog.close();
+    dialog.remove();
+    const overlay = document.body.appendChild(document.createElement('div'));
+    overlay.popover = 'auto';
+    overlay.showPopover();
+    check(overlay, '/');
+    overlay.remove();
+    for (const options of [{ isComposing: true }, { keyCode: 229 }]) {
+      check(document.body, '/', options);
+      check(document.body, 'f', { ...options, ctrlKey: true });
+    }
+    return stolen;
+  })()`);
+  assert.deepEqual(stolen, []);
   const type = (text: string) => {
     for (const keyCode of text)
       for (const event of ['keyDown', 'char', 'keyUp'] as const)
         page.sendInputEvent({ type: event, keyCode });
   };
+  // Keep a matching line on screen while an IPC burst evicts the first 30 matches.
   assert.equal(await run(`${jump}===null`), true);
+  await run(`${search}.focus()`);
+  await page.insertText('Stress');
+  await waitFor(`${count}==='1000 of 1000'`);
   await run(`${log}.scrollTop = 4400; ${log}.dispatchEvent(new Event('scroll'))`);
   await waitFor(`${jump}&&${log}.textContent.includes('Stress info #701')`);
-  logger.info('engine', 'Arrived while reading');
-  await run('window.thorddd.getInitialState()');
+  const anchor = `[...${log}.children].find(row=>row.textContent.includes('Stress info #701'))?.getBoundingClientRect().top`;
+  const reading = await run(anchor);
+  // A log-only update must not reformat the recent sessions table.
+  await run(`(() => {
+    let calls = 0;
+    const proto = Intl.DateTimeFormat.prototype;
+    const format = Object.getOwnPropertyDescriptor(proto, 'format');
+    Object.defineProperty(proto, 'format', { ...format, get() {
+      calls++;
+      return format.get.call(this);
+    }});
+    window.restoreFormat = () => {
+      Object.defineProperty(proto, 'format', format);
+      return calls;
+    };
+  })()`);
+  for (let i = 0; i < 30; i++) logger.info('engine', 'Arrived while reading');
+  await waitFor(`${count}==='970 of 1000'`);
   await afterPaint();
-  assert.equal(await run(`${log}.scrollTop`), 4400);
+  assert.equal(await run('window.restoreFormat()'), 0);
+  assert.equal(await run(anchor), reading);
+  assert.ok(await run(`${jump}!==null`));
   assert.equal(await run(`${log}.textContent.includes('Arrived while reading')`), false);
   await click('Jump to latest');
-  await waitFor(`${jump}===null&&${log}.textContent.includes('Arrived while reading')&&${pinned}`);
+  await waitFor(`${jump}===null&&${log}.textContent.includes('Stress error #1500')&&${pinned}`);
   assert.equal(await run(`document.activeElement===${log}`), true);
+  await run("document.querySelector('[aria-label=\"Clear filter\"]').click()");
+  await waitFor(`${jump}===null&&${log}.textContent.includes('Arrived while reading')&&${pinned}`);
   logger.info('engine', 'Followed again');
   await waitFor(`${log}.textContent.includes('Followed again')&&${pinned}`);
 
@@ -750,17 +804,23 @@ async function smoke() {
   press('F', 'control');
   await waitFor(`document.activeElement===${search}`);
   type('stress ERR');
-  await waitFor(`${count}==='40 of 1000'`);
+  await waitFor(`${count}==='39 of 1000'`);
   await waitFor(`${jump}===null&&${log}.textContent.includes('Stress error #1500')&&${pinned}`);
   assert.equal(await run(`${log}.textContent.includes('Stress info')`), false);
   await click('Warnings');
   await waitFor(`${count}==='0 matches'&&${log}.textContent==='No matching log lines.'`);
   await click('Errors');
-  await waitFor(`${count}==='40 of 1000'`);
+  await waitFor(`${count}==='39 of 1000'`);
   await click('All');
 
   // Escape clears the text, then leaves the field. A slash opens search but can also be typed.
   await run(`${search}.focus()`);
+  const escaped = await run(`[{ isComposing: true }, { keyCode: 229 }, { altKey: true }].map(options =>
+    ${search}.dispatchEvent(new KeyboardEvent('keydown', {
+      key: 'Escape', bubbles: true, cancelable: true, ...options
+    })))`);
+  assert.deepEqual(escaped, [true, true, true]);
+  assert.equal(await run(`${search}.value`), 'stress ERR');
   press('Escape');
   await waitFor(`${search}.value===''&&${count}===''`);
   assert.equal(await run(`document.activeElement===${search}`), true);
@@ -774,7 +834,7 @@ async function smoke() {
   await run("document.querySelector('[aria-label=\"Clear filter\"]').click()");
   await waitFor(`${search}.value===''&&document.activeElement===${search}`);
 
-  // Clear empties this view for the rest of the run. The engine and its report keep every line.
+  // Clear is local to the view. Both reports keep the same tail of the engine log.
   const clear = "document.querySelector('[aria-label=\"Clear session log\"]')";
   await click('Clear');
   await waitFor(`${log}.textContent==='Log cleared. The report keeps earlier lines.'&&${clear}.disabled`);
@@ -783,7 +843,22 @@ async function smoke() {
   await click('Copy');
   await reported('Copied to the clipboard');
   assert.ok(copied.includes('Followed again'), 'The report should keep cleared lines');
+  saved = '';
+  saveResult = Promise.resolve('report.json');
+  await click('Save…');
+  await reported('Saved report.json');
+  assert.equal(saved, copied);
+  const report = JSON.parse(saved);
+  const tail = engine.getLogs().slice(-200).map(
+    ({ timestamp, level, scope, message }) => `${timestamp} ${level.toUpperCase()} [${scope}] ${message}`,
+  );
+  assert.deepEqual(report.logs, tail);
+  assert.equal(report.earlierLogLines, 800);
   await click('Companion');
+  await board('waiting');
+  assert.equal(await run(`document.body.dispatchEvent(new KeyboardEvent('keydown', {
+    key: 'f', ctrlKey: true, bubbles: true, cancelable: true
+  }))`), true);
   await click('Diagnostics');
   await board('diagnostics');
   assert.equal(await run(`${log}.textContent.startsWith('Log cleared.')`), true);
@@ -803,6 +878,35 @@ async function smoke() {
   await click('Diagnostics');
   await board('diagnostics');
   await waitFor(`${log}.textContent.includes('Background flood #1200')`);
+  assert.ok(await run(`${jump}===null&&${pinned}`));
+  // A multiline error must not change the row pitch as it moves out of the window.
+  for (let i = 1; i <= 120; i++) logger.warn('engine', `Warning #${i}`);
+  logger.warn('engine', 'Device error\r\nCheck connection');
+  await click('Warnings');
+  await waitFor(`${count}==='121 of 1000'&&${pinned}`);
+  const height = await run(`${log}.scrollHeight`);
+  await run(`${log}.scrollTop=0`);
+  await waitFor(`${jump}&&${log}.textContent.includes('Warning #1')`);
+  assert.equal(await run(`${log}.scrollHeight`), height);
+  // The first eviction below the window threshold keeps the remaining warnings in view.
+  for (let i = 1; i <= 880; i++) logger.info('engine', `Next batch #${i}`);
+  await waitFor(`${count}==='120 of 1000'&&${jump}&&${log}.querySelectorAll('.warn').length===120`);
+  assert.equal(await run(`${log}.scrollTop`), 0);
+  // Losing all matches while paused at the top should resume following.
+  for (let i = 1; i <= 1000; i++) logger.info('engine', `New batch #${i}`);
+  await waitFor(`${log}.textContent==='No warnings.'&&!${jump}`);
+  logger.warn('engine', 'Next warning');
+  await waitFor(`${log}.textContent.includes('Next warning')`);
+  assert.equal(await run(`${jump}===null`), true);
+  await click('All');
+  await waitFor(pinned);
+  await run(`${log}.scrollTop=0`);
+  await waitFor(jump);
+  await click('Companion');
+  await board('ready');
+  await click('Diagnostics');
+  await board('diagnostics');
+  await waitFor(`!${jump}&&${log}.textContent.includes('Next warning')&&${pinned}`);
   await click('Companion');
   await board('ready');
 

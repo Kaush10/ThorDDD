@@ -1,7 +1,7 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
-import { createDefaultSettings } from '../src/core';
+import { createDefaultSettings, LogBuffer } from '../src/core';
 import type { LogEntry, LogLevel } from '../src/core/types';
 import { LogsContext } from '../src/renderer/kit';
 import {
@@ -72,7 +72,7 @@ describe('session log filter', () => {
 
 describe('session log shortcuts', () => {
   const press = (key: string, typing = false, held = {}) =>
-    opensLogSearch({ key, ctrlKey: false, altKey: false, metaKey: false, ...held }, typing);
+    opensLogSearch({ key, ctrlKey: false, altKey: false, metaKey: false, shiftKey: false, ...held }, typing);
 
   it('opens search with Ctrl+F, even from a field or with Caps Lock on', () => {
     expect(press('f', false, { ctrlKey: true })).toBe(true);
@@ -87,11 +87,60 @@ describe('session log shortcuts', () => {
   it('leaves other keys alone, including AltGr combinations', () => {
     expect(press('f')).toBe(false);
     expect(press('/', false, { ctrlKey: true })).toBe(false);
+    expect(press('/', false, { altKey: true })).toBe(false);
+    expect(press('/', false, { metaKey: true })).toBe(false);
     expect(press('f', false, { ctrlKey: true, altKey: true })).toBe(false);
+    expect(press('f', false, { ctrlKey: true, shiftKey: true })).toBe(false);
   });
 });
 
 describe('clearing the session log', () => {
+  it('ignores empty clears and replays of a batch already in the bootstrap snapshot', () => {
+    const store = createLogStore([]);
+    const heard = vi.fn();
+    store.subscribe(heard);
+    store.clear();
+    expect(store.isCleared()).toBe(false);
+    store.update(() => lines(1, 5));
+    store.clear();
+    const empty = store.get();
+    store.update((prev) => mergeLogEntries(prev, lines(4, 5)));
+    store.update(() => lines(1, 5));
+    store.clear();
+    expect(store.get()).toBe(empty);
+    expect(heard).toHaveBeenCalledTimes(2);
+  });
+
+  it('retires the clear mark when its line leaves the engine buffer', () => {
+    const buffer = new LogBuffer();
+    for (let i = 1; i <= 1000; i++) buffer.info('engine', String(i));
+    const store = createLogStore(buffer.getEntries());
+    store.clear();
+    const fresh = buffer.info('engine', 'after');
+    store.update((prev) => mergeLogEntries(prev, [fresh]));
+    expect(store.get()).toEqual([fresh]);
+    for (let i = 0; i < 999; i++) buffer.info('engine', 'later');
+    store.update(() => buffer.getEntries());
+    expect(store.isCleared()).toBe(false);
+    expect(store.get()).toEqual(buffer.getEntries());
+  });
+
+  it('recognizes a replacement log that has already reused the cleared id', () => {
+    const store = createLogStore(lines(1, 3));
+    store.clear();
+    const restarted = lines(1, 4).map((e) => ({ ...e, message: 'new run' }));
+    store.update(() => restarted);
+    expect(ids(store.get())).toEqual([1, 2, 3, 4]);
+  });
+
+  it('keeps the first batch of a restarted engine even when its ids overlap', () => {
+    const store = createLogStore(lines(1, 5));
+    store.clear();
+    const first = new LogBuffer().info('engine', 'restarted');
+    store.update((prev) => mergeLogEntries(prev, [first]));
+    expect(store.get()).toEqual([first]);
+  });
+
   it('hides what was logged so far and shows what comes next', () => {
     const store = createLogStore(lines(1, 5));
     const heard = vi.fn();
