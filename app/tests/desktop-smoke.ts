@@ -305,6 +305,97 @@ async function smoke() {
   await click('Cancel');
   assert.equal(await focused(), 'Rename Couch');
 
+  // Duplicate adds one copy, ready to be typed over, and does not change the setup in use.
+  const inUse = engine.getSettings().preset;
+  const rowNames = () => engine.getSettings().profiles.map((p) => p.name);
+  await run(`document.querySelector('[aria-label="Duplicate Balanced"]').click()`);
+  await waitFor(`document.activeElement.getAttribute('aria-label')==='New name for Balanced copy'`);
+  await page.insertText('Rally');
+  page.sendInputEvent({ type: 'keyDown', keyCode: 'Return' });
+  page.sendInputEvent({ type: 'keyUp', keyCode: 'Return' });
+  await waitFor(`document.querySelector('[aria-label="Use Rally"]')`);
+  assert.equal(await focused(), 'Rename Rally');
+  assert.deepEqual(rowNames(), ['Couch', 'Rally']);
+  assert.equal(engine.getSettings().preset, inUse);
+  await run(`document.querySelector('[aria-label="Duplicate Couch"]').click()`);
+  await waitFor(`document.activeElement.getAttribute('aria-label')==='New name for Couch copy'`);
+  await click('Cancel');
+  assert.equal(await focused(), 'Rename Couch copy');
+  assert.deepEqual(rowNames(), ['Couch', 'Rally', 'Couch copy']);
+  // A profile saved by hand afterwards is not taken for a copy.
+  await run(`document.querySelector('[aria-label="Profile name"]').focus()`);
+  await page.insertText('Desk');
+  await click('Save Profile');
+  await waitFor(`document.querySelector('[aria-label="Use Desk"]')`);
+  for (const { id } of engine.getSettings().profiles.slice(1)) await engine.deleteProfile(id);
+  await waitFor(`document.querySelectorAll('[aria-label^="Use "]').length===1`);
+  // Every duplicate button is locked from docking to cleanup, and so is the command behind it.
+  const locks = `[...document.querySelectorAll('[aria-label^="Duplicate "]')].map(b=>b.disabled).join()`;
+  const copyLocked = async () => {
+    await waitFor(`${locks}==='true,true,true,true'`);
+    await assert.rejects(run("window.thorddd.duplicatePreset('balanced')"), /locked during a session/);
+  };
+  const finishCopyDock = holdNext('dumpsys');
+  const copyDocking = engine.startDock();
+  await copyLocked();
+  finishCopyDock();
+  await copyDocking;
+  await copyLocked();
+  const finishCopyRestore = holdNext('reset');
+  const copyStopping = engine.stopSession();
+  await waitFor("document.querySelector('.prefs nav p').textContent.includes('Locked')");
+  await copyLocked();
+  finishCopyRestore();
+  await copyStopping;
+  await waitFor(`${locks}==='false,false,false,false'`);
+  assert.deepEqual(rowNames(), ['Couch']);
+
+  // Arrow keys and a drag move a screen the same way, and the readout follows both.
+  await click('Displays');
+  await board('settings');
+  const top = `document.querySelector('[role=slider][aria-label="Top screen"]')`;
+  const spots = `[...document.querySelectorAll('.readout dt')].map(d=>d.textContent).join()`;
+  const home = 'Top · Monitor 1 · Primary,Bottom · Monitor 2 · Below primary';
+  const swapped = 'Top · Monitor 2 · Below primary,Bottom · Monitor 1 · Primary';
+  const pressArrow = (keyCode: string) => {
+    page.sendInputEvent({ type: 'keyDown', keyCode });
+    page.sendInputEvent({ type: 'keyUp', keyCode });
+  };
+  assert.equal(await run(spots), home);
+  page.focus();
+  await run(`${top}.focus()`);
+  // Nothing is on this side, so the screen stays.
+  pressArrow('Left');
+  pressArrow('Down');
+  await waitFor(`${spots}==='${swapped}'`);
+  assert.equal(await run(`document.activeElement===${top}`), true);
+  assert.equal(
+    await run(`${top}.getAttribute('aria-valuetext')`),
+    'Monitor 2, Below primary, 1920 × 1080, 96 dpi',
+  );
+  const byKeyboard = engine.getSettings().display;
+  assert.deepEqual([byKeyboard.topMonitorId, byKeyboard.bottomMonitorId], ['2', '1']);
+  pressArrow('Up');
+  await waitFor(`${spots}==='${home}'`);
+  const center = (selector: string) =>
+    run(`(()=>{const r=document.querySelector('${selector}').getBoundingClientRect();
+      return {x:Math.round(r.x+r.width/2),y:Math.round(r.y+r.height/2)}})()`);
+  // Moves slide into place, so wait for the tiles to settle before aiming at one.
+  await run("Promise.all(document.getAnimations().map(a=>a.finished))");
+  const from = await center('.monitor.peaks');
+  const to = await center('.monitor.valley');
+  page.sendInputEvent({ type: 'mouseDown', button: 'left', clickCount: 1, ...from });
+  page.sendInputEvent({ type: 'mouseMove', modifiers: ['leftButtonDown'], ...to });
+  // The readout shows where the screens would land before anything is saved.
+  await waitFor(`${spots}==='${swapped}'`);
+  assert.equal(engine.getSettings().display.topMonitorId, '1');
+  page.sendInputEvent({ type: 'mouseUp', button: 'left', clickCount: 1, ...to });
+  await waitFor(`${top}.getAttribute('aria-valuenow')==='2'`);
+  assert.deepEqual(engine.getSettings().display, byKeyboard);
+  await engine.updateSettings({ display: { mappingMode: 'auto', topMonitorId: null, bottomMonitorId: null } });
+  await click('Profiles');
+  await board('settings-profiles');
+
   // Choosing a profile from the keyboard leaves focus on the button that chose it.
   await engine.applyPreset('balanced');
   const use = `document.querySelector('[aria-label="Use Couch"]')`;
@@ -1001,7 +1092,7 @@ async function smoke() {
   }
   await engine.shutdown();
   console.log(
-    'Sandboxed Electron smoke & stress gauntlet passed: onboarding, preset, dock, device choice, device nicknames and presets, stop shortcut, settings backup and reset, session history, log flood, log search, jump and clear, poll storm, hot-plug churn, hidden demo cycle, teardown, diagnostics. No renderer errors.',
+    'Sandboxed Electron smoke & stress gauntlet passed: onboarding, preset, dock, duplicate preset, screen arrangement, device choice, device nicknames and presets, stop shortcut, settings backup and reset, session history, log flood, log search, jump and clear, poll storm, hot-plug churn, hidden demo cycle, teardown, diagnostics. No renderer errors.',
   );
 }
 app.on('window-all-closed', () => {});

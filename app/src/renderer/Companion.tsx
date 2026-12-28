@@ -38,7 +38,7 @@ export function Companion({ ui }: { ui: UI }) {
   const {
     board,
     snapshot: s,
-    settings: { display: d, general, preset, profiles, devices },
+    settings: { general, preset, profiles, devices },
     go,
     isDemoMode: demo,
   } = ui;
@@ -65,14 +65,9 @@ export function Companion({ ui }: { ui: UI }) {
   const { stream: v, presetLabel: quality } = currentPreset(ui.settings, s);
   const sound = v.audioCodec === 'none' ? 'Audio off' : resolveAudioLabel(v.audioCodec) + ' audio';
   const desktop = session?.virtualDesktopActive ?? v.useVirtualDesktop;
-  const details = session
-    ? [v.topBitrateMbps, v.bottomBitrateMbps].map(
-        (rate) => `${v.operatingRateFps} Hz · ${rate} Mbps · ${codecLabel(v)}`,
-      )
-    : [
-        `${v.operatingRateFps} Hz · ${v.topBitrateMbps} Mbps`,
-        `${d.bottomDensity} dpi · ${v.bottomBitrateMbps} Mbps`,
-      ];
+  const details = [v.topBitrateMbps, v.bottomBitrateMbps].map(
+    (rate) => `${v.operatingRateFps} Hz · ${rate} Mbps · ${codecLabel(v)}`,
+  );
   const deviceCheck = checkDevice(s);
   const blocked = ready && deviceCheck.level === 'blocked';
   const choice = dockChoice(s, switchingTo, devices);

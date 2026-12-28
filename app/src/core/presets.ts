@@ -231,6 +231,34 @@ export function saveProfile(settings: ThorSettings, name: string, newId: Profile
   };
 }
 
+/** "Couch copy", then "Couch copy 2". A copy of a copy counts on, and a long name makes room. */
+function copyName(label: string, profiles: readonly UserProfile[]): string {
+  const original = label.replace(/ copy( \d+)?$/, '');
+  for (let n = 1; ; n++) {
+    const suffix = n === 1 ? ' copy' : ` copy ${n}`;
+    const room = original.slice(0, PROFILE_NAME_MAX - suffix.length);
+    // The cut can land inside an emoji, or just after a space.
+    const name = room.replace(/[\uD800-\uDBFF]$/, '').trimEnd() + suffix;
+    if (!findProfileByName(profiles, name)) return name;
+  }
+}
+
+/**
+ * Adds a profile with another preset's values, and leaves the setup in use alone. A built-in preset
+ * has no arrangement of its own, so its copy takes the current one.
+ */
+export function duplicatePreset(
+  settings: ThorSettings,
+  id: PresetId,
+  newId: ProfileId,
+): ThorSettings {
+  const { profiles } = settings;
+  if (!isKnownPreset(id, profiles)) throw Error('Unknown preset');
+  const name = copyName(resolvePresetLabel(id, profiles), profiles);
+  const copied = saveProfile(applyPresetToSettings(settings, id), name, newId);
+  return { ...settings, profiles: copied.profiles };
+}
+
 export function renameProfile(settings: ThorSettings, id: ProfileId, name: string): ThorSettings {
   if (!settings.profiles.some((p) => p.id === id)) throw Error('Unknown profile');
   const holder = findProfileByName(settings.profiles, name);

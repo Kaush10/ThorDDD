@@ -586,6 +586,34 @@ nav button[aria-pressed='true'] span {
       translate 200ms ease-out;
   }
 }
+/* Where each screen is, in two equal columns under the canvas. */
+.readout {
+  display: flex;
+  margin: 0;
+}
+.readout > div {
+  flex: 1;
+  min-width: 0;
+  padding: 6px 12px 6px 16px;
+}
+.readout > div + div {
+  box-shadow: inset 1px 0 var(--separator);
+}
+.readout dt {
+  font: 500 11px/14px var(--font-ui);
+}
+.readout dd {
+  font: 12px/18px var(--font-mono);
+  color: var(--text-primary);
+}
+/* After the font shorthands, which reset the numerals. */
+.readout :is(dt, dd) {
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
 .toolbar {
   height: 48px;
   gap: 10px;

@@ -19,7 +19,14 @@ import {
   SHORTCUT_HINT,
 } from '../core/shortcut';
 import { locksSettings } from '../core/state-machine';
-import type { ScreenRole, ThemePreference, UserProfile, WindowsMonitorInfo } from '../core/types';
+import type {
+  PresetId,
+  PresetStream,
+  ScreenRole,
+  ThemePreference,
+  UserProfile,
+  WindowsMonitorInfo,
+} from '../core/types';
 import type { BackupPreview } from '../shared';
 import { Keys } from './Companion';
 import {
@@ -218,6 +225,7 @@ function Displays({ ui }: { ui: UI }) {
         />
         <PrefRow
           label="Arrangement"
+          divider
           subtitle={
             locked
               ? 'In use by this session'
@@ -260,22 +268,14 @@ function Displays({ ui }: { ui: UI }) {
       <h2>Bottom screen · Android</h2>
       <Surface>
         <PrefRow
-          label="Size override"
+          label="Size and density"
           trailing={
             <>
               <span>Width</span> {field('bottomWidth', 'Android width')} <span>Height</span>{' '}
               {field('bottomHeight', 'Android height')}
               <span style={{ width: 24 }}>px</span>
-            </>
-          }
-        />
-        <PrefRow
-          label="Display density"
-          divider
-          trailing={
-            <>
               {field('bottomDensity', 'Display density')}
-              <span style={{ width: 24 }}>dpi</span>
+              <span>dpi</span>
             </>
           }
         />
@@ -420,6 +420,9 @@ function Video({ ui }: { ui: UI }) {
   );
 }
 
+const briefStream = (stream: PresetStream) =>
+  `${stream.topBitrateMbps} / ${stream.bottomBitrateMbps} Mbps · ${stream.operatingRateFps} Hz · ${codecLabel(stream)}`;
+
 function Profiles({ ui, locked }: { ui: UI; locked: boolean }) {
   const {
     settings: { display, profiles },
@@ -430,10 +433,17 @@ function Profiles({ ui, locked }: { ui: UI; locked: boolean }) {
   const [draft, setDraft] = useState('');
   const name = parseProfileName(draft);
   const replaced = name && findProfileByName(profiles, name);
+  // The profiles there were before the last Duplicate. The one that joins them opens for renaming.
+  const [before, setBefore] = useState<readonly UserProfile[] | null>(null);
   const save = () => {
     if (!name) return;
+    setBefore(null);
     profile.save(name);
     setDraft('');
+  };
+  const duplicate = (id: PresetId) => {
+    setBefore(profiles);
+    profile.duplicate(id);
   };
   return (
     <>
@@ -480,10 +490,38 @@ function Profiles({ ui, locked }: { ui: UI; locked: boolean }) {
                 divider={i > 0}
                 locked={locked}
                 inUse={preset === item.id}
+                isCopy={before !== null && !before.some((p) => p.id === item.id)}
+                duplicate={duplicate}
               />
             ))
           )}
         </div>
+      </Surface>
+      <h2>Built-in presets</h2>
+      <Surface>
+        {QUALITY_PRESETS.map(
+          ({ id, label, stream: values }, i) =>
+            values && (
+              <PrefRow
+                key={id}
+                style={{ height: 40 }}
+                divider={i > 0}
+                label={label}
+                trailing={
+                  <>
+                    <span style={{ marginRight: 8 }}>{briefStream(values)}</span>
+                    <Button
+                      label="Duplicate"
+                      name={`Duplicate ${label}`}
+                      disabled={locked}
+                      variant="plain"
+                      onClick={() => duplicate(id)}
+                    />
+                  </>
+                }
+              />
+            ),
+        )}
       </Surface>
     </>
   );
@@ -495,18 +533,22 @@ function ProfileRow({
   divider,
   locked,
   inUse,
+  isCopy,
+  duplicate,
 }: {
   ui: UI;
   item: UserProfile;
   divider: boolean;
   locked: boolean;
   inUse: boolean;
+  isCopy: boolean;
+  duplicate: (id: PresetId) => void;
 }) {
   const { settings, monitors, profile } = ui;
-  const [editMode, setMode] = useState<'view' | 'rename' | 'delete'>('view');
+  const [editMode, setMode] = useState<'view' | 'rename' | 'delete'>(isCopy ? 'rename' : 'view');
   const mode = locked ? 'view' : editMode;
   // Each mode has its own buttons, so keyboard focus has to be handed to the next set.
-  const [returnTo, setReturnTo] = useState<typeof mode>('view');
+  const [returnTo, setReturnTo] = useState<typeof mode>(editMode);
   const open = (next: 'rename' | 'delete') => {
     setDraft(item.name);
     setReturnTo(next);
@@ -522,7 +564,6 @@ function ProfileRow({
     if (name !== item.name) profile.rename(item.id, name);
     view();
   };
-  const { topBitrateMbps, bottomBitrateMbps, operatingRateFps } = item.stream;
   return (
     <PrefRow
       divider={divider}
@@ -544,9 +585,9 @@ function ProfileRow({
       subtitle={
         mode === 'rename'
           ? free
-            ? 'Enter saves, Escape cancels'
+            ? 'Enter saves, Escape keeps the current name'
             : 'Choose a name no other preset or profile uses'
-          : `${topBitrateMbps} / ${bottomBitrateMbps} Mbps · ${operatingRateFps} Hz · ${codecLabel(item.stream)} · ${describeArrangement(item.arrangement, monitors)}`
+          : `${briefStream(item.stream)} · ${describeArrangement(item.arrangement, monitors)}`
       }
       trailing={
         mode === 'view' ? (
@@ -562,6 +603,13 @@ function ProfileRow({
               leading={inUse && <i />}
               style={inUse ? { color: 'var(--green)' } : undefined}
               onClick={() => ui.preset(item.name)}
+            />
+            <Button
+              label="Duplicate"
+              name={`Duplicate ${item.name}`}
+              disabled={locked}
+              variant="plain"
+              onClick={() => duplicate(item.id)}
             />
             <Button
               label="Rename"

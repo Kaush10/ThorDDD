@@ -7,6 +7,7 @@ import {
   FakeCommandRunner,
   InMemoryFileSystem,
   monitorNearest,
+  monitorSide,
   monitorToward,
   moveScreen,
   resolveMonitorLayout,
@@ -115,6 +116,19 @@ describe('moving a screen', () => {
     }
   });
 
+  it.each([
+    [below, 'down'],
+    [right, 'right'],
+    [farRight, 'right'],
+    [left, 'left'],
+    [monitor('above', 200, -1080), 'up'],
+    // A diagonal neighbor reads as the side it is further out on.
+    [monitor('corner', 2560, 1000), 'right'],
+    [monitor('low-corner', 2000, 1440), 'down'],
+  ] as const)('places %o on one side of the primary monitor', (other, side) => {
+    expect(monitorSide(main, other)).toBe(side);
+  });
+
   it('snaps a drop to the monitor under it, or to the closest one', () => {
     expect(monitorNearest(desk, { x: 100, y: 1500 }).id).toBe('main');
     expect(monitorNearest(desk, { x: 400, y: 1500 }).id).toBe('below');
@@ -202,7 +216,7 @@ describe('arrangement canvas', () => {
       go: vi.fn(),
       update: vi.fn(),
       preset: vi.fn(),
-      profile: { save: vi.fn(), rename: vi.fn(), remove: vi.fn() },
+      profile: { save: vi.fn(), duplicate: vi.fn(), rename: vi.fn(), remove: vi.fn() },
       device: vi.fn(),
       ...overrides,
     };
@@ -222,12 +236,30 @@ describe('arrangement canvas', () => {
 
   it('draws each screen on its real monitor, to scale', () => {
     const [top, bottom] = screens(render({ monitors: desk, settings: saved('left', 'below') }));
-    expect(top).toMatchObject({ value: 'Monitor 5, 1080 × 1920', focusable: true });
-    expect(bottom).toMatchObject({ value: 'Monitor 2, 1920 × 1080', focusable: true });
+    expect(top).toMatchObject({ value: 'Monitor 5, Left of primary, 1080 × 1920, 96 dpi', focusable: true });
+    expect(bottom).toMatchObject({
+      value: 'Monitor 2, Below primary, 1920 × 1080, 96 dpi',
+      focusable: true });
     expect(top!.x).toBeLessThan(bottom!.x);
     expect(top!.y).toBeLessThan(bottom!.y);
     expect(top!.height).toBeGreaterThan(top!.width);
     expect(bottom!.width).toBeGreaterThan(bottom!.height);
+  });
+
+  /** The line under the canvas for each screen. */
+  const readout = (markup: string) =>
+    [...markup.matchAll(/<dt>([^<]*)<\/dt><dd>([^<]*)<\/dd>/g)].map((m) => [m[1], m[2]]);
+
+  it('reads out the side, size, position and Windows density of each screen', () => {
+    const sharp = { ...right, scaleFactor: 1.5 };
+    expect(readout(render({ monitors: [main, sharp, left], settings: saved('left', 'right') }))).toEqual([
+      ['Top · Monitor 3 · Left of primary', '1080 × 1920 at -1080, -240 · 96 dpi'],
+      ['Bottom · Monitor 2 · Right of primary', '1920 × 1080 at 2560, 0 · 144 dpi'],
+    ]);
+    expect(readout(render({ monitors: [main] })).map(([place]) => place)).toEqual([
+      'Top · Monitor 1 · Left half',
+      'Bottom · Monitor 1 · Right half',
+    ]);
   });
 
   it('puts both screens side by side on a lone monitor, with nothing to move', () => {
@@ -243,8 +275,8 @@ describe('arrangement canvas', () => {
     const { snapshot } = fixture('active', 'light', createDefaultSettings());
     const markup = render({ snapshot, settings: saved('2', '1') });
     expect(screens(markup).map((s) => s.value)).toEqual([
-      'Monitor 1, 2560 × 1440',
-      'Monitor 2, 1920 × 1080',
+      'Monitor 1, Primary, 2560 × 1440, 96 dpi',
+      'Monitor 2, Below primary, 1920 × 1080, 96 dpi',
     ]);
     expect(markup).toMatch(/<section[^>]* inert=""/);
     expect(markup).toContain('Locked until the session ends');
@@ -266,7 +298,9 @@ describe('arrangement canvas', () => {
 
   it('keeps showing a session on a monitor that was just unplugged', () => {
     const { snapshot, monitors } = fixture('active', 'light', createDefaultSettings());
-    const [top, bottom] = screens(render({ snapshot, monitors: monitors.slice(0, 1) }));
+    const markup = render({ snapshot, monitors: monitors.slice(0, 1) });
+    const [top, bottom] = screens(markup);
+    expect(readout(markup)[1]![0]).toBe('Bottom · Monitor 2 · Below primary');
     expect(bottom!.y).toBeGreaterThanOrEqual(top!.y + top!.height);
   });
 });
