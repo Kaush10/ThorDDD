@@ -172,8 +172,8 @@ export class VirtualDesktopManager {
 
     const removeRes = await this.run([`/Remove:${desktopName}`]);
     // Replaying cleanup after a crash between removal and journal flush is safe.
-    const absent = !removeRes.timedOut && removeRes.stdout.trim() ===
-      `Could not find virtual desktop with name containing '${desktopName}'`;
+    const absent = !removeRes.timedOut && removeRes.exitCode !== null && !removeRes.stderr.trim() &&
+      removeRes.stdout.trim() === `Could not find virtual desktop with name containing '${desktopName}'`;
     const removed = absent || isCommandSuccessful(removeRes, REMOVE_OUTPUT);
     if (!removed) {
       const msg = `Failed to remove Virtual Desktop '${desktopName}'`;

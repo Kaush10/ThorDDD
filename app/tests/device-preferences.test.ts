@@ -21,7 +21,7 @@ import { parseBackup, serializeBackup } from '../src/core/settings-backup';
 import { createBridge } from '../src/preload/bridge';
 import { Companion } from '../src/renderer/Companion';
 import { Preferences } from '../src/renderer/Preferences';
-import { companionBoard, fixture, type UI } from '../src/renderer/model';
+import { companionBoard, fixture, runCompanionRetry, type UI } from '../src/renderer/model';
 
 const A = 'THOR-A';
 const B = 'THOR-B';
@@ -336,6 +336,43 @@ describe('selecting a device’s own preset', () => {
 });
 
 describe('device preferences through the renderer commands', () => {
+  it('does not auto-dock another device when Try Again rechecks ADB', async () => {
+    const { engine, api, usb, runner } = await launch([A, B]);
+    await engine.updateSettings({ general: { autoDockOnConnect: true } });
+    runner.onExecOnce((c) => c.args.includes('get'), () => ({ timedOut: true, exitCode: null }));
+    await api.startDock(A);
+    expect(engine.getSnapshot()).toMatchObject({ error: { code: 'ADB_SERVER_FAILED' } });
+    usb.attached = [B];
+    await runCompanionRetry(engine.getSnapshot(), api, { current: false });
+    expect(await engine.pollDevicesOnce()).toMatchObject({ state: 'Connecting', device: { serial: B } });
+    expect(runner.spawned).toHaveLength(0);
+  });
+
+  it('keeps Try Again pinned to the failed stream when a different device is available', async () => {
+    const { engine, api, usb, runner } = await launch([A, B]);
+    await engine.startDock();
+    runner.spawned[0]!.crash(1);
+    await vi.waitFor(() => expect(engine.getSnapshot().state).toBe('Error'));
+    await engine.updateSettings({ general: { autoDockOnConnect: true } });
+    usb.attached = [B];
+    const mark = runner.calls.length;
+    await runCompanionRetry(engine.getSnapshot(), api, { current: false });
+    expect(engine.getSnapshot()).toMatchObject({ state: 'Connecting', device: { serial: B } });
+    expect((await engine.pollDevicesOnce()).state).toBe('Connecting');
+    expect(runner.calls.slice(mark).some((c) => c.args[0] === '-s')).toBe(false);
+  });
+
+  it('restores the selected handheld after a failed device poll', async () => {
+    const { engine, api, usb, runner } = await launch([A, B]);
+    await api.selectDevice(B);
+    usb.attached = ['--invalid'];
+    expect((await engine.pollDevicesOnce()).state).toBe('Error');
+    usb.attached = [A, B];
+    await api.emergencyRestore();
+    const targets = runner.calls.filter((c) => c.args[0] === '-s').map((c) => c.args[1]);
+    expect(new Set(targets)).toEqual(new Set([B]));
+  });
+
   it('rejects what the page should not send, and changes nothing', async () => {
     const { api, engine } = await launch([A]);
     const before = engine.getSettings();
@@ -465,7 +502,7 @@ describe('the window mode and screen-off choice during a session', () => {
 
   it('reports an incomplete emergency restore to the renderer until both streams close', async () => {
     const { api, runner } = await launch([A]);
-    await api.startDock();
+    await api.startDock(A);
     const top = runner.spawned[0]!;
     top.ignoreSigterm = true;
     runner.onExecOnce((c) => c.basename === 'tasklist', () => ({ exitCode: 1 }));
@@ -487,7 +524,7 @@ describe('the window mode and screen-off choice during a session', () => {
       });
       pairs.add(`${snapshot.state} ${layout.bottomMonitor.id}`);
     });
-    await api.startDock();
+    await api.startDock(A);
     await api.stopSession();
     expect([...pairs]).toEqual(['Docking 2', 'CleaningUp 2']);
   });

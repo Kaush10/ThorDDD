@@ -331,20 +331,17 @@ export async function runCompanionRetry(
   api: Pick<Bridge, 'recheckTools' | 'dismissError' | 'startDock'> | undefined,
   inFlight: { current: boolean },
 ): Promise<void> {
-  if (inFlight.current || !api) return;
+  if (inFlight.current || !api || snapshot.state !== 'Error') return;
   inFlight.current = true;
   try {
-    const error = snapshot.state === 'Error' ? snapshot.error : null;
-    if (
-      snapshot.state === 'Error' &&
-      (!snapshot.toolHealth?.ok || error?.code === 'ADB_SERVER_FAILED')
-    ) {
+    const { error, device } = snapshot;
+    if (!snapshot.toolHealth?.ok || error.code === 'ADB_SERVER_FAILED') {
       await api.recheckTools();
       return;
     }
     await api.dismissError();
-    if (error?.code === 'SCRCPY_CRASHED' || error?.code === 'SCRCPY_LAUNCH_FAILED') {
-      await api.startDock();
+    if (device && (error.code === 'SCRCPY_CRASHED' || error.code === 'SCRCPY_LAUNCH_FAILED')) {
+      await api.startDock(device.serial);
     }
   } catch {
     // Engine publishes an Error snapshot when retry commands fail.
@@ -565,6 +562,7 @@ export function fixture(
   if (demoState === 'error')
     snapshot = {
       state: 'Error',
+      device,
       previousState: 'ActiveSession',
       toolHealth,
       error: {

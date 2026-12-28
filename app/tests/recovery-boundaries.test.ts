@@ -26,14 +26,14 @@ function setup(displays = 'DisplayInfo{"Lower", displayId 4, type INTERNAL}') {
   const storage = { fs, dataDir: 'data' };
   const journal = new SessionJournalStore(storage);
   const runner = new FakeCommandRunner();
-  const usb = { stdout: list };
+  const usb = { stdout: list, powerReadTimedOut: false };
   runner.onExec(
     (c) => c.args[0] === 'devices',
     () => usb,
   );
   runner.onExec(
     (c) => c.args.includes('get'),
-    () => ({ stdout: '3' }),
+    () => usb.powerReadTimedOut ? { timedOut: true, exitCode: null } : { stdout: '3' },
   );
   runner.onExec(
     (c) => c.args.includes('dumpsys'),
@@ -135,6 +135,23 @@ describe('device and process boundaries', () => {
     expect(runner.spawned.map((p) => p.alive)).toEqual([false, false]);
   });
 
+  it('refuses to dock when two transports share the same ADB serial', async () => {
+    const { engine, usb, ready, android } = setup();
+    await ready();
+    await engine.updateSettings({ general: { autoDockOnConnect: true } });
+    usb.stdout = `List of devices attached\n${serial} device transport_id:1\n${serial} device transport_id:2\n`;
+    expect(await engine.pollDevicesOnce()).toMatchObject({ error: { code: 'ADB_SERVER_FAILED' } });
+    expect(android()).toEqual([]);
+  });
+
+  it('leaves Android untouched if the original power setting could not be read', async () => {
+    const { engine, ready, usb, android } = setup();
+    await ready();
+    usb.powerReadTimedOut = true;
+    expect((await engine.startDock()).state).toBe('Error');
+    expect(android()).toEqual(['shell dumpsys display', 'shell settings get global stay_on_while_plugged_in']);
+  });
+
   it('stops docking on a preflight disconnect before wake or launch', async () => {
     const { engine, runner, ready, android } = setup();
     await ready();
@@ -162,7 +179,7 @@ describe('device and process boundaries', () => {
       error: { code: 'DEVICE_DISCONNECTED' },
     });
     expect(runner.spawned.every((p) => !p.alive)).toBe(true);
-    expect(android().slice(-4, -1)).toEqual([...resets.slice(0, 2), resets[2]!.replace(/0$/, '3')]);
+    expect(android().slice(-3)).toEqual([...resets.slice(0, 2), resets[2]!.replace(/0$/, '3')]);
     expect(await journal.load()).toMatchObject({ dirty: true, pendingAndroidRestore: true });
   });
 
@@ -281,7 +298,7 @@ describe('device and process boundaries', () => {
       },
     );
     await engine.emergencyRestore();
-    expect(android().slice(-4, -1)).toEqual(resets);
+    expect(android().slice(-3)).toEqual(resets);
     expect(await journal.load()).toMatchObject({ dirty: true, originalStayOnValue: 0 });
     usb.stdout = list + 'THOR-OTHER unauthorized\n';
     const restarted = launch();
@@ -336,8 +353,8 @@ describe('persistent recovery', () => {
     expect(engine.getLastRecoveryNotice()?.kind).not.toBe('emergency-restored');
   });
 
-  it('retries a standalone emergency restore interrupted between resets', async () => {
-    const { ready, engine, runner, journal, android } = setup();
+  it('retries an interrupted restore even when other devices share a serial', async () => {
+    const { ready, engine, usb, runner, journal, android } = setup();
     await ready();
     runner.onExecOnce(
       (c) => c.args.includes('density'),
@@ -345,9 +362,11 @@ describe('persistent recovery', () => {
     );
     await engine.emergencyRestore();
     expect(await journal.load()).toMatchObject({ dirty: true, pendingAndroidRestore: true });
-    expect(android().slice(-4, -1)).toEqual(resets);
+    expect(android().slice(-3)).toEqual(resets);
+    usb.stdout = list + 'OTHER device transport_id:2\nOTHER device transport_id:3\n';
     await engine.pollDevicesOnce();
     expect(android().filter((cmd) => cmd === resets[2])).toHaveLength(2);
+    expect(android().filter((cmd) => cmd === 'shell input keyevent 223')).toHaveLength(1);
     expect((await journal.load())?.dirty).toBe(false);
   });
 
@@ -381,6 +400,12 @@ describe('persistent recovery', () => {
       await expect(next.applyPreset('balanced')).rejects.toThrow();
       spy.mockRestore();
       expect(await fs.readFile(path)).toBe(raw);
+      const changed = vi.fn();
+      next.onSettingsChange(changed);
+      await next.recheckTools();
+      expect(changed).toHaveBeenCalledWith(expect.objectContaining({
+        general: expect.objectContaining({ theme: 'dark' }),
+      }));
     }
     expect((await settings.load()).general.theme).toBe('dark');
     expect((await journal.load())?.pendingAndroidRestore).toBe(true);
@@ -488,8 +513,12 @@ describe('persistent recovery', () => {
       pendingDesktopCleanup: true,
     });
     runner.onExecOnce(
-      (c) => c.args[0] === '/Remove:ThorDDD',
-      () => ({ exitCode: 1 }),
+      (c) => !!c.args[0]?.startsWith('/Remove:'),
+      ({ args }) => ({
+        exitCode: null,
+        stdout: `Could not find virtual desktop with name containing '${args[0]!.slice(8)}'`,
+        stderr: 'Command failed',
+      }),
     );
     await launch().start();
     expect((await journal.load())?.pendingDesktopCleanup).toBe(true);

@@ -1,5 +1,5 @@
 import { currentAssignment } from './monitor-layout';
-import { sessionPreset } from './state-machine';
+import { hasPendingStreams, sessionPreset } from './state-machine';
 import type { EngineSnapshot, ThorSettings, ToolHealthReport, WindowsMonitorInfo } from './types';
 
 /**
@@ -110,7 +110,7 @@ export function checkDevice(snapshot: EngineSnapshot): ReadinessCheck {
       );
     case 'Connecting': {
       const { device, pendingRecovery } = snapshot;
-      if (pendingRecovery?.scrcpyPids.top || pendingRecovery?.scrcpyPids.bottom) {
+      if (hasPendingStreams(pendingRecovery)) {
         return blocked('Cleanup pending', 'Close the remaining scrcpy windows and retry cleanup.');
       }
       if (pendingRecovery?.pendingAndroidRestore) {

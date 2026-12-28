@@ -237,7 +237,16 @@ export class AdbClient {
     if (devices.length !== rows.split(/\r?\n/).filter((row) => row.trim()).length) {
       throw new AdbServerError('Malformed ADB device list');
     }
-    return devices;
+    // Both adb -s and scrcpy --serial need an unambiguous target.
+    const bySerial = new Map<string, DeviceInfo | null>();
+    for (const device of devices) {
+      bySerial.set(device.serial, bySerial.has(device.serial) ? null : device);
+    }
+    const unique = [...bySerial.values()].filter((device) => device !== null);
+    if (devices.length && !unique.length) {
+      throw new AdbServerError('Multiple ADB transports have the same serial');
+    }
+    return unique;
   }
 
   async getStayOnWhilePluggedIn(serial: string, signal?: AbortSignal): Promise<number> {
@@ -248,7 +257,7 @@ export class AdbClient {
     );
     checkConnection(res);
     if (res.exitCode !== 0 || res.timedOut) {
-      return 0;
+      throw new AdbServerError('Could not read the original stay-awake setting', res.stderr);
     }
     return normalizeStayOnRestoreValue(res.stdout);
   }
@@ -426,7 +435,7 @@ export class AdbClient {
     ]);
 
     const allCriticalSucceeded = errors.length === 0;
-    await attempt('keyevent 223', ['input', 'keyevent', '223']);
+    if (allCriticalSucceeded) await attempt('keyevent 223', ['input', 'keyevent', '223']);
     return { allCriticalSucceeded, deviceUnreachable, errors };
   }
 

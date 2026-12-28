@@ -70,10 +70,14 @@ function App({ initial }: { initial: AppBootstrapPayload }) {
     return subscribeToBridge(window.thorddd, set, logStore.update);
   }, [logStore]);
   // Only a new approval request should advance setup after the user goes Back.
+  const approvalSerial = snapshot.state === 'Unauthorized' ? snapshot.device.serial : null;
   useEffect(() => {
-    if (!demo && snapshot.state === 'Unauthorized')
+    if (demo) return;
+    if (approvalSerial)
       go((current) => (current === 'onboarding-2' ? 'onboarding-3' : current));
-  }, [snapshot.state]);
+    else if (snapshot.state === 'WaitingForDevice')
+      go((current) => (current === 'onboarding-3' ? 'onboarding-2' : current));
+  }, [approvalSerial, snapshot.state]);
   useEffect(() => {
     if (demo || !setup) return;
     if (snapshot.state === 'Error') {

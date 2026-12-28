@@ -7,6 +7,7 @@ import { codecLabel, currentPreset, presetChoices, savedDevice } from '../core/p
 import { currentDeviceName, dockChoice } from '../core/devices';
 import { shortcutLabel, shortcutWarning } from '../core/shortcut';
 import { checkDevice, checkReadiness } from '../core/readiness';
+import { hasPendingStreams } from '../core/state-machine';
 import {
   recoveryBannerKey,
   resolution,
@@ -64,12 +65,18 @@ export function Companion({ ui }: { ui: UI }) {
   // During a session this is what the streams launched with, not what the next one will use.
   const { stream: v, presetLabel: quality } = currentPreset(ui.settings, s);
   const sound = v.audioCodec === 'none' ? 'Audio off' : resolveAudioLabel(v.audioCodec) + ' audio';
-  const desktop = session?.virtualDesktopActive ?? v.useVirtualDesktop;
+  const desktop =
+    session?.virtualDesktopActive ??
+    (s.state === 'Connecting' &&
+      v.useVirtualDesktop &&
+      s.toolHealth.virtualDesktopAvailable &&
+      !s.pendingRecovery?.pendingDesktopCleanup);
   const details = [v.topBitrateMbps, v.bottomBitrateMbps].map(
     (rate) => `${v.operatingRateFps} Hz · ${rate} Mbps · ${codecLabel(v)}`,
   );
   const deviceCheck = checkDevice(s);
   const blocked = ready && deviceCheck.level === 'blocked';
+  const retryCleanup = s.state === 'Connecting' && hasPendingStreams(s.pendingRecovery);
   const choice = dockChoice(s, switchingTo, devices);
   useEffect(() => {
     if (switchingTo && (choice?.locked || choice?.selected !== switchingTo)) {
@@ -278,12 +285,15 @@ export function Companion({ ui }: { ui: UI }) {
             ) : (
               <>
                 <Button
-                  leading={<span className="play" />}
-                  disabled={!ready || running || switchingTo !== null || blocked}
+                  label={retryCleanup ? 'Retry Cleanup' : undefined}
+                  leading={!retryCleanup && <span className="play" />}
+                  disabled={!ready || running || switchingTo !== null || (blocked && !retryCleanup)}
                   style={{ width: '100%' }}
-                  onClick={() =>
-                    demo ? go('active') : safeCall(() => window.thorddd?.startDock())
-                  }
+                  onClick={() => {
+                    if (demo) return go('active');
+                    if (retryCleanup) return safeCall(() => window.thorddd.retryCleanup());
+                    if (device) safeCall(() => window.thorddd.startDock(device.serial));
+                  }}
                 />
                 {running ? (
                   choice && <span>Keep your Ayn Thor connected.</span>

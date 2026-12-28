@@ -93,6 +93,17 @@ describe('the preset summary', () => {
 });
 
 describe('choosing between connected devices', () => {
+  it('does not claim a stream crash was fully restored while a reset is pending', async () => {
+    const { engine, runner } = await launch(A);
+    await engine.startDock();
+    runner.onExecOnce((c) => c.args.includes('density'), () => ({ exitCode: 1 }));
+    runner.spawned[0]!.crash(1);
+    await vi.waitFor(() => expect(engine.getSnapshot().state).toBe('Error'));
+    const board = companion(engine.getSnapshot());
+    expect(board).not.toContain('restored your Ayn Thor');
+    expect(board).toContain('Cleanup is still pending');
+  });
+
   it('offers an authorized fallback without auto-starting it or forgetting the pick', async () => {
     const { engine, usb, target } = await launch(A, B);
     await engine.selectDevice(B);

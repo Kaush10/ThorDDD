@@ -40,8 +40,9 @@ export type Patch = DeepPartial<Pick<ThorSettings, 'general' | 'display' | 'stre
 export type BackupPreview = { file: string; summary: string };
 export type Commands = {
   getInitialState: () => Promise<AppBootstrapPayload>;
-  startDock: () => Promise<void>;
+  startDock: (serial: string) => Promise<void>;
   stopSession: () => Promise<void>;
+  retryCleanup: () => Promise<void>;
   /** Resolves to whether an Ayn Thor took its display defaults back. */
   emergencyRestore: () => Promise<boolean>;
   recheckTools: () => Promise<void>;

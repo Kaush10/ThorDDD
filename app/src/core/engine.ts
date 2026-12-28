@@ -32,6 +32,7 @@ import {
   createCoreError,
   InvalidTransitionError,
   blocksDocking,
+  hasPendingStreams,
   locksSettings,
   type StateMachineEvent,
   transitionSnapshot,
@@ -139,7 +140,9 @@ export class ThorEngine {
   private pendingRecovery: SessionJournal | null = null;
   private lastRecoveryNotice: RecoveryNotice | null = null;
   private selectedSerial: string | null = null;
-  /** Connected devices that wait for Start, because the user stopped them or picked them by hand. */
+  /** Survives a tool recheck until ADB returns a complete list. */
+  private failedSerial?: string;
+  /** Connected devices that wait for an explicit Start. */
   private readonly autoDockHolds = new Set<string>();
 
   /** The ready device whose own preset was already selected, so a later manual choice stands. */
@@ -252,6 +255,7 @@ export class ThorEngine {
   private commit(event: StateMachineEvent): EngineSnapshot {
     const next = transitionSnapshot(this.snapshot, event);
     this.snapshot = next;
+    if (next.state === 'Error' && next.device) this.failedSerial = next.device.serial;
     this.followReadyDevice();
     // A listener can commit too, so the ones after it get that newer snapshot.
     for (const listener of this.stateListeners) {
@@ -301,7 +305,10 @@ export class ThorEngine {
     const deps = { runner: this.runner, tools: report.paths, clock: this.clock, logger: this.logger };
     const invalid = [...report.missingRequired, ...report.corruptFiles];
     this.adb = invalid.some((file) => /^adb/i.test(file)) ? null : new AdbClient(deps);
-    this.displayDiscovery = this.adb ? new DisplayDiscoveryService({ ...deps, adb: this.adb }) : null;
+    // Emergency restore can still use intact ADB files without invoking a damaged scrcpy.
+    this.displayDiscovery = this.adb
+      ? new DisplayDiscoveryService({ ...deps, adb: this.adb, runner: report.ok ? this.runner : null })
+      : null;
     this.scrcpySupervisor = new ScrcpySupervisor(deps);
     this.vdManager = new VirtualDesktopManager(deps);
   }
@@ -369,20 +376,21 @@ export class ThorEngine {
   private async loadAndVerify(): Promise<EngineSnapshot> {
     await this.settingsWrites;
     // 1. Load settings + run one-time legacy config/settings.txt import
-    this.settings = await this.settingsStore.load();
+    let settings = await this.settingsStore.load();
 
     if (this.legacyConfigSearchPaths.length > 0) {
       const migrated = await importLegacySettingsOnce({
-        settings: this.settings,
+        settings,
         searchPaths: this.legacyConfigSearchPaths,
         fs: this.fs,
         clock: this.clock,
         logger: this.logger,
       });
       if (migrated.imported) {
-        this.settings = await this.settingsStore.save(migrated.settings);
+        settings = await this.settingsStore.save(migrated.settings);
       }
     }
+    this.publishSettings(settings);
 
     // 2. Verify bundled tools
     const report = await this.toolResolver.verify(this.toolResolveOptions);
@@ -590,6 +598,7 @@ export class ThorEngine {
       // Check opt-in auto-dock with anti-bounce latch (Invariant #7)
       if (
         this.settings.general.autoDockOnConnect &&
+        preferred.isLikelyThor &&
         preferred.serial === this.selectedSerial &&
         !blocksDocking(this.pendingRecovery) &&
         !this.activeDockPromise &&
@@ -602,6 +611,13 @@ export class ThorEngine {
   }
 
   private reconcileDevices(attached: readonly DeviceInfo[]): void {
+    // After a retry, a different handheld must wait for an explicit Start.
+    if (this.failedSerial) {
+      for (const { serial } of attached) {
+        if (serial !== this.failedSerial) this.autoDockHolds.add(serial);
+      }
+      this.failedSerial = undefined;
+    }
     if (!attached.some((d) => d.serial === this.selectedSerial)) {
       this.selectedSerial = attached[0]?.serial ?? null;
     }
@@ -696,9 +712,7 @@ export class ThorEngine {
     }
 
     // Never replace unconfirmed PIDs with a new session.
-    if (this.pendingRecovery?.scrcpyPids.top || this.pendingRecovery?.scrcpyPids.bottom) {
-      return this.runCleanup({ reason: 'crash-recovery' });
-    }
+    if (hasPendingStreams(this.pendingRecovery)) return this.retryCleanup();
     const device = this.snapshot.device;
     const toolHealth = this.snapshot.toolHealth;
     const adb = this.adb;
@@ -852,8 +866,10 @@ export class ThorEngine {
       });
       if (useDesktop) {
         const { journal } = runtime;
+        // The helper removes by substring. A shared name can match a user's own desktop.
+        const desktopName = `${DEFAULT_VIRTUAL_DESKTOP_NAME}-${sessionId.slice(0, 8)}`;
         const vdRes = await vdManager.createAndSwitch({
-          desktopName: DEFAULT_VIRTUAL_DESKTOP_NAME,
+          desktopName,
           signal,
           // Journaled first, so a crash right after creation cannot strand the user on that desktop.
           beforeCreate: async (originalIndex) => {
@@ -863,7 +879,7 @@ export class ThorEngine {
               pendingDesktopCleanup: true,
               virtualDesktop: {
                 enabled: true,
-                createdName: DEFAULT_VIRTUAL_DESKTOP_NAME,
+                createdName: desktopName,
                 originalIndex,
               },
             });
@@ -1028,6 +1044,12 @@ export class ThorEngine {
           postCleanupError: createCoreError('DEVICE_DISCONNECTED', { details: err.message }),
         });
       }
+      if (err instanceof AdbServerError) {
+        return this.runCleanup({
+          reason: 'dock-rollback',
+          postCleanupError: createCoreError('ADB_SERVER_FAILED', { details: err.message }),
+        });
+      }
       const message = err instanceof Error ? err.message : String(err);
       this.logger.error('engine', `Unexpected error during docking: ${message}`);
       return await this.runCleanup({
@@ -1089,6 +1111,17 @@ export class ThorEngine {
         .catch(() => undefined),
     ]);
     timerController.abort();
+  }
+
+  async retryCleanup(): Promise<EngineSnapshot> {
+    if (
+      this.isShutdown ||
+      this.snapshot.state !== 'Connecting' ||
+      !hasPendingStreams(this.pendingRecovery)
+    ) {
+      return this.snapshot;
+    }
+    return this.runCleanup({ reason: 'crash-recovery', suppressAutoDock: true });
   }
 
   async stopSession(reason: CleanupReason = 'user-stop'): Promise<EngineSnapshot> {
@@ -1398,12 +1431,19 @@ export class ThorEngine {
       !liveDevices.some((d) => d.serial === effectiveSerial && d.status === 'device');
 
     if (options.postCleanupError && !isUsbPullDuringStream) {
+      const error = options.postCleanupError;
       return this.commit({
         type: 'CLEANUP_COMPLETE',
         target: {
           state: 'Error',
-          error: options.postCleanupError,
-          ...(preferred ? { device: preferred } : {}),
+          error:
+            journal?.dirty && error.code.startsWith('SCRCPY_')
+              ? {
+                  ...error,
+                  message: 'Cleanup is still pending. Keep your Ayn Thor connected and try again.',
+                }
+              : error,
+          device: runtime?.device ?? preferred,
         },
       });
     }
@@ -1544,6 +1584,12 @@ export class ThorEngine {
     });
   }
 
+  private publishSettings(next: ThorSettings): void {
+    if (next === this.settings) return;
+    this.settings = next;
+    for (const listener of this.settingsListeners) listener(next);
+  }
+
   /** Every settings write runs here in turn, so the window and the tray never lose each other's edit. */
   private changeSettings(
     write: (current: ThorSettings) => Promise<ThorSettings>,
@@ -1553,9 +1599,7 @@ export class ThorEngine {
     }
     const run = (this.settingsWrites ?? Promise.resolve()).then(async () => {
       const next = await write(this.settings);
-      if (next === this.settings) return next;
-      this.settings = next;
-      for (const listener of this.settingsListeners) listener(next);
+      this.publishSettings(next);
       return next;
     });
     // Start waits for the tail, including edits queued by a settings listener. A failed

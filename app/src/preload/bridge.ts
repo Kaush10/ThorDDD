@@ -23,6 +23,7 @@ export function createBridge(ipc: Pick<IpcRenderer, 'invoke' | 'on' | 'removeLis
     getInitialState: command('getInitialState'),
     startDock: command('startDock'),
     stopSession: command('stopSession'),
+    retryCleanup: command('retryCleanup'),
     emergencyRestore: command('emergencyRestore'),
     recheckTools: command('recheckTools'),
     pollDevicesOnce: command('pollDevicesOnce'),

@@ -192,13 +192,16 @@ export function commands(
         recentSessions: engine.getRecentSessions(),
       };
     },
-    async startDock() {
+    async startDock(serial) {
       const s = engine.getSnapshot();
-      if (s.state === 'Connecting' && !blocksDocking(s.pendingRecovery))
+      if (s.state === 'Connecting' && s.device.serial === serial && !blocksDocking(s.pendingRecovery))
         await engine.startDock();
     },
     async stopSession() {
       await engine.stopSession();
+    },
+    async retryCleanup() {
+      await engine.retryCleanup();
     },
     async emergencyRestore() {
       await engine.emergencyRestore();

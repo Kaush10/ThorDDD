@@ -22,6 +22,12 @@ const DUMPSYS_WITH_DISPLAY_4 =
   'DisplayInfo{"Built-in", displayId 0, real 1920 x 1080, density 400, FLAG_DEFAULT_DISPLAY, type INTERNAL}\n' +
   'DisplayInfo{"Lower", displayId 4, real 720 x 1920, density 200, type INTERNAL}\n';
 
+function removeCommand(runner: FakeCommandRunner) {
+  const name = runner.calls.find((c) => c.args[0] === '/New')?.args[1];
+  expect(name).toMatch(/^\/Name:ThorDDD-[0-9a-f]{8}$/);
+  return name!.replace('/Name:', '/Remove:');
+}
+
 function createHarness(options?: { instantSleep?: boolean }) {
   const fs = new InMemoryFileSystem();
   fs.seedValidToolBinDir(BIN_DIR);
@@ -222,7 +228,7 @@ describe('Session Lifecycle & Chaos Matrix (#21–#28 + Safety Invariants)', () 
     const vdArgs = runner.calls
       .filter((c) => c.basename === 'virtualdesktop11-24h2.exe')
       .map((c) => c.args.join(' '));
-    expect(vdArgs).toContain('/Remove:ThorDDD');
+    expect(vdArgs).toContain(removeCommand(runner));
 
     // Journal cleaned up after rollback
     const rawJournal = await fs.readFile(path.join(DATA_DIR, SESSION_JOURNAL_FILENAME));
@@ -305,7 +311,7 @@ describe('Session Lifecycle & Chaos Matrix (#21–#28 + Safety Invariants)', () 
         .filter((c) => c.basename === 'virtualdesktop11-24h2.exe')
         .map((c) => c.args.join(' '));
       expect(vdPost).toContain('/Switch:0');
-      expect(vdPost).toContain('/Remove:ThorDDD');
+      expect(vdPost).toContain(removeCommand(runner));
 
       // Never uses taskkill /IM
       expect(
@@ -386,11 +392,7 @@ describe('Session Lifecycle & Chaos Matrix (#21–#28 + Safety Invariants)', () 
     expect(midJournal.dirty).toBe(true);
     expect(midJournal.pendingAndroidRestore).toBe(true);
     expect(midJournal.pendingDesktopCleanup).toBe(false);
-    expect(
-      runner.calls.some(
-        (c) => c.basename === 'virtualdesktop11-24h2.exe' && c.args.includes('/Remove:ThorDDD'),
-      ),
-    ).toBe(true);
+    expect(runner.calls.map((c) => c.args[0])).toContain(removeCommand(runner));
 
     // #25: Reconnect the same Thor serial -> automatic deferred Android restore before Ready
     const callsBeforeReconnect = runner.calls.length;
@@ -639,7 +641,7 @@ describe('Session Lifecycle & Chaos Matrix (#21–#28 + Safety Invariants)', () 
   });
 
   // Chaos Matrix #28
-  it('returns to non-zero original desktop (Desktop 1) and explicitly removes /Remove:ThorDDD (never bare /r)', async () => {
+  it('returns to the original desktop and removes only the desktop it named', async () => {
     const { fs, clock, runner, displayProvider } = createHarness();
 
     runner.onExec(
@@ -682,7 +684,7 @@ describe('Session Lifecycle & Chaos Matrix (#21–#28 + Safety Invariants)', () 
       .filter((c) => c.basename === 'virtualdesktop11-24h2.exe')
       .map((c) => c.args);
 
-    expect(vdCalls).toEqual([['/Switch:1'], ['/Remove:ThorDDD']]);
+    expect(vdCalls).toEqual([['/Switch:1'], [removeCommand(runner)]]);
     expect(
       runner.calls.some(
         (c) => c.basename === 'virtualdesktop11-24h2.exe' && c.args.includes('/r'),
@@ -804,6 +806,7 @@ describe('Session Lifecycle & Chaos Matrix (#21–#28 + Safety Invariants)', () 
     const restored = await engine.emergencyRestore();
 
     // adb.exe is intact, so the Thor is still reset.
+    expect(runner.calls.some((c) => c.basename === 'scrcpy.exe')).toBe(false);
     expect(runner.calls.map((c) => c.args.join(' '))).toContain(
       `-s ${THOR_SERIAL} shell wm size reset -d 4`,
     );
@@ -1231,7 +1234,7 @@ describe('Session Lifecycle & Chaos Matrix (#21–#28 + Safety Invariants)', () 
         },
       );
       runner.onExec(
-        (c) => c.basename === 'virtualdesktop11-24h2.exe' && c.args[0] === '/Remove:ThorDDD',
+        (c) => c.basename === 'virtualdesktop11-24h2.exe' && !!c.args[0]?.startsWith('/Remove:'),
         () => {
           events.push('vd-remove');
           return { exitCode: 0 };

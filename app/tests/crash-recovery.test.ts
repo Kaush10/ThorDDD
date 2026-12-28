@@ -26,7 +26,8 @@ class World {
   duringNew: (() => void) | null = null;
   usb = true;
   android: Record<string, string> = { stayOn: '3' };
-  desktops = ['Desktop 1', 'Desktop 2'];
+  // A desktop the user named ThorDDD must survive even a crash just before /New.
+  desktops = ['Desktop 1', 'Desktop 2', 'ThorDDD'];
   current = 1;
   streams = new Set<number>();
   private nextPid = 5000;
@@ -88,7 +89,8 @@ class World {
       ({ args }) => {
         if (args[0] === '/GetCurrentDesktop')
           return { stdout: `Current desktop: 'x' (desktop number ${this.current})\n` };
-        return this.effect(args.join(' '), () => {
+        // Compare steps across sessions independently of the per-session suffix.
+        return this.effect(args.join(' ').replace(/ThorDDD-[0-9a-f]{8}/, 'ThorDDD'), () => {
           const name = /^\/(?:Name|Remove):(.+)/.exec(args.at(args[0] === '/New' ? 1 : 0)!)?.[1];
           if (args[0] === '/New') {
             this.current = this.desktops.push(name!) - 1;
@@ -188,7 +190,7 @@ async function outcome(world: World, engine: ThorEngine) {
 
 const restored = {
   android: { stayOn: '3' },
-  desktops: ['Desktop 1', 'Desktop 2'],
+  desktops: ['Desktop 1', 'Desktop 2', 'ThorDDD'],
   current: 1,
   streams: 0,
   dirty: false,
