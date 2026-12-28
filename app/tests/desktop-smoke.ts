@@ -201,6 +201,11 @@ async function smoke() {
     'undefined:undefined',
   );
   await board('onboarding-1');
+  // Open Preferences in the tray waits for setup, and later keeps the pane that is already open.
+  const openPreferences = () => page.send('thor:onOpenPreferences', null);
+  openPreferences();
+  await afterPaint();
+  await board('onboarding-1');
   await click('Get Started');
   await board('onboarding-2');
   await engine.pollDevicesOnce();
@@ -223,9 +228,12 @@ async function smoke() {
   status = 'device';
   await engine.pollDevicesOnce();
   await board('ready');
-  await click('Preferences');
+  openPreferences();
   await board('settings');
   await click('Video & Audio');
+  await board('settings-video');
+  openPreferences();
+  await afterPaint();
   await board('settings-video');
   await click('Balanced');
   await waitFor("document.querySelector('input').value==='48'");
@@ -452,6 +460,23 @@ async function smoke() {
   };
   assert.equal(await run(spots), home);
   page.focus();
+  // The sidebar is one Tab stop. Its keys move through the panes, and the focus follows.
+  const tab = "document.querySelector('[role=tab][aria-selected=true]')";
+  await run(`${tab}.focus()`);
+  for (const [key, name, pane] of [
+    ['Down', 'Video & Audio', 'settings-video'],
+    ['End', 'General', 'settings-general'],
+    ['Down', 'Displays', 'settings'],
+    ['Up', 'General', 'settings-general'],
+    ['Up', 'Devices', 'settings-devices'],
+    ['Home', 'Displays', 'settings'],
+  ] as const) {
+    pressKey(key);
+    await board(pane);
+    assert.equal(await focused(), name);
+    assert.equal(await run(`${tab}===document.activeElement`), true);
+    assert.equal(await run(`document.querySelectorAll('[role=tab][tabindex="0"]').length`), 1);
+  }
   await run(`${top}.focus()`);
   // Nothing is on this side, so the screen stays.
   pressKey('Left');
@@ -660,7 +685,9 @@ async function smoke() {
   );
   await click('Companion');
   await board('active');
-  assert.ok(await run("document.querySelector('.detail').textContent.endsWith(' · Handheld screens off')"));
+  const session = "document.querySelector('.session')";
+  assert.equal(await run(`${session}.querySelector('.targets p').textContent`), 'OLED off · Windowed · Always on top');
+  assert.equal(await run(`${session}.scrollHeight<=${session}.clientHeight`), true);
   await click('Preferences');
   await click('Video & Audio');
   const finishModeRestore = holdNext('reset');
@@ -806,6 +833,11 @@ async function smoke() {
   assert.equal(await run(`${line}.textContent`), SHORTCUT_HINT);
   press('Q');
   await waitFor(`${line}.textContent.startsWith('Add Ctrl or Alt')`);
+  // The sidebar keys belong to the recorder here, not to the sidebar.
+  for (const key of ['Up', 'Home']) press(key);
+  await afterPaint();
+  await board('settings-general');
+  assert.equal(await run(`${recorder}.textContent`), 'Press keys…Cancel');
   press('F4', 'alt');
   await waitFor(`${line}.textContent.startsWith('Windows already uses Alt+F4')`);
   assert.equal(await run(`${line}.className`), 'warn');
@@ -1013,7 +1045,12 @@ async function smoke() {
   await click('Video & Audio');
   await board('settings-video');
   const bitrate = `document.querySelector('input[aria-label="Top screen bitrate, Mbps"]')`;
-  await run(`${bitrate}.focus();${bitrate}.value='999';${bitrate}.blur()`);
+  await run(`${bitrate}.focus()`);
+  for (const key of ['Up', 'Down', 'Home', 'End']) pressKey(key);
+  await afterPaint();
+  await board('settings-video');
+  assert.equal(await run(`document.activeElement===${bitrate}`), true);
+  await run(`${bitrate}.value='999';${bitrate}.blur()`);
   await waitFor(`${bitrate}.value==='150'`);
   assert.equal(engine.getSettings().stream.topBitrateMbps, 150);
 
@@ -1396,7 +1433,7 @@ async function smoke() {
   }
   await engine.shutdown();
   console.log(
-    'Sandboxed Electron smoke & stress gauntlet passed: onboarding, preset, dock, duplicate preset, screen arrangement, device choice, device nicknames and presets, stop shortcut, settings backup and reset, session history, log flood, log search, jump and clear, poll storm, hot-plug churn, hidden demo cycle, teardown, diagnostics. No renderer errors.',
+    'Sandboxed Electron smoke & stress gauntlet passed: onboarding, preset, dock, duplicate preset, sidebar keys, screen arrangement, device choice, device nicknames and presets, stop shortcut, settings backup and reset, session history, log flood, log search, jump and clear, poll storm, hot-plug churn, hidden demo cycle, teardown, diagnostics. No renderer errors.',
   );
 }
 app.on('window-all-closed', () => {});

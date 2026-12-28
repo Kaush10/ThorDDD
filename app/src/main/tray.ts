@@ -2,12 +2,19 @@ import { Menu, Tray, globalShortcut, nativeTheme, nativeImage } from 'electron';
 import { join } from 'node:path';
 import type { ThorEngine } from '../core';
 import { currentDeviceName, dockChoice } from '../core/devices';
+import { describeWindowMode } from '../core/monitor-layout';
 import { currentPreset, presetChoices } from '../core/presets';
 import { shortcutLabel, shortcutWarning } from '../core/shortcut';
 import { blocksDocking, locksSettings } from '../core/state-machine';
 import { elapsed } from '../shared';
 
-export function companion(engine: ThorEngine, assets: string, open: () => void, quit: () => void) {
+export function companion(
+  engine: ThorEngine,
+  assets: string,
+  open: () => void,
+  openPreferences: () => void,
+  quit: () => void,
+) {
   const escapeMenuLabel = (label: string) => label.replaceAll('&', '&&');
   const themeBucket = () =>
     nativeTheme.shouldUseDarkColorsForSystemIntegratedUI ? 'dark' : 'light';
@@ -118,7 +125,12 @@ export function companion(engine: ThorEngine, assets: string, open: () => void, 
     const warning =
       live && s.session.stopShortcutUnavailable && shortcutWarning(general.globalStopShortcut);
     const deviceName = currentDeviceName(s, devices);
-    const tooltip = ['ThorDDD', deviceName, tooltipStatus, warning].filter(Boolean).join(' · ');
+    // How this session's streams opened, from its launch settings.
+    const mode = live ? describeWindowMode(s.session.display, s.session.monitorAssignment) : null;
+    // Windows cuts a tooltip at 127 characters, so the mode goes after the warning.
+    const tooltip = ['ThorDDD', deviceName, tooltipStatus, warning, mode]
+      .filter(Boolean)
+      .join(' · ');
     if (lastTooltip !== tooltip) {
       lastTooltip = tooltip;
       tray.setToolTip(tooltip);
@@ -137,6 +149,7 @@ export function companion(engine: ThorEngine, assets: string, open: () => void, 
       warning,
       ready ? s.device.serial : null,
       menuStatus,
+      mode,
       locked,
       label,
       preset,
@@ -149,6 +162,7 @@ export function companion(engine: ThorEngine, assets: string, open: () => void, 
       tray.setContextMenu(
         Menu.buildFromTemplate([
           { label: escapeMenuLabel(`${deviceName ?? 'Ayn Thor'} · ${menuStatus}`), enabled: false },
+          ...(mode ? [{ label: mode, enabled: false }] : []),
           { type: 'separator' },
           {
             label: live ? 'End Session' : 'Start Dual-Screen',
@@ -205,6 +219,7 @@ export function companion(engine: ThorEngine, assets: string, open: () => void, 
             },
           },
           { label: 'Open ThorDDD', click: open },
+          { label: 'Open Preferences…', click: openPreferences },
           { type: 'separator' },
           { label: 'Quit ThorDDD', click: quit },
         ]),

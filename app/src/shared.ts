@@ -80,6 +80,8 @@ export interface Events {
   onDisplaysChanged: WindowsMonitorInfo[];
   onSettingsChange: ThorSettings;
   onThemeChange: 'dark' | 'light';
+  /** The tray asks the window to show Preferences. */
+  onOpenPreferences: null;
 }
 export type Bridge = Commands & {
   [K in keyof Events]: (listener: (data: Events[K]) => void) => () => void;

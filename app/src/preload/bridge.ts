@@ -51,5 +51,6 @@ export function createBridge(ipc: Pick<IpcRenderer, 'invoke' | 'on' | 'removeLis
     onDisplaysChanged: subscribe('onDisplaysChanged'),
     onSettingsChange: subscribe('onSettingsChange'),
     onThemeChange: subscribe('onThemeChange'),
+    onOpenPreferences: subscribe('onOpenPreferences'),
   };
 }

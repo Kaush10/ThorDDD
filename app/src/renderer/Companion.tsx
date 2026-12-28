@@ -5,6 +5,7 @@ import { ThorPlate } from './ThorPlate';
 import { Checklist, HealthStrip } from './Screens';
 import { codecLabel, currentPreset, presetChoices, savedDevice } from '../core/presets';
 import { currentDeviceName, dockChoice } from '../core/devices';
+import { currentAssignment, describeWindowMode } from '../core/monitor-layout';
 import { shortcutLabel, shortcutWarning } from '../core/shortcut';
 import { checkDevice, checkReadiness } from '../core/readiness';
 import { hasPendingStreams } from '../core/state-machine';
@@ -63,7 +64,7 @@ export function Companion({ ui }: { ui: UI }) {
   const busyTitle =
     s.state === 'Docking' ? 'Starting dual-screen mode' : 'Restoring display settings';
   // During a session this is what the streams launched with, not what the next one will use.
-  const { stream: v, presetLabel: quality } = currentPreset(ui.settings, s);
+  const { stream: v, display, presetLabel: quality } = currentPreset(ui.settings, s);
   const sound = v.audioCodec === 'none' ? 'Audio off' : resolveAudioLabel(v.audioCodec) + ' audio';
   const desktop =
     session?.virtualDesktopActive ??
@@ -74,6 +75,11 @@ export function Companion({ ui }: { ui: UI }) {
   const details = [v.topBitrateMbps, v.bottomBitrateMbps].map(
     (rate) => `${v.operatingRateFps} Hz · ${rate} Mbps · ${codecLabel(v)}`,
   );
+  // Only what the user turned on. With the defaults there is nothing to point out.
+  const modes = [
+    v.turnScreenOff && 'OLED off',
+    describeWindowMode(display, currentAssignment(ui)),
+  ].filter(Boolean);
   const deviceCheck = checkDevice(s);
   const blocked = ready && deviceCheck.level === 'blocked';
   const retryCleanup = s.state === 'Connecting' && hasPendingStreams(s.pendingRecovery);
@@ -231,6 +237,7 @@ export function Companion({ ui }: { ui: UI }) {
                   </code>
                 </div>
               ))}
+              {modes.length > 0 && <p>{modes.join(' · ')}</p>}
             </div>
           )}
           <div className="column actions">
@@ -326,7 +333,6 @@ export function Companion({ ui }: { ui: UI }) {
                 <span className="detail">
                   {desktop ? 'Dedicated virtual desktop' : 'Current desktop'} · {sound}
                   {v.gamepadUhid ? ' · Controller passthrough' : ''}
-                  {v.turnScreenOff ? ' · Handheld screens off' : ''}
                 </span>
               }
             />

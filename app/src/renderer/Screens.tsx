@@ -9,6 +9,7 @@ import {
   useSyncExternalStore,
 } from 'react';
 import { currentDeviceName, dockChoice } from '../core/devices';
+import { describeWindowMode } from '../core/monitor-layout';
 import { currentPreset } from '../core/presets';
 import { shortcutLabel, shortcutWarning } from '../core/shortcut';
 import { checkReadiness, type ReadinessCheck } from '../core/readiness';
@@ -552,6 +553,8 @@ export function TrayPreview({ ui: { snapshot, settings } }: { ui: UI }) {
   const name = currentDeviceName(snapshot, settings.devices);
   const { globalStopShortcut } = settings.general;
   const shortcutUnavailable = active && snapshot.session.stopShortcutUnavailable;
+  const mode =
+    active && describeWindowMode(snapshot.session.display, snapshot.session.monitorAssignment);
   return (
     <div className="column menu">
       <div className="row">
@@ -565,6 +568,7 @@ export function TrayPreview({ ui: { snapshot, settings } }: { ui: UI }) {
         </div>
         {active && <code>00:14:32</code>}
       </div>
+      {mode && <div style={{ opacity: 0.4 }}>{mode}</div>}
       <hr />
       <div className="row">
         {active ? 'End Session' : 'Start Dual-Screen'}
@@ -585,6 +589,7 @@ export function TrayPreview({ ui: { snapshot, settings } }: { ui: UI }) {
       </div>
       <div>Restore Thor Display Defaults</div>
       <div>Open ThorDDD</div>
+      <div>Open Preferences…</div>
       <hr />
       <div>Quit ThorDDD</div>
     </div>

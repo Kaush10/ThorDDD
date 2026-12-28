@@ -502,7 +502,7 @@ describe('restore and reset', () => {
       (vi.mocked(Menu.buildFromTemplate).mock.lastCall![0] as { label?: string }[]).find((item) =>
         item.label?.startsWith('Preset'),
       )?.label;
-    const dispose = companion(engine, 'assets', vi.fn(), vi.fn());
+    const dispose = companion(engine, 'assets', vi.fn(), vi.fn(), vi.fn());
     try {
       await choose(serializeBackup(personal()));
       await api.importSettings();

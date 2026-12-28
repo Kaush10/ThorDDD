@@ -69,6 +69,15 @@ function App({ initial }: { initial: AppBootstrapPayload }) {
     }
     return subscribeToBridge(window.thorddd, set, logStore.update);
   }, [logStore]);
+  // Unfinished setup stays in front, and an open Preferences pane stays where it is.
+  useEffect(() => {
+    if (demo) return;
+    return window.thorddd.onOpenPreferences(() =>
+      go((current) =>
+        current.startsWith('onboarding') || current.startsWith('settings') ? current : 'settings',
+      ),
+    );
+  }, []);
   // Only a new approval request should advance setup after the user goes Back.
   const approvalSerial = snapshot.state === 'Unauthorized' ? snapshot.device.serial : null;
   useEffect(() => {

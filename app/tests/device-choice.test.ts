@@ -11,6 +11,7 @@ import {
   InMemoryFileSystem,
   ThorEngine,
   type EngineSnapshot,
+  type ThorSettings,
 } from '../src/core';
 import { Companion } from '../src/renderer/Companion';
 import { companionBoard, editableDevices, fixture } from '../src/renderer/model';
@@ -49,10 +50,15 @@ async function launch(...attached: string[]) {
   return { engine, usb, target, runner };
 }
 
-function companion(snapshot: EngineSnapshot, settings = createDefaultSettings()) {
+function companion(
+  snapshot: EngineSnapshot,
+  settings = createDefaultSettings(),
+  monitors = fixture('ready', 'light', settings).monitors,
+) {
   const ui = {
     ...fixture('ready', 'light', settings),
     settings,
+    monitors,
     snapshot,
     isDemoMode: false,
     board: companionBoard(snapshot),
@@ -89,6 +95,59 @@ describe('the preset summary', () => {
     expect(ready).toContain('120 Hz · 24 Mbps · H.265');
     expect(summary('multi-device')).toBe(ready);
     expect(summary('active')).toBe(ready);
+  });
+});
+
+describe('the mode line', () => {
+  const line = (markup: string) => /<p>([^<]*)<\/p><\/div><div class="column actions">/.exec(markup)?.[1];
+
+  it.each<[Partial<ThorSettings['display']>, boolean, number, string | undefined]>([
+    [{}, false, 2, undefined],
+    [{}, false, 1, undefined],
+    [{}, true, 2, 'OLED off'],
+    [{ windowMode: 'fullscreen' }, false, 2, 'Fullscreen'],
+    [{ windowMode: 'windowed' }, false, 2, 'Windowed'],
+    [{ windowMode: 'windowed', alwaysOnTop: true }, true, 2, 'OLED off · Windowed · Always on top'],
+    // Kept on top has an effect only in a window, which on Auto takes a single monitor.
+    [{ alwaysOnTop: true }, false, 1, 'Windowed · Always on top'],
+    [{ alwaysOnTop: true }, false, 2, undefined],
+    [{ windowMode: 'fullscreen', alwaysOnTop: true }, false, 2, 'Fullscreen'],
+  ])('with %o, screens off %s and %i monitors reads %s', (display, turnScreenOff, count, expected) => {
+    const defaults = createDefaultSettings();
+    const settings = {
+      ...defaults,
+      display: { ...defaults.display, ...display },
+      stream: { ...defaults.stream, turnScreenOff },
+    };
+    for (const board of ['ready', 'multi-device'] as const) {
+      const { snapshot, monitors } = fixture(board, 'light', settings);
+      expect(line(companion(snapshot, settings, monitors.slice(0, count)))).toBe(expected);
+    }
+  });
+
+  it('keeps the launch modes from docking until cleanup ends, whatever is saved meanwhile', async () => {
+    const { engine } = await launch(A);
+    const seen: Record<string, string | undefined> = {};
+    const look = () => line(companion(engine.getSnapshot(), engine.getSettings()));
+    await engine.updateSettings({
+      display: { windowMode: 'windowed', alwaysOnTop: true },
+      stream: { turnScreenOff: true },
+    });
+    engine.onStateChange(({ state }) => (seen[state] = look()));
+    const docking = engine.startDock();
+    await engine.updateSettings({
+      display: { windowMode: 'auto', alwaysOnTop: false },
+      stream: { turnScreenOff: false },
+    });
+    await docking;
+    await engine.stopSession();
+    const launched = 'OLED off · Windowed · Always on top';
+    expect(seen).toEqual({
+      Docking: launched,
+      ActiveSession: launched,
+      CleaningUp: launched,
+      Connecting: undefined,
+    });
   });
 });
 
