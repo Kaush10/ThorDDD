@@ -1385,7 +1385,9 @@ export class ThorEngine {
       emergency = true;
       await restoreAndroid(this.adb, effectiveSerial);
       if (journal) journal = await this.journalStore.finishHostCleanup(journal);
-      await recordOutcome();
+      // Only revise the first outcome if the user hasn't cleared it during the restore.
+      if (!runtime || this.history.sessions.some((row) => row.sessionId === runtime.sessionId))
+        await recordOutcome();
     }
     if ((options.suppressAutoDock || emergency) && effectiveSerial) {
       this.autoDockHolds.add(effectiveSerial);
@@ -1623,7 +1625,7 @@ export class ThorEngine {
   async shutdown(): Promise<void> {
     this.isShutdown = true;
     this.stopPolling();
-    await Promise.all([this.stopSession('app-quit'), this.settingsWrites]);
+    await Promise.all([this.stopSession('app-quit'), this.settingsWrites, this.history.flush()]);
   }
 
   async formatDiagnostics(host: DiagnosticsHost): Promise<string> {

@@ -167,8 +167,13 @@ async function smoke() {
       finishSwitch = resolve;
     });
   };
+  let bootstrap = Promise.resolve();
   const handlers: Commands = {
     ...base,
+    getInitialState: async () => {
+      await bootstrap;
+      return base.getInitialState();
+    },
     selectDevice: async (serial) => {
       await switchGate;
       return base.selectDevice(serial);
@@ -617,10 +622,16 @@ async function smoke() {
   await engine.updateSettings({ display: { mappingMode: 'auto', topMonitorId: null, bottomMonitorId: null } });
 
   // Window mode and screen-off save from real clicks, and take none from docking to cleanup.
-  const clickAt = async (selector: string) => {
+  const clickAt = async (selector: string, clickCount = 1) => {
     const at = await center(selector);
-    page.sendInputEvent({ type: 'mouseDown', button: 'left', clickCount: 1, ...at });
-    page.sendInputEvent({ type: 'mouseUp', button: 'left', clickCount: 1, ...at });
+    page.sendInputEvent({ type: 'mouseDown', button: 'left', clickCount, ...at });
+    page.sendInputEvent({ type: 'mouseUp', button: 'left', clickCount, ...at });
+  };
+  const doubleClick = async (selector: string) => {
+    const at = await center(selector);
+    for (const clickCount of [1, 2])
+      for (const type of ['mouseDown', 'mouseUp'] as const)
+        page.sendInputEvent({ type, button: 'left', clickCount, ...at });
   };
   const windowMode = (n: number) => `[aria-label="Window mode"] button:nth-child(${n})`;
   const picked = `document.querySelector('[aria-label="Window mode"] [aria-pressed=true]').textContent`;
@@ -970,6 +981,16 @@ async function smoke() {
     await engine.saveProfile('After the backup');
     const changed = engine.getSettings();
     assert.equal(nativeTheme.themeSource, 'dark');
+    // A second click can land on Restore as soon as the file picker returns.
+    await clickAt('[aria-label="Import settings…"]');
+    await waitFor("document.activeElement.textContent==='Cancel'");
+    await clickAt('[aria-label^="Restore settings from"]', 2);
+    await afterPaint();
+    assert.equal(engine.getSettings(), changed);
+    assert.equal(await focused(), 'Cancel', 'Restore double-click focus');
+    press('Escape');
+    await afterPaint();
+    assert.equal(await focused(), 'Import settings…');
     await click('Import…');
     await says(
       'backup',
@@ -1013,20 +1034,27 @@ async function smoke() {
     await engine.startDock();
     await says('backup', 'Import is locked until the session ends');
     await engine.stopSession();
-    opened = [];
-    await click('Import…');
-    await says('backup', 'Profiles, devices and preferences in one file');
-
-    // A late dialog reply must not hide the session lock.
-    let finish = () => {};
-    const pending = new Promise<void>((resolve) => (finish = resolve));
-    dialog.showOpenDialog = async () => {
-      await pending;
-      return { canceled: false, filePaths: [backup] };
-    };
-    await click('Import…');
     const disabled = (name: string) =>
       `document.querySelector('button[aria-label="${name}"]').disabled`;
+    await waitFor('!' + disabled('Import settings…'));
+    let finish = () => {};
+    let pending = new Promise<void>((resolve) => (finish = resolve));
+    dialog.showOpenDialog = async () => {
+      await pending;
+      return { canceled: !opened.length, filePaths: opened };
+    };
+    opened = [];
+    await clickAt('[aria-label="Import settings…"]');
+    await waitFor(disabled('Import settings…'));
+    finish();
+    await waitFor('!' + disabled('Import settings…'));
+    await says('backup', 'Profiles, devices and preferences in one file');
+    assert.equal(await focused(), 'Import settings…');
+
+    // A late dialog reply must not hide the session lock.
+    pending = new Promise<void>((resolve) => (finish = resolve));
+    opened = [backup];
+    await click('Import…');
     await waitFor(disabled('Import settings…'));
     assert.ok(await run(disabled('Export settings…')));
     assert.ok(await run(disabled('Reset to defaults…')));
@@ -1040,8 +1068,12 @@ async function smoke() {
     await waitFor('!' + disabled('Import settings…'));
 
     // Reset replaces the preview. A session dismisses confirmation and still allows an export.
+    await engine.updateSettings({ general: { theme: 'light' } });
+    await click('Import…');
+    await waitFor("document.activeElement.textContent==='Cancel'");
     await engine.updateSettings({ general: { theme: 'dark' } });
-    opened = [backup];
+    await afterPaint();
+    assert.equal(await run(`document.querySelector('[aria-label^="Restore settings"]')===null`), true);
     await click('Import…');
     await waitFor("document.activeElement.textContent==='Cancel'");
     await click('Reset…');
@@ -1054,13 +1086,29 @@ async function smoke() {
     for (const request of ['importSettings', 'restoreSettings', 'resetSettings'])
       await assert.rejects(run(`window.thorddd.${request}()`), /locked during a session/);
     assert.equal(engine.getSettings(), beforeSession);
+    // Exports are available during sessions and can finish after cleanup.
+    const saveDialog = dialog.showSaveDialog;
+    const pendingExport = new Promise<void>((resolve) => (finish = resolve));
+    dialog.showSaveDialog = async () => {
+      await pendingExport;
+      return { canceled: false, filePath: backup };
+    };
     await click('Export…');
-    await says('backup', 'Saved my-backup.json');
+    await waitFor(disabled('Export settings…'));
     await engine.stopSession();
     await says('reset', 'Clears profiles, device names and preferences');
+    finish();
+    await says('backup', 'Saved my-backup.json');
+    dialog.showSaveDialog = saveDialog;
     assert.equal(await run("[...document.querySelectorAll('button')].some(b=>b.textContent==='Restore')"), false);
 
     // Reset asks first, and the setup guide does not come back.
+    await doubleClick('[aria-label="Reset to defaults…"]');
+    await afterPaint();
+    assert.equal(engine.getSettings(), beforeSession);
+    assert.equal(await focused(), 'Cancel', 'Reset double-click focus');
+    press('Escape');
+    await waitFor("document.activeElement.getAttribute('aria-label')==='Reset to defaults…'");
     await click('Reset…');
     assert.equal(await focused(), 'Cancel');
     await click('Cancel');
@@ -1183,18 +1231,40 @@ async function smoke() {
   await click('Cancel');
   await waitFor(`document.activeElement===${clearer}`);
   // Clear History appears under the pointer, so the second click of a double-click must not count.
-  const at = await center('[aria-label="Clear recent sessions"]');
-  for (const clickCount of [1, 2])
-    for (const type of ['mouseDown', 'mouseUp'] as const)
-      page.sendInputEvent({ type, button: 'left', clickCount, ...at });
+  await doubleClick('[aria-label="Clear recent sessions"]');
   await waitFor(`${note}==='No undo.'`);
   await run('window.thorddd.getInitialState()');
   await afterPaint();
   assert.deepEqual(await sessions(), listed);
+  assert.equal(await focused(), 'Cancel', 'Clear History double-click focus');
   await click('Cancel');
   // A failed write keeps every row and says so without the path.
   fs.writeFileAtomic = async () => { throw Error("EACCES: open 'D:/Private Folder/history.json'"); };
   await assert.rejects(run('window.thorddd.clearSessionHistory()'), /STORAGE_FAILED/);
+  const denied = fs.writeFileAtomic;
+  let rejectClear = () => {};
+  const heldClear = new Promise<void>((resolve) => (rejectClear = resolve));
+  fs.writeFileAtomic = async (...args) => {
+    await heldClear;
+    return denied(...args);
+  };
+  await ask();
+  await click('Clear History');
+  await waitFor("document.querySelector('.clear-sessions button').disabled");
+  chord('1');
+  await board('ready');
+  chord('3');
+  await board('diagnostics');
+  assert.ok(await run("document.querySelector('.clear-sessions button').disabled"));
+  chord('F');
+  await waitFor("document.activeElement.matches('input')");
+  rejectClear();
+  await waitFor(`${note}==='Couldn’t clear. Try again.'`);
+  assert.ok(await run("document.activeElement.matches('input')"));
+  await ask();
+  press('Escape');
+  await waitFor(`document.activeElement===${clearer}`);
+  assert.equal(await run(note), '', 'Canceled history retry');
   await ask();
   await click('Clear History');
   await waitFor(`${note}==='Couldn’t clear. Try again.'&&document.activeElement===${clearer}`);
@@ -1208,6 +1278,7 @@ async function smoke() {
   press('Tab');
   press('Enter');
   await waitFor(`document.querySelector('.sessions').textContent==='No sessions yet.'&&${clearer}===null`);
+  assert.equal(await run('document.activeElement.id'), 'recent-sessions');
   press('Tab');
   await waitFor("document.activeElement.getAttribute('aria-label')==='Copy Diagnostics'");
   await engine.stopSession();
@@ -1475,6 +1546,14 @@ async function smoke() {
   await board('ready');
   assert.equal(engine.getSettings().preset, 'maximum-99m');
   assert.equal(win.isVisible(), false);
+
+  // The tray is available once the page loads, even if its first IPC reply is still pending.
+  let resume = () => {};
+  bootstrap = new Promise<void>((resolve) => (resume = resolve));
+  await win.loadFile(renderer);
+  openPreferences();
+  resume();
+  await board('settings');
 
   // Hidden --demo-state preset & board navigation cycle (zero visible windows, zero errors).
   const demoWin = new BrowserWindow({

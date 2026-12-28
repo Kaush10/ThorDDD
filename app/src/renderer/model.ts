@@ -273,6 +273,17 @@ export const isTyping = (target: EventTarget | null): boolean =>
   target instanceof HTMLElement &&
   (target.isContentEditable || target.matches('input:not([type=radio]), textarea, select'));
 
+// An inline confirmation can replace its trigger under the pointer. Mouse-down moves
+// focus before click runs, so blocking just the click leaves Enter armed.
+export const confirmationClicks = {
+  onMouseDownCapture(e: React.MouseEvent) {
+    if (e.detail > 1 && e.target instanceof Element && e.target.closest('button')) e.preventDefault();
+  },
+  onClickCapture(e: React.MouseEvent) {
+    if (e.detail > 1) e.stopPropagation();
+  },
+};
+
 /** False for a key that something else has handled, or that belongs to an IME or an open overlay. */
 export function canHandleKey(e: KeyboardEvent): boolean {
   return (

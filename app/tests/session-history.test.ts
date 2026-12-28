@@ -95,7 +95,7 @@ describe('recent sessions', () => {
       '\uFEFF' +
         JSON.stringify([
           ...invalid,
-          row,
+          { ...row, deviceSerial: SERIAL },
           { ...row, outcome: 'Error' },
           { ...row, sessionId: 'two', startedAt: 'invalid' },
         ]),
@@ -245,17 +245,18 @@ describe('recent sessions', () => {
     },
   );
 
-  it('docks and restores when the history file cannot be written', async () => {
+  it('docks and restores without leaking the path when history cannot be written', async () => {
     const fs = new InMemoryFileSystem();
     const write = fs.writeFileAtomic.bind(fs);
     fs.writeFileAtomic = async (file, content) => {
-      if (file.includes(SESSION_HISTORY_FILENAME)) throw Error('EPERM');
+      if (file.includes(SESSION_HISTORY_FILENAME)) throw Error("EPERM: open 'D:/Private Folder/history.json'");
       return write(file, content);
     };
     const { engine, outcomes } = await launch(fs);
     expect((await engine.startDock()).state).toBe('ActiveSession');
     expect((await engine.stopSession()).state).toBe('Connecting');
     expect(outcomes()).toEqual(['Clean exit']);
+    expect(JSON.stringify(engine.getLogs())).not.toContain('Private Folder');
   });
 
   it('still honors an emergency restore requested while the outcome is being saved', async () => {
@@ -277,6 +278,26 @@ describe('recent sessions', () => {
     expect(engine.getLastRecoveryNotice()?.kind).toBe('emergency-restored');
   });
 
+  it('does not put a cleared run back when a late emergency restore finishes', async () => {
+    const { engine, runner, fs } = await launch();
+    await engine.startDock();
+    engine.onSessionsChange((rows) => {
+      if (rows[0]?.outcome !== 'Clean exit') return;
+      void engine.emergencyRestore();
+      runner.onExecOnce(
+        (c) => c.args.includes('size'),
+        async () => {
+          await engine.clearSessionHistory();
+          return { exitCode: 0 };
+        },
+      );
+    });
+    await engine.stopSession();
+    expect(engine.getLastRecoveryNotice()?.kind).toBe('emergency-restored');
+    expect(engine.getRecentSessions()).toEqual([]);
+    expect(JSON.parse(await fs.readFile(HISTORY))).toEqual([]);
+  });
+
   it('clears the finished runs and still saves the one in progress', async () => {
     const { engine, fs } = await launch();
     await engine.startDock();
@@ -292,6 +313,18 @@ describe('recent sessions', () => {
     await engine.stopSession();
     expect(engine.getRecentSessions()).toMatchObject([{ sessionId, outcome: 'Clean exit' }]);
     expect(JSON.parse(await fs.readFile(HISTORY))).toEqual(engine.getRecentSessions());
+  });
+
+  it('finishes a pending clear before quitting even without a live session', async () => {
+    const fs = new InMemoryFileSystem();
+    fs.seedFile(HISTORY, JSON.stringify([run]));
+    const { engine } = await launch(fs);
+    const { land } = holdWrite(fs);
+    const cleared = engine.clearSessionHistory();
+    setImmediate(land);
+    await engine.shutdown();
+    expect(JSON.parse(await fs.readFile(HISTORY))).toEqual([]);
+    await cleared;
   });
 
   it('clears a run whose own save is still waiting', async () => {

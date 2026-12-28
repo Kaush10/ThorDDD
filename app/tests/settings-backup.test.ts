@@ -15,6 +15,7 @@ import {
   InMemoryFileSystem,
   MAX_BACKUP_BYTES,
   parseBackup,
+  PROFILE_LIMIT,
   sanitizeSettings,
   serializeBackup,
   SettingsStore,
@@ -313,6 +314,10 @@ describe('restore and reset', () => {
   it('keeps dialog and settings file paths out of errors and logs', async () => {
     const { api, chooseBackup, engine, fs } = await openApp();
     const denied = Error("Access denied: 'D:/Private Folder/settings.json'");
+    vi.spyOn(fs, 'writeFileAtomic').mockRejectedValueOnce(
+      Object.assign(new Error(denied.message), { code: 'EACCES', path: 'D:/Private Folder/settings.json' }),
+    );
+    await expect(api.updateSettings({ general: { startMinimized: true } })).rejects.toThrow(/^STORAGE_FAILED$/);
     chooseBackup.mockRejectedValueOnce(denied);
     await expect(api.importSettings()).rejects.toThrow(/^Could not open the backup dialog$/);
     vi.spyOn(fs, 'writeFileAtomic').mockRejectedValueOnce(denied);
@@ -360,6 +365,18 @@ describe('restore and reset', () => {
     await writeFile(file, bytes);
     chooseBackup.mockResolvedValueOnce(file);
     expect(await api.importSettings()).toEqual({ error: 'Could not open that file. Try another one.' });
+  });
+
+  it('rejects compact imports that exceed the saved profile limit', () => {
+    const text = edited(({ settings }) => {
+      settings.preset = 'balanced';
+      settings.devices = {};
+      settings.profiles = Array.from({ length: PROFILE_LIMIT + 1 }, (_, i) => ({
+        id: 'profile:' + i,
+        name: 'Desk ' + i,
+      }));
+    });
+    expect('error' in parseBackup(text)).toBe(true);
   });
 
   it('compacts large exports and never saves a backup too large to import', async () => {

@@ -17,7 +17,7 @@ const app = Object.assign(new EventEmitter(), {
   setLoginItemSettings: vi.fn(),
   relaunch: vi.fn(),
   quit: () => {},
-  exit: () => {},
+  exit: vi.fn(),
 });
 const nativeTheme = new EventEmitter();
 const screen = new EventEmitter();
@@ -100,6 +100,8 @@ beforeEach(() => {
   for (const emitter of [app, nativeTheme, screen]) emitter.removeAllListeners();
   app.isPackaged = true;
   app.setLoginItemSettings.mockClear();
+  app.relaunch.mockClear();
+  app.exit.mockClear();
   win = createWindow();
   whileStarting = () => {};
   tray = undefined;
@@ -165,11 +167,41 @@ describe('the window at startup', () => {
     await start(saved(), 'minimized');
     app.emit('before-quit', { preventDefault: () => {} });
     app.emit('second-instance');
-    expect(app.relaunch).toHaveBeenCalledExactlyOnceWith({ args: ['app-root'] });
+    expect(app.relaunch).toHaveBeenCalledExactlyOnceWith({ args: ['app-root', '--show'] });
+  });
+
+  it('shows a relaunch requested during shutdown even with Start minimized saved', async () => {
+    vi.spyOn(process, 'argv', 'get').mockReturnValue(['ThorDDD.exe', '--minimized']);
+    const from = saved({ startMinimized: true });
+    await start(from, 'minimized');
+    app.emit('before-quit', { preventDefault: () => {} });
+    app.emit('second-instance');
+    const { args } = app.relaunch.mock.calls[0]![0];
+    vi.resetModules();
+    app.removeAllListeners();
+    win = createWindow();
+    await start(from, ...args.map((arg: string) => arg.slice(2)));
+    expect(win.show).toHaveBeenCalledOnce();
   });
 });
 
 describe('the Windows sign-in entry', () => {
+  it('syncs a preference saved while quitting before exit', async () => {
+    await start(saved({ launchAtLogin: true, startMinimized: true }));
+    app.emit('before-quit', { preventDefault: () => {} });
+    publish(saved({ launchAtLogin: true }));
+    await vi.waitFor(() => expect(app.exit).toHaveBeenCalledWith(0));
+    expect(app.setLoginItemSettings).toHaveBeenCalledExactlyOnceWith({ openAtLogin: true, args: [] });
+    expect(win.webContents.send).not.toHaveBeenCalled();
+  });
+
+  it('leaves sign-in alone when only the window preference changes', async () => {
+    await start(saved());
+    publish(saved({ startMinimized: true }));
+    expect(app.setLoginItemSettings).not.toHaveBeenCalled();
+    expect(win.webContents.send).toHaveBeenCalledWith('thor:onSettingsChange', settings);
+  });
+
   it('follows both settings, and adds --minimized only for a minimized start', async () => {
     await start(saved());
     expect(app.setLoginItemSettings).not.toHaveBeenCalled();

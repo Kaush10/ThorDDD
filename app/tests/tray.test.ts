@@ -699,6 +699,24 @@ it('says so everywhere when another app holds the shortcut, and recovers with th
   }
 });
 
+it('fits the shortcut warning and window mode in the Windows tooltip with a long nickname', async () => {
+  vi.mocked(globalShortcut.register).mockReturnValue(false);
+  const { engine, dispose, tooltip } = await trayOnReadyEngine([A]);
+  try {
+    await engine.updateDevice(A, { nickname: 'Living room handheld for racing' });
+    await engine.updateSettings({
+      general: { globalStopShortcut: 'Ctrl+Alt+Shift+PageDown' },
+      display: { windowMode: 'windowed', alwaysOnTop: true },
+    });
+    await engine.startDock();
+    expect(tooltip()).toContain('Ctrl+Alt+Shift+PageDown unavailable · Windowed · Always on top');
+    expect(tooltip().length).toBeLessThanOrEqual(127);
+  } finally {
+    dispose();
+    await engine.stopSession();
+  }
+});
+
 it('keeps the session running when registration throws and retries on restart', async () => {
   const { engine, dispose, tooltip, menu } = await trayOnReadyEngine();
   vi.mocked(globalShortcut.register).mockImplementationOnce(() => {

@@ -19,7 +19,7 @@ interface QualityPresetDefinition {
   stream?: PresetStream;
 }
 
-const PRESET_STREAM_KEYS = [
+export const PRESET_STREAM_KEYS = [
   'topBitrateMbps',
   'bottomBitrateMbps',
   'videoCodec',

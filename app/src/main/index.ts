@@ -113,15 +113,30 @@ async function live() {
   let closing = false;
   let dispose: (() => void) | undefined;
   let detachListeners: (() => void) | undefined;
+  let lastLogin: ThorSettings['general'] | undefined;
+  function syncLogin({ general }: ThorSettings) {
+    const { launchAtLogin, startMinimized } = general;
+    if (
+      lastLogin &&
+      (launchAtLogin !== lastLogin.launchAtLogin ||
+        (launchAtLogin && startMinimized !== lastLogin.startMinimized))
+    ) {
+      app.setLoginItemSettings({
+        openAtLogin: launchAtLogin,
+        args: [...(app.isPackaged ? [] : [root]), ...(startMinimized ? ['--minimized'] : [])],
+      });
+    }
+    lastLogin = general;
+  }
   app.on('before-quit', (e) => {
     e.preventDefault();
     if (closing) return;
     closing = true;
-    // Keep the lock until restoration finishes. Honor a launch during that interval once,
-    // without the --minimized that only described how this run was started.
-    app.once('second-instance', () =>
-      app.relaunch({ args: process.argv.slice(1).filter((arg) => arg !== '--minimized') }),
-    );
+    // A second launch asks to see the window, even when Start minimized is saved.
+    app.once('second-instance', () => {
+      const args = process.argv.slice(1).filter((arg) => !/^--(minimized|show)(=|$)/i.test(arg));
+      app.relaunch({ args: [...args, '--show'] });
+    });
     let code = 0;
     for (const release of [detachListeners, dispose]) {
       try {
@@ -134,19 +149,26 @@ async function live() {
     // Several device and desktop commands can each take five seconds. A forced exit
     // leaves the journal for recovery and must never count as a successful shutdown.
     const deadline = setTimeout(() => app.exit(1), 60_000);
-    engine.shutdown().finally(() => clearTimeout(deadline)).then(
-      () => app.exit(code),
-      () => app.exit(1),
-    );
+    engine.shutdown()
+      // The final settings write can land after the window and its listeners are gone.
+      .then(() => syncLogin(engine.getSettings()))
+      .finally(() => clearTimeout(deadline))
+      .then(() => app.exit(code), () => app.exit(1));
   });
   // Another launch during startup asks for the window, even when this start is minimized.
-  let summoned = false;
-  app.once('second-instance', () => {
+  let summoned = app.commandLine.hasSwitch('show');
+  const summon = () => {
     summoned = true;
-  });
-  await engine.start();
+  };
+  app.once('second-instance', summon);
+  try {
+    await engine.start();
+  } finally {
+    app.off('second-instance', summon);
+  }
   if (closing) return;
   const { onboardingCompleted, general } = engine.getSettings();
+  lastLogin = general;
   const minimized =
     onboardingCompleted &&
     !summoned &&
@@ -168,17 +190,6 @@ async function live() {
   function send<K extends keyof Events>(event: K, data: Events[K]) {
     if (!closing && canSendTo(win)) win.webContents.send('thor:' + event, data);
   }
-  let { launchAtLogin, startMinimized } = general;
-  function settings(s: ThorSettings) {
-    if (launchAtLogin !== s.general.launchAtLogin || startMinimized !== s.general.startMinimized) {
-      ({ launchAtLogin, startMinimized } = s.general);
-      app.setLoginItemSettings({
-        openAtLogin: launchAtLogin,
-        args: [...(app.isPackaged ? [] : [root]), ...(startMinimized ? ['--minimized'] : [])],
-      });
-    }
-    send('onSettingsChange', s);
-  }
   const onThemeUpdated = () => {
     if (closing || win.isDestroyed()) return;
     win.setBackgroundColor(canvas());
@@ -195,7 +206,10 @@ async function live() {
   screen.on('display-added', displays);
   screen.on('display-removed', displays);
   screen.on('display-metrics-changed', displays);
-  const offEngine = forwardEngineEvents(engine, win, settings);
+  const offEngine = forwardEngineEvents(engine, win, (settings) => {
+    syncLogin(settings);
+    send('onSettingsChange', settings);
+  });
   detachListeners = () => {
     nativeTheme.off('updated', onThemeUpdated);
     screen.off('display-added', displays);

@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useRef, useState } from 'react';
+import { Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   codecLabel,
   currentPreset,
@@ -43,6 +43,8 @@ import {
 } from './kit';
 import {
   audio,
+  canHandleKey,
+  confirmationClicks,
   describeArrangement,
   editableDevices,
   presets,
@@ -894,7 +896,6 @@ function DeviceRow({ ui, item, divider }: { ui: UI; item: EditableDevice; divide
 }
 
 function General({ ui }: { ui: UI }) {
-  const [busy, setBusy] = useState(false);
   const {
     settings: { general: g },
     update,
@@ -942,7 +943,7 @@ function General({ ui }: { ui: UI }) {
       </Surface>
       <h2>Shortcuts &amp; setup</h2>
       <Surface>
-        {/* New rows when the lock changes, so no recording or confirmation outlives the start of a session. */}
+        {/* A recording ends when the session starts. */}
         <StopShortcut key={`shortcut-${locked}`} ui={ui} />
         <PrefRow
           style={{ height: 40 }}
@@ -957,31 +958,36 @@ function General({ ui }: { ui: UI }) {
             />
           }
         />
-        <SettingsBackup key={`backup-${locked}`} ui={ui} busy={busy} setBusy={setBusy} />
+        <SettingsBackup ui={ui} />
       </Surface>
     </>
   );
 }
 
-function SettingsBackup({
-  ui: { snapshot, isDemoMode },
-  busy,
-  setBusy,
-}: {
-  ui: UI;
-  busy: boolean;
-  setBusy: (busy: boolean) => void;
-}) {
+function SettingsBackup({ ui: { snapshot, settings, isDemoMode } }: { ui: UI }) {
   const locked = locksSettings(snapshot.state);
+  const [busy, setBusy] = useState(false);
+  const importing = useRef(false);
   const [confirmation, setConfirmation] = useState<BackupPreview | 'reset' | null>(null);
   const confirming = confirmation === 'reset';
   const preview = confirming ? null : confirmation;
   const [note, setNote] = useState<{ text: string; warn?: boolean; reset?: boolean } | null>(null);
-  const [returned, setReturned] = useState<'import' | 'reset'>();
-  const close = () => {
+  const [origin, setOrigin] = useState<'export' | 'import' | 'reset'>();
+  const trigger = useRef<HTMLButtonElement>(null);
+  const close = () => setConfirmation(null);
+  // Export may finish across a session boundary. An outstanding import may not.
+  useLayoutEffect(() => {
+    importing.current = false;
+    setNote(null);
+  }, [locked]);
+  // The main process invalidates the preview when settings change or a session starts.
+  useLayoutEffect(() => {
     setConfirmation(null);
-    setReturned(confirming ? 'reset' : 'import');
-  };
+  }, [settings, locked]);
+  useLayoutEffect(() => {
+    if (!busy && !confirmation && document.activeElement === document.body)
+      trigger.current?.focus();
+  }, [busy, confirmation]);
   const run = async (action: () => Promise<void>) => {
     if (isDemoMode) return;
     setBusy(true);
@@ -993,6 +999,7 @@ function SettingsBackup({
     }
   };
   const exportSettings = async () => {
+    setOrigin('export');
     try {
       const file = await window.thorddd.exportSettings();
       if (!file) return;
@@ -1003,14 +1010,17 @@ function SettingsBackup({
     }
   };
   const importSettings = async () => {
+    setOrigin('import');
+    importing.current = true;
     try {
       const chosen = await window.thorddd.importSettings();
-      if (!chosen) return;
+      if (!importing.current || !chosen) return;
       if ('error' in chosen) setNote({ text: chosen.error, warn: true });
       else if (chosen.summary) setConfirmation(chosen);
       else setNote({ text: `${chosen.file} matches your current settings` });
     } catch {
-      setNote({ text: 'Could not open the backup. Try importing it again.', warn: true });
+      if (importing.current)
+        setNote({ text: 'Could not open the backup. Try importing it again.', warn: true });
     }
   };
   const restore = async ({ file }: BackupPreview) => {
@@ -1068,6 +1078,7 @@ function SettingsBackup({
           <Fragment key="view">
             <Button
               label="Export…"
+              ref={origin === 'export' ? trigger : undefined}
               name="Export settings…"
               size="regular"
               variant="secondary"
@@ -1080,7 +1091,7 @@ function SettingsBackup({
               size="regular"
               variant="secondary"
               disabled={locked || busy || confirming}
-              autoFocus={returned === 'import'}
+              ref={origin === 'import' ? trigger : undefined}
               onClick={() => void run(importSettings)}
             />
           </Fragment>
@@ -1122,8 +1133,9 @@ function SettingsBackup({
             size="regular"
             variant="secondary"
             disabled={locked || busy}
-            autoFocus={returned === 'reset'}
+            ref={origin === 'reset' ? trigger : undefined}
             onClick={() => {
+              setOrigin('reset');
               setNote(null);
               setConfirmation('reset');
             }}
@@ -1133,10 +1145,16 @@ function SettingsBackup({
     />
   );
   return (
-    <>
+    <div
+      style={{ display: 'contents' }}
+      {...confirmationClicks}
+      onKeyDown={(e) => {
+        if (e.key === 'Escape' && confirmation && !busy && canHandleKey(e.nativeEvent)) close();
+      }}
+    >
       {backupRow}
       {resetRow}
-    </>
+    </div>
   );
 }
 

@@ -15,6 +15,7 @@ import {
   matchPreset,
   parseNickname,
   parseProfileName,
+  PRESET_STREAM_KEYS,
   presetStreamOf,
 } from './presets';
 import { checkShortcut, DEFAULT_STOP_SHORTCUT } from './shortcut';
@@ -356,7 +357,13 @@ export class SettingsStore {
   ): Promise<ThorSettings> {
     const sanitized = sanitizeSettings(settings);
     const serialized = `${JSON.stringify(sanitized, null, 2)}\n`;
-    await this.fs.writeFileAtomic(this.filePath, serialized);
+    try {
+      await this.fs.writeFileAtomic(this.filePath, serialized);
+    } catch (error) {
+      // Node includes both file names in an atomic rename failure sent back over IPC.
+      if ((error as NodeJS.ErrnoException)?.path) throw Error('STORAGE_FAILED');
+      throw error;
+    }
     return sanitized;
   }
 
@@ -377,8 +384,8 @@ export class SettingsStore {
     // sanitizeSettings names the preset again only when the edit touches what a preset stores. An
     // arrangement belongs to profiles alone, so it can only leave one or complete one.
     const renames =
-      Object.keys(stream).some((key) => key !== 'useVirtualDesktop') ||
-      (ARRANGEMENT_KEYS.some((key) => key in display) &&
+      PRESET_STREAM_KEYS.some((key) => merged.stream[key] !== current.stream[key]) ||
+      (ARRANGEMENT_KEYS.some((key) => merged.display[key] !== current.display[key]) &&
         [current.preset, matchPreset(merged)].some(isProfileId));
     return this.save({ ...merged, preset: patch.preset ?? (renames ? undefined : current.preset) });
   }

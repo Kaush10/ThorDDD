@@ -40,7 +40,10 @@ declare global {
 const query = new URLSearchParams(location.search);
 const demo = query.has('demo') ? parseBoard(query.get('demo')) : null;
 const theme = query.get('theme') === 'dark' ? 'dark' : 'light';
-function App({ initial }: { initial: AppBootstrapPayload }) {
+function App({ initial, onOpenPreferences }: {
+  initial: AppBootstrapPayload;
+  onOpenPreferences: (open: () => void) => () => void;
+}) {
   const [data, set] = useState(initial);
   const logStoreRef = useRef<ReturnType<typeof createLogStore> | null>(null);
   if (!logStoreRef.current) logStoreRef.current = createLogStore(initial.recentLogs);
@@ -52,8 +55,7 @@ function App({ initial }: { initial: AppBootstrapPayload }) {
   const setup = route.startsWith('onboarding');
   const preferences = route.startsWith('settings');
   // Every way into Preferences returns to the pane that was open last.
-  const [lastPane, setLastPane] = useState<Board>('settings');
-  if (preferences && lastPane !== route) setLastPane(route);
+  const lastPane = useRef<Board>(preferences ? route : 'settings');
   const section = setup
     ? 'onboarding'
     : preferences
@@ -76,12 +78,13 @@ function App({ initial }: { initial: AppBootstrapPayload }) {
     }
     return subscribeToBridge(window.thorddd, set, logStore.update);
   }, [logStore]);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (demo) return;
-    return window.thorddd.onOpenPreferences(() =>
-      go((current) => preferencesFrom(current, lastPane)),
-    );
-  }, [lastPane]);
+    return onOpenPreferences(() => {
+      const pane = lastPane.current;
+      go((current) => preferencesFrom(current, pane));
+    });
+  }, [onOpenPreferences]);
   // Only a new approval request should advance setup after the user goes Back.
   const approvalSerial = snapshot.state === 'Unauthorized' ? snapshot.device.serial : null;
   useEffect(() => {
@@ -113,6 +116,7 @@ function App({ initial }: { initial: AppBootstrapPayload }) {
     ...data,
     board,
     go: (next) => {
+      if (next.startsWith('settings')) lastPane.current = next;
       if (demo && !next.startsWith('settings') && next !== 'diagnostics') {
         set((d) => ({
           ...d,
@@ -187,7 +191,7 @@ function App({ initial }: { initial: AppBootstrapPayload }) {
   const openSection = (next: string) =>
     ui.go(
       next === 'Preferences'
-        ? lastPane
+        ? lastPane.current
         : next === 'Diagnostics'
           ? 'diagnostics'
           : companionBoard(snapshot),
@@ -218,11 +222,10 @@ function App({ initial }: { initial: AppBootstrapPayload }) {
                 <Setup ui={ui} />
               ) : preferences ? (
                 <Preferences ui={ui} />
-              ) : board === 'diagnostics' ? (
-                <Diagnostics ui={ui} />
               ) : (
-                <Companion ui={ui} />
+                board !== 'diagnostics' && <Companion ui={ui} />
               )}
+              <Diagnostics ui={ui} visible={board === 'diagnostics'} />
             </>
           )}
         </div>
@@ -235,7 +238,19 @@ async function mount() {
   if (!rootEl) return;
   const bridge = window.thorddd;
   if (!demo && !bridge) return;
-  const initial = demo ? fixture(demo, theme, __DEMO_DEFAULTS__) : await bridge.getInitialState();
-  createRoot(rootEl).render(<App initial={initial} />);
+  // The tray can open as soon as the page loads, before the first IPC reply or React commit.
+  let requested = false;
+  const stop = demo ? undefined : bridge.onOpenPreferences(() => { requested = true; });
+  const onOpenPreferences = (open: () => void) => {
+    stop?.();
+    if (requested) open();
+    return bridge.onOpenPreferences(open);
+  };
+  try {
+    const initial = demo ? fixture(demo, theme, __DEMO_DEFAULTS__) : await bridge.getInitialState();
+    createRoot(rootEl).render(<App initial={initial} onOpenPreferences={onOpenPreferences} />);
+  } catch {
+    stop?.();
+  }
 }
-void mount().catch(() => {});
+void mount();
