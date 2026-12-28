@@ -31,9 +31,13 @@ export function locksSettings(state: EngineStateName): boolean {
   return state === 'Docking' || state === 'ActiveSession' || state === 'CleaningUp';
 }
 
+export function hasPendingStreams(journal?: SessionJournal | null): boolean {
+  return !!(journal?.scrcpyPids.top || journal?.scrcpyPids.bottom);
+}
+
 /** A deferred desktop can be carried forward, a live stream or Android reset cannot. */
 export function blocksDocking(journal?: SessionJournal | null): boolean {
-  return !!(journal?.pendingAndroidRestore || journal?.scrcpyPids.top || journal?.scrcpyPids.bottom);
+  return !!journal?.pendingAndroidRestore || hasPendingStreams(journal);
 }
 
 export function sessionPreset(snapshot: EngineSnapshot): SessionPreset | undefined {
@@ -438,6 +442,7 @@ export function transitionSnapshot(
       const toolHealth = 'toolHealth' in current ? current.toolHealth : undefined;
       return {
         state: 'Error',
+        ...('device' in current && { device: current.device }),
         ...(toolHealth ? { toolHealth } : {}),
         error: event.error,
         previousState: current.state,

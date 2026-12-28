@@ -1,7 +1,6 @@
 import crypto from 'node:crypto';
 import path from 'node:path';
 import { isAdbSerial } from './adb-client';
-import { DEFAULT_VIRTUAL_DESKTOP_NAME } from './virtual-desktop';
 import type { LogBuffer } from './log-buffer';
 import type { Clock, FileSystemPort } from './ports';
 import { NodeFileSystemPort, SystemClock } from './ports';
@@ -81,7 +80,8 @@ export function isValidSessionJournal(value: unknown): value is SessionJournal {
     typeof value.virtualDesktop.enabled !== 'boolean' ||
     (value.pendingDesktopCleanup && !value.virtualDesktop.createdName) ||
     (value.virtualDesktop.createdName !== undefined &&
-      value.virtualDesktop.createdName !== DEFAULT_VIRTUAL_DESKTOP_NAME) ||
+      (typeof value.virtualDesktop.createdName !== 'string' ||
+        !/^ThorDDD(?:-[0-9a-f]{8})?$/.test(value.virtualDesktop.createdName))) ||
     (value.virtualDesktop.originalIndex !== undefined &&
       !isNonNegativeSafeInt(value.virtualDesktop.originalIndex))
   ) {

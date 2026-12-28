@@ -170,6 +170,8 @@ describe('readiness of the Ayn Thor', () => {
     const phone = await device('PHONE-1 device model:Pixel_9');
     expect(phone).toMatchObject({ level: 'note', status: 'Not recognized' });
     expect(phone.detail).toContain('PHONE-1');
+    await engine.updateSettings({ general: { autoDockOnConnect: true } });
+    expect((await engine.pollDevicesOnce()).state).toBe('Connecting');
   });
 
   it('asks for the handheld a crash left changed before another one can start', async () => {
@@ -256,6 +258,16 @@ describe('the checklist on screen', () => {
 
   const render = (board: typeof Companion | typeof Diagnostics, ui: UI) =>
     renderToStaticMarkup(createElement(board, { ui }));
+
+  it('does not promise a dedicated desktop when the helper is unavailable', async () => {
+    const { pc, engine, device, ui } = setup();
+    pc.fs.seedFile('bin/VirtualDesktop11-24H2.exe', '');
+    await engine.start();
+    await device(THOR);
+    const board = render(Companion, ui());
+    expect(board).toContain('Start Dual-Screen');
+    expect(board).not.toContain('Dedicated desktop');
+  });
 
   it('puts the next step for the cable in the waiting headline', async () => {
     const { engine, device, ui } = setup();

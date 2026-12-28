@@ -225,13 +225,13 @@ function selectSecondaryDisplay(
 
 export class DisplayDiscoveryService {
   private readonly adb: AdbClient;
-  private readonly runner: CommandRunner;
+  private readonly runner: CommandRunner | null;
   private readonly tools: BundledToolPaths;
   private readonly logger?: LogBuffer;
 
   constructor(deps: {
     adb: AdbClient;
-    runner: CommandRunner;
+    runner: CommandRunner | null;
     tools: BundledToolPaths;
     logger?: LogBuffer;
   }) {
@@ -288,7 +288,7 @@ export class DisplayDiscoveryService {
     }
 
     // Tier 2: scrcpy --list-displays
-    const scrcpyRes = await this.runner.exec(
+    const scrcpyRes = await this.runner?.exec(
       this.tools.scrcpyPath,
       [`--serial=${serial}`, '--list-displays'],
       {
@@ -301,7 +301,7 @@ export class DisplayDiscoveryService {
     if (signal?.aborted) {
       throw new SleepAbortedError('Display discovery aborted');
     }
-    if (scrcpyRes.exitCode === 0 && !scrcpyRes.timedOut) {
+    if (scrcpyRes?.exitCode === 0 && !scrcpyRes.timedOut) {
       const combined = `${scrcpyRes.stdout}\n${scrcpyRes.stderr}`;
       const parsed = parseScrcpyListDisplays(combined).filter((d) => !excludedIds.has(d.id));
       const selected = selectSecondaryDisplay(parsed);

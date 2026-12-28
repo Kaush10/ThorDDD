@@ -208,8 +208,18 @@ async function smoke() {
   await click('‹  Back');
   await board('onboarding-2');
   await engine.pollDevicesOnce();
+  await afterPaint();
+  assert.ok(await run("document.querySelector('[data-board=onboarding-2]') !== null"));
+  attached = [second];
+  await engine.pollDevicesOnce();
+  await board('onboarding-3');
+  assert.ok(await run(`document.body.innerText.includes('${second}')`));
+  attached = [];
+  await engine.pollDevicesOnce();
+  await board('onboarding-2');
   await click('Continue');
   await board('onboarding-3');
+  attached = [first];
   status = 'device';
   await engine.pollDevicesOnce();
   await board('ready');
@@ -224,8 +234,16 @@ async function smoke() {
   await board('ready');
   await click('Start Dual-Screen');
   await board('active');
+  const topStream = runner.spawned[0]!;
+  topStream.ignoreSigterm = true;
+  runner.onExecOnce((c) => c.basename === 'tasklist', () => ({ exitCode: 1 }));
   await click('End Session');
   await board('ready');
+  await waitFor("document.body.innerText.includes('Retry Cleanup')");
+  topStream.closeCleanly();
+  await click('Retry Cleanup');
+  await waitFor("document.body.innerText.includes('Start Dual-Screen')");
+  assert.equal(runner.spawned.length, 2);
 
   const start =
     "[...document.querySelectorAll('button')].find(b=>b.textContent==='Start Dual-Screen')";
