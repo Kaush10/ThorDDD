@@ -719,6 +719,78 @@ async function smoke() {
   await click('All');
   await waitFor(`${log}.textContent.includes('Stress error #1500')`);
 
+  // Reading older lines holds the view still as new ones arrive, until Jump to latest.
+  const search = "document.querySelector('[aria-label=\"Filter session log\"]')";
+  const count = "document.querySelector('.count').textContent";
+  const jump = "document.querySelector('.jump')";
+  const pinned = `${log}.scrollHeight-${log}.scrollTop-${log}.clientHeight<2`;
+  const type = (text: string) => {
+    for (const keyCode of text)
+      for (const event of ['keyDown', 'char', 'keyUp'] as const)
+        page.sendInputEvent({ type: event, keyCode });
+  };
+  assert.equal(await run(`${jump}===null`), true);
+  await run(`${log}.scrollTop = 4400; ${log}.dispatchEvent(new Event('scroll'))`);
+  await waitFor(`${jump}&&${log}.textContent.includes('Stress info #701')`);
+  logger.info('engine', 'Arrived while reading');
+  await run('window.thorddd.getInitialState()');
+  await afterPaint();
+  assert.equal(await run(`${log}.scrollTop`), 4400);
+  assert.equal(await run(`${log}.textContent.includes('Arrived while reading')`), false);
+  await click('Jump to latest');
+  await waitFor(`${jump}===null&&${log}.textContent.includes('Arrived while reading')&&${pinned}`);
+  assert.equal(await run(`document.activeElement===${log}`), true);
+  logger.info('engine', 'Followed again');
+  await waitFor(`${log}.textContent.includes('Followed again')&&${pinned}`);
+
+  // Search from the keyboard, together with the severity. It returns to the newest match.
+  await run(`${log}.scrollTop = 0; ${log}.dispatchEvent(new Event('scroll'))`);
+  await waitFor(jump);
+  page.focus();
+  press('F', 'control');
+  await waitFor(`document.activeElement===${search}`);
+  type('stress ERR');
+  await waitFor(`${count}==='40 of 1000'`);
+  await waitFor(`${jump}===null&&${log}.textContent.includes('Stress error #1500')&&${pinned}`);
+  assert.equal(await run(`${log}.textContent.includes('Stress info')`), false);
+  await click('Warnings');
+  await waitFor(`${count}==='0 matches'&&${log}.textContent==='No matching log lines.'`);
+  await click('Errors');
+  await waitFor(`${count}==='40 of 1000'`);
+  await click('All');
+
+  // Escape clears the text, then leaves the field. A slash opens search but can also be typed.
+  await run(`${search}.focus()`);
+  press('Escape');
+  await waitFor(`${search}.value===''&&${count}===''`);
+  assert.equal(await run(`document.activeElement===${search}`), true);
+  press('Escape');
+  await waitFor(`document.activeElement!==${search}`);
+  type('/');
+  await waitFor(`document.activeElement===${search}`);
+  assert.equal(await run(`${search}.value`), '');
+  type('/');
+  await waitFor(`${search}.value==='/'&&${count}==='0 matches'`);
+  await run("document.querySelector('[aria-label=\"Clear filter\"]').click()");
+  await waitFor(`${search}.value===''&&document.activeElement===${search}`);
+
+  // Clear empties this view for the rest of the run. The engine and its report keep every line.
+  const clear = "document.querySelector('[aria-label=\"Clear session log\"]')";
+  await click('Clear');
+  await waitFor(`${log}.textContent==='Log cleared. The report keeps earlier lines.'&&${clear}.disabled`);
+  assert.equal(engine.getLogs().length, 1000);
+  copied = '';
+  await click('Copy');
+  await reported('Copied to the clipboard');
+  assert.ok(copied.includes('Followed again'), 'The report should keep cleared lines');
+  await click('Companion');
+  await click('Diagnostics');
+  await board('diagnostics');
+  assert.equal(await run(`${log}.textContent.startsWith('Log cleared.')`), true);
+  logger.warn('engine', 'After clearing');
+  await waitFor(`${log}.querySelectorAll('div').length===1&&${log}.textContent.includes('After clearing')`);
+  assert.equal(await run(`${clear}.disabled`), false);
+
   // Background log flood while on Companion must not disrupt ready state or drop logs.
   await click('Companion');
   attached = [second];
@@ -825,7 +897,7 @@ async function smoke() {
   }
   await engine.shutdown();
   console.log(
-    'Sandboxed Electron smoke & stress gauntlet passed: onboarding, preset, dock, device choice, device nicknames and presets, stop shortcut, settings backup and reset, session history, log flood, poll storm, hot-plug churn, hidden demo cycle, teardown, diagnostics. No renderer errors.',
+    'Sandboxed Electron smoke & stress gauntlet passed: onboarding, preset, dock, device choice, device nicknames and presets, stop shortcut, settings backup and reset, session history, log flood, log search, jump and clear, poll storm, hot-plug churn, hidden demo cycle, teardown, diagnostics. No renderer errors.',
   );
 }
 app.on('window-all-closed', () => {});

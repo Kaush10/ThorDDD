@@ -158,7 +158,8 @@ h2 {
   padding-left: 4px;
 }
 .prefs h2,
-main section:first-child h2 {
+main section:first-child h2,
+.between h2 {
   padding-bottom: 1px;
 }
 .summary {
@@ -316,6 +317,7 @@ time {
 }
 .between {
   height: 19px;
+  flex-shrink: 0;
   justify-content: space-between;
 }
 /* The heading block shrinks to its text. The choice needs the full row to truncate a serial. */
@@ -586,11 +588,12 @@ nav button[aria-pressed='true'] span {
 }
 .toolbar {
   height: 48px;
-  padding-inline: 10px;
-  justify-content: space-between;
+  gap: 10px;
+  padding-inline: 10px 14px;
   flex-shrink: 0;
 }
 .logs {
+  flex-grow: 1;
   gap: 4px;
   padding: 14px;
   color: var(--text-secondary);
@@ -598,6 +601,66 @@ nav button[aria-pressed='true'] span {
   white-space: pre;
   user-select: text;
   overflow: auto;
+}
+.logs:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+  border-radius: 0 0 11px 11px;
+}
+.count {
+  padding-right: 4px;
+  font-variant-numeric: tabular-nums;
+}
+.search {
+  gap: 6px;
+  min-width: 0;
+  padding-inline: 8px 5px;
+}
+.search svg,
+.jump svg {
+  flex-shrink: 0;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.search input::-webkit-search-cancel-button {
+  display: none;
+}
+.search button {
+  flex-shrink: 0;
+  padding: 3px;
+}
+.search button svg {
+  display: block;
+}
+.search circle {
+  fill: var(--text-tertiary);
+  stroke: none;
+}
+.search button path {
+  stroke: var(--surface);
+}
+.jump {
+  position: absolute;
+  /* Clear of the horizontal scrollbar. */
+  bottom: 24px;
+  left: 50%;
+  translate: -50%;
+  gap: 6px;
+  height: 28px;
+  padding-inline: 12px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-pill);
+  background: var(--surface);
+  box-shadow: 0 2px 8px rgb(0 0 0 / 14%);
+  color: var(--text-primary);
+  font-weight: 600;
+}
+[data-theme='dark'] .jump {
+  background: var(--hover);
+  box-shadow: 0 2px 10px rgb(0 0 0 / 45%);
 }
 .logs span,
 .menu > div > span {

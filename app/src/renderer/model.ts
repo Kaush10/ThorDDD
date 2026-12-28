@@ -170,16 +170,33 @@ export function mergeLogEntries(
 }
 
 export interface LogStore {
+  /** The entries logged since the last `clear`. */
   get: () => LogEntry[];
+  /** Hides everything logged so far. The engine keeps it for the diagnostics report. */
+  clear: () => void;
+  isCleared: () => boolean;
   subscribe: (listener: () => void) => () => void;
   update: (updater: (prev: LogEntry[]) => LogEntry[]) => void;
 }
 
 export function createLogStore(initial: LogEntry[]): LogStore {
   let entries = initial;
+  let shown = initial;
+  let clearedThroughId: number | null = null;
   const listeners = new Set<() => void>();
+  const show = (next: LogEntry[]) => {
+    shown = next;
+    for (const listener of listeners) listener();
+  };
   return {
-    get: () => entries,
+    get: () => shown,
+    clear: () => {
+      const newest = entries.at(-1);
+      if (!newest) return;
+      clearedThroughId = newest.id;
+      show([]);
+    },
+    isCleared: () => clearedThroughId !== null,
     subscribe: (listener) => {
       listeners.add(listener);
       return () => {
@@ -190,9 +207,36 @@ export function createLogStore(initial: LogEntry[]): LogStore {
       const next = updater(entries);
       if (next === entries) return;
       entries = next;
-      for (const listener of listeners) listener();
+      // Ids below the mark mean that the log started over, so the mark no longer applies.
+      if (clearedThroughId !== null && (next.at(-1)?.id ?? 0) < clearedThroughId) {
+        clearedThroughId = null;
+      }
+      const mark = clearedThroughId;
+      show(mark === null ? next : next.filter((e) => e.id > mark));
     },
   };
+}
+
+export const LOG_FILTERS = { All: null, Warnings: 'warn', Errors: 'error' } as const;
+export type LogFilter = keyof typeof LOG_FILTERS;
+
+/** The entries at this severity whose message contains the query, in any letter case. */
+export function filterLogs(entries: LogEntry[], filter: LogFilter, query: string): LogEntry[] {
+  const level = LOG_FILTERS[filter];
+  const text = query.trim().toLowerCase();
+  if (!level && !text) return entries;
+  return entries.filter(
+    (e) => (!level || e.level === level) && (!text || e.message.toLowerCase().includes(text)),
+  );
+}
+
+/** Ctrl+F anywhere, or a slash that is not being typed into a field. */
+export function opensLogSearch(
+  { key, ctrlKey, altKey, metaKey }: Pick<KeyboardEvent, 'key' | 'ctrlKey' | 'altKey' | 'metaKey'>,
+  typing: boolean,
+): boolean {
+  if (altKey || metaKey) return false;
+  return ctrlKey ? key.toLowerCase() === 'f' : key === '/' && !typing;
 }
 
 export function subscribeToBridge(
