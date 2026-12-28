@@ -153,16 +153,16 @@ export function selectPreferredDevice(
   return devices.find((d) => d.status === 'device') ?? match ?? devices[0];
 }
 
-export function normalizeStayOnRestoreValue(rawStdout: string): number {
+function parseStayOnSetting(rawStdout: string): number | null {
   const trimmed = rawStdout.trim();
-  if (!/^\d+$/.test(trimmed)) {
-    return 0;
-  }
-  const value = Number.parseInt(trimmed, 10);
-  if (Number.isNaN(value) || value < 0 || value > 6) {
-    return 0;
-  }
-  return value;
+  if (trimmed === 'null') return 0;
+  // Android combines AC, USB, wireless and dock charging. 7 is our own wake override.
+  if (!/^(?:[0-9]|1[0-5])$/.test(trimmed)) return null;
+  return trimmed === '7' ? 0 : Number(trimmed);
+}
+
+export function normalizeStayOnRestoreValue(rawStdout: string): number {
+  return parseStayOnSetting(rawStdout) ?? 0;
 }
 
 function isDeviceUnreachableResult(result: ExecResult): boolean {
@@ -257,10 +257,11 @@ export class AdbClient {
       { timeoutMs: 5_000, signal },
     );
     checkConnection(res);
-    if (res.exitCode !== 0 || res.timedOut || !/^(?:[0-7]|null)$/.test(res.stdout.trim())) {
+    const value = parseStayOnSetting(res.stdout);
+    if (res.exitCode !== 0 || res.timedOut || value === null) {
       throw new AdbServerError('Could not read the original stay-awake setting', res.stderr);
     }
-    return normalizeStayOnRestoreValue(res.stdout);
+    return value;
   }
 
   private setStayOnWhilePluggedIn(
@@ -413,7 +414,7 @@ export class AdbClient {
     signal?: AbortSignal,
   ): Promise<AdbRestoreResult> {
     const displayArg = String(bottomDisplayId);
-    const safeStayOn = restoreStayOn >= 0 && restoreStayOn <= 6 ? Math.trunc(restoreStayOn) : 0;
+    const safeStayOn = normalizeStayOnRestoreValue(String(restoreStayOn));
     const errors: string[] = [];
 
     let deviceUnreachable = false;

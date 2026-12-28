@@ -71,7 +71,7 @@ export function parseCurrentDesktopResult(result: ExecResult): { ok: boolean; in
 }
 
 function isCommandSuccessful(result: ExecResult, expected: RegExp, targetIndex?: number): boolean {
-  if (!completed(result) || hasStdoutError(result.stdout)) return false;
+  if (!completed(result)) return false;
   const output = result.stdout.trim();
   if (!output) return result.exitCode === 0;
   const match = expected.exec(output);
@@ -123,7 +123,7 @@ export class VirtualDesktopManager {
       ['/New', `/Name:${desktopName}`, '/Switch:LAST'], options?.signal,
     );
 
-    if (!isCommandSuccessful(createRes, CREATE_OUTPUT)) {
+    if (!isCommandSuccessful(createRes, CREATE_OUTPUT) || hasStdoutError(createRes.stdout)) {
       const detail = createRes.stderr.trim() || `exit ${String(createRes.exitCode)}`;
       const warning = `VD_UNAVAILABLE: Dedicated Virtual Desktop creation failed (${detail}); continuing on active desktop.`;
       this.logger?.warn('vd', warning, { exitCode: createRes.exitCode ?? -1 });

@@ -155,6 +155,9 @@ function checkMonitors(input: Parameters<typeof checkReadiness>[0]): ReadinessCh
   if (inSession && !(number(topMonitor.id) && number(bottomMonitor.id))) {
     return note('Monitor not connected', 'End the session and start again to move its screen.');
   }
+  if (monitors.length === 1) {
+    return note('One monitor', 'Connect another to give each screen its own monitor.');
+  }
   if (!inSession && display.useManualCoordinates && fullscreen) {
     return {
       label,
@@ -162,9 +165,6 @@ function checkMonitors(input: Parameters<typeof checkReadiness>[0]): ReadinessCh
       status: 'Fixed position',
       detail: `The bottom screen opens at y ${display.manualBottomWindowY}`,
     };
-  }
-  if (monitors.length === 1) {
-    return note('One monitor', 'Connect another to give each screen its own monitor.');
   }
   if (topMonitor.id === bottomMonitor.id) {
     return note(
