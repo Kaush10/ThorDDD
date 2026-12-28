@@ -202,9 +202,13 @@ describe('Companion during a session', () => {
     session.presetLabel = 'Night racing';
     session.stream = { ...session.stream, topBitrateMbps: 80, bottomBitrateMbps: 24, videoCodec: 'h265' };
     const cell = (name: string) =>
-      new RegExp(`<dt>${name}</dt><dd[^>]*>([^<]*)</dd>`).exec(
-        renderToStaticMarkup(createElement(Companion, { ui })),
-      )?.[1];
+      new RegExp(`<dt>${name}</dt><dd[^>]*>(.*?)</dd>`)
+        .exec(renderToStaticMarkup(createElement(Companion, { ui })))?.[1]
+        ?.replace(/<[^>]*>/g, '');
+    const opensLog = () =>
+      [...renderToStaticMarkup(createElement(Companion, { ui })).matchAll(/<dd[^>]*><button[^>]*>(\d+)/g)].map(
+        ([, count]) => count,
+      );
 
     const quiet = renderToStaticMarkup(createElement(Companion, { ui }));
     expect(quiet).toContain('120 Hz · 80 Mbps · H.265');
@@ -217,6 +221,7 @@ describe('Companion during a session', () => {
       '0',
       '0',
     ]);
+    expect(opensLog()).toEqual([]);
 
     session.health = {
       top: { warnings: 2, errors: 0 },
@@ -224,5 +229,8 @@ describe('Companion during a session', () => {
       reconnects: 4,
     };
     expect(['Reconnects', 'Warnings', 'Errors'].map(cell)).toEqual(['4', '3', '1']);
+    expect(opensLog()).toEqual(['3', '1']);
+    session.health.bottom = { warnings: 1, errors: 0 };
+    expect(opensLog()).toEqual(['3']);
   });
 });

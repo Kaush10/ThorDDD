@@ -76,6 +76,33 @@ button:enabled:hover {
     animation: halo 2.4s ease-in-out infinite;
   }
 }
+/* A row or readout that leads somewhere looks like plain text until the pointer or the keyboard
+   reaches it. The layer on top is the target and carries the tint and the ring, so nothing moves. */
+.opens {
+  position: relative;
+  text-align: start;
+}
+.opens::after {
+  content: '';
+  position: absolute;
+  inset: 3px -10px;
+  border-radius: 7px;
+}
+.opens:hover::after {
+  background: color-mix(in srgb, var(--text-primary) 6%, transparent);
+}
+.opens:focus-visible {
+  outline: none;
+}
+.opens:focus-visible::after {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+/* Either one would shrink the layer over a readout to the number inside it. */
+button.opens:enabled:is(:hover, :active) {
+  filter: none;
+  transform: none;
+}
 @keyframes halo {
   50% {
     box-shadow: 0 0 0 5px color-mix(in srgb, currentColor 8%, transparent);
@@ -211,7 +238,9 @@ i {
 }
 .session {
   justify-content: safe center;
-  padding: 12px 40px 12px 4px;
+  /* It clips, so it reaches left past its text to leave room for the tint around a target. */
+  margin-left: -8px;
+  padding: 12px 40px 12px 12px;
   min-width: 0;
   overflow-wrap: anywhere;
   overflow-y: auto;
@@ -231,6 +260,7 @@ time {
   padding: 16px 0 20px;
 }
 .target {
+  width: 100%;
   height: 54px;
   gap: 12px;
 }
@@ -809,6 +839,17 @@ nav button[aria-selected='true'] span {
   white-space: nowrap;
   font: 500 13px/16px var(--font-mono);
   color: var(--text-primary);
+}
+/* The whole readout takes the click, not just its number. */
+.health div:has(> dd > .opens) {
+  position: relative;
+}
+.health .opens {
+  display: block;
+  position: static;
+}
+.health .opens::after {
+  inset: -5px 4px -5px 5px;
 }
 .health div:first-child dd {
   font-family: var(--font-ui);

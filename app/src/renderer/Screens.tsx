@@ -13,22 +13,26 @@ import { currentDeviceName, dockChoice } from '../core/devices';
 import { describeWindowMode } from '../core/monitor-layout';
 import { currentPreset } from '../core/presets';
 import { shortcutLabel, shortcutWarning } from '../core/shortcut';
+import { locksSettings } from '../core/state-machine';
 import { checkReadiness, type ReadinessCheck } from '../core/readiness';
 import type { ActiveSessionContext, LogEntry } from '../core/types';
 import { AppIcon, Button, LogsContext, PrefRow, Segmented, Status, Surface } from './kit';
 import { ThorPlate } from './ThorPlate';
 import {
+  ALL_LOGS,
   canHandleKey,
   confirmationClicks,
   describeSession,
   filterLogs,
   formatLogTimestamp,
+  goesBack,
   isTyping,
   LOG_FILTERS,
   logMessage,
   opensLogSearch,
   safeCall,
   type LogFilter,
+  type LogView,
   type UI,
 } from './model';
 
@@ -63,15 +67,28 @@ export function Setup({ ui: { board, go, snapshot, isDemoMode } }: { ui: UI }) {
     go('waiting');
   };
   const serial = snapshot.state === 'Unauthorized' ? snapshot.device.serial : null;
+  const backButton = useRef<HTMLButtonElement>(null);
+  const nextButton = useRef<HTMLButtonElement>(null);
+  const back = () => {
+    // Step 1 has no Back button. The one beside the dots is on every step, so it takes the focus.
+    if (step === 2 && document.activeElement === backButton.current) nextButton.current?.focus();
+    go(step === 2 ? 'onboarding-1' : 'onboarding-2');
+  };
+  useEffect(() => {
+    if (step === 1) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (!goesBack(e) || isTyping(e.target) || !canHandleKey(e)) return;
+      e.preventDefault();
+      back();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  });
   return (
     <>
       {step > 1 && (
         <div className="row step" style={{ height: step === 2 ? 32 : 28 }}>
-          <Button
-            label="‹  Back"
-            variant="link"
-            onClick={() => go(step === 2 ? 'onboarding-1' : 'onboarding-2')}
-          />
+          <Button label="‹  Back" variant="link" ref={backButton} onClick={back} />
           Step {step} of 3
         </div>
       )}
@@ -151,6 +168,7 @@ export function Setup({ ui: { board, go, snapshot, isDemoMode } }: { ui: UI }) {
             label={step === 1 ? 'Get Started' : step === 2 ? 'Continue' : 'Don’t See the Prompt?'}
             variant={step === 3 ? 'secondary' : 'primary'}
             minWidth={140}
+            ref={nextButton}
             onClick={() =>
               step !== 3
                 ? go(step === 1 ? 'onboarding-2' : 'onboarding-3')
@@ -202,15 +220,18 @@ function atBottom(el: HTMLDivElement) {
   return el.scrollHeight - el.scrollTop - el.clientHeight < 18;
 }
 
+type LogViewState = { logView: LogView; setLogView: (view: LogView) => void };
+
 const SessionLog = memo(function SessionLog({
   recentLogs,
   isDemoMode,
-}: Pick<UI, 'recentLogs' | 'isDemoMode'>) {
+  logView,
+  setLogView,
+}: Pick<UI, 'recentLogs' | 'isDemoMode'> & LogViewState) {
   const logStore = useContext(LogsContext);
   const getLogs = () => (logStore ? logStore.get() : recentLogs);
   const logs = useSyncExternalStore(logStore ? logStore.subscribe : NOOP_SUBSCRIBE, getLogs, getLogs);
-  const [filter, setFilter] = useState<LogFilter>('All');
-  const [query, setQuery] = useState('');
+  const { filter, query } = logView;
   const search = useRef<HTMLInputElement>(null);
   // Track the line being read, since eviction moves it to a different index.
   const [anchor, setAnchor] = useState<number | null>(null);
@@ -230,7 +251,7 @@ const SessionLog = memo(function SessionLog({
   const followNewest = () => setAnchor(null);
   const searchFor = (text: string) => {
     followNewest();
-    setQuery(text);
+    setLogView({ filter, query: text });
   };
   // The newest line is the one worth seeing, unless the user has scrolled up to read.
   useLayoutEffect(() => {
@@ -264,7 +285,7 @@ const SessionLog = memo(function SessionLog({
             value={filter}
             onChange={(value) => {
               followNewest();
-              setFilter(value as LogFilter);
+              setLogView({ filter: value as LogFilter, query });
             }}
           />
           <div className="row control text-field search">
@@ -362,7 +383,12 @@ const SessionLog = memo(function SessionLog({
 });
 
 /** A write can outlive a visit to Diagnostics. An unanswered confirmation cannot. */
-export function Diagnostics({ ui, visible = true }: { ui: UI; visible?: boolean }) {
+export function Diagnostics({
+  ui,
+  visible = true,
+  logView = ALL_LOGS,
+  setLogView = () => {},
+}: { ui: UI; visible?: boolean } & Partial<LogViewState>) {
   const [status, setStatus] = useState<HistoryClear['status']>('idle');
   const clear = async () => {
     setStatus('clearing');
@@ -370,7 +396,9 @@ export function Diagnostics({ ui, visible = true }: { ui: UI; visible?: boolean 
     setStatus(ok ? 'idle' : 'failed');
   };
   const history = { status, clear, dismissFailure: () => setStatus('idle') };
-  return visible ? <DiagnosticsPage ui={ui} history={history} /> : null;
+  return visible ? (
+    <DiagnosticsPage ui={ui} history={history} logView={logView} setLogView={setLogView} />
+  ) : null;
 }
 
 type HistoryClear = {
@@ -445,14 +473,103 @@ function ClearSessions({ history, empty }: { history: HistoryClear; empty: boole
   );
 }
 
-function DiagnosticsPage({ ui, history }: { ui: UI; history: HistoryClear }) {
+/** One click outside a session. During one it asks first, because it closes both streams. */
+function EmergencyRestore({ ui: { snapshot, isDemoMode } }: { ui: UI }) {
+  const [step, setStep] = useState<'idle' | 'asking' | 'restoring' | 'restored' | 'failed'>('idle');
+  const session = snapshot.state === 'ActiveSession' ? snapshot.session : null;
+  const asking = step === 'asking' && session !== null;
+  const restoring = step === 'restoring' || snapshot.state === 'CleaningUp';
+  const trigger = useRef<HTMLButtonElement>(null);
+  const returning = useRef(false);
+  // A session or cleanup that begins retires the last answer and an open question, except for the
+  // cleanup that is this restore. Its answer can arrive before the snapshot that announces it.
+  const ownCleanup = useRef(false);
+  useLayoutEffect(() => {
+    if (!locksSettings(snapshot.state)) return;
+    if (snapshot.state !== 'CleaningUp' || !ownCleanup.current) setStep('idle');
+    ownCleanup.current = false;
+  }, [snapshot.state]);
+  useLayoutEffect(() => {
+    if (asking || restoring || !returning.current) return;
+    returning.current = false;
+    if (document.activeElement === document.body) trigger.current?.focus();
+  }, [asking, restoring]);
+  const restore = async () => {
+    ownCleanup.current = true;
+    setStep('restoring');
+    const ok = isDemoMode || (await window.thorddd.emergencyRestore().catch(() => false));
+    setStep(ok ? 'restored' : 'failed');
+  };
+  return (
+    <Surface padding={16} gap={14}>
+      <div className="column secondary" style={{ gap: 3, lineHeight: '17px' }}>
+        <strong>Stuck resolution or screen won’t sleep?</strong>
+        {step === 'failed'
+          ? 'ThorDDD couldn’t reset the display. Connect and unlock your Ayn Thor, then try again.'
+          : `Resets size and density on ${
+              session ? `Display ${session.bottomDisplayId}` : 'the lower display'
+            }, turns off stay-awake, and closes both streams.`}
+      </div>
+      <div
+        className="row"
+        style={{ justifyContent: 'space-between', gap: 12 }}
+        {...confirmationClicks}
+        // The note replaces the button under the pointer. Pressing it must not take the focus from Cancel.
+        onMouseDown={(e) => {
+          if (asking) e.preventDefault();
+        }}
+        onKeyDown={(e) => {
+          if (e.key === 'Escape' && asking && canHandleKey(e.nativeEvent)) setStep('idle');
+        }}
+      >
+        {asking ? (
+          <Fragment key="confirm">
+            <span role="status" className="grow secondary">Ends this session.</span>
+            <Button label="Cancel" variant="plain" autoFocus onClick={() => setStep('idle')} />
+            <Button
+              label="Restore Now"
+              variant="destructive"
+              size="regular"
+              onClick={() => void restore()}
+            />
+          </Fragment>
+        ) : (
+          <Fragment key="view">
+            <Button
+              label="Restore Thor Display Defaults"
+              variant="secondary"
+              size="regular"
+              disabled={restoring}
+              ref={trigger}
+              onClick={() => {
+                returning.current = true;
+                if (session) setStep('asking');
+                else void restore();
+              }}
+            />
+            {restoring ? (
+              <Status label="Restoring…" tone="accent" live />
+            ) : step === 'restored' ? (
+              <Status label="Restored" tone="green" />
+            ) : step === 'failed' ? (
+              <Status label="Not restored" tone="amber" />
+            ) : null}
+          </Fragment>
+        )}
+      </div>
+    </Surface>
+  );
+}
+
+function DiagnosticsPage({
+  ui,
+  history,
+  logView,
+  setLogView,
+}: { ui: UI; history: HistoryClear } & LogViewState) {
   const { snapshot, isDemoMode, recentSessions } = ui;
   const [reported, setReported] = useState('');
   const reportRequest = useRef(0);
-  const [restored, setRestored] = useState<boolean | null>(null);
-  const target = snapshot.state === 'ActiveSession'
-    ? `Display ${snapshot.session.bottomDisplayId}`
-    : 'the lower display';
   useEffect(() => {
     if (!reported) return;
     const id = setTimeout(() => setReported(''), 6000);
@@ -477,11 +594,6 @@ function DiagnosticsPage({ ui, history }: { ui: UI; history: HistoryClear }) {
     }
     if (request === reportRequest.current) setReported(feedback);
   };
-  const restoring = snapshot.state === 'CleaningUp';
-  const restore = async () => {
-    setRestored(null);
-    setRestored(isDemoMode || (await window.thorddd.emergencyRestore().catch(() => false)));
-  };
   return (
     <main>
       <section className="column groups" style={{ width: 356, flexShrink: 0 }}>
@@ -502,34 +614,15 @@ function DiagnosticsPage({ ui, history }: { ui: UI; history: HistoryClear }) {
           <Checklist checks={checkReadiness(ui)} />
         </Surface>
         <h2>Emergency recovery</h2>
-        <Surface padding={16} gap={14}>
-          <div className="column secondary" style={{ gap: 3, lineHeight: '17px' }}>
-            <strong>Stuck resolution or screen won’t sleep?</strong>
-            {restored === false
-              ? 'ThorDDD couldn’t reset the display. Connect and unlock your Ayn Thor, then try again.'
-              : `Resets size and density on ${target}, turns off stay-awake, and closes both streams.`}
-          </div>
-          <div className="row" style={{ justifyContent: 'space-between' }}>
-            <Button
-              label="Restore Thor Display Defaults"
-              variant="secondary"
-              size="regular"
-              disabled={restoring}
-              onClick={() => safeCall(restore)}
-            />
-            {restoring ? (
-              <Status label="Restoring…" tone="accent" live />
-            ) : restored !== null ? (
-              <Status
-                label={restored ? 'Restored' : 'Not restored'}
-                tone={restored ? 'green' : 'amber'}
-              />
-            ) : null}
-          </div>
-        </Surface>
+        <EmergencyRestore ui={ui} />
       </section>
       <section className="column groups grow" style={{ minWidth: 0 }}>
-        <SessionLog recentLogs={ui.recentLogs} isDemoMode={isDemoMode} />
+        <SessionLog
+          recentLogs={ui.recentLogs}
+          isDemoMode={isDemoMode}
+          logView={logView}
+          setLogView={setLogView}
+        />
         <div className="row" style={{ marginTop: 12 }}>
           <h2 id="recent-sessions" tabIndex={-1}>Recent sessions</h2>
           <ClearSessions history={history} empty={!recentSessions.length} />
@@ -599,7 +692,7 @@ export function HealthStrip({
   openLog,
 }: {
   session: ActiveSessionContext;
-  openLog: () => void;
+  openLog: (filter: LogFilter) => void;
 }) {
   const { top, bottom, reconnects } = health;
   const warnings = top.warnings + bottom.warnings;
@@ -617,11 +710,23 @@ export function HealthStrip({
         {cells.map(([name, value, meaning, tone]) => (
           <div key={name} title={meaning}>
             <dt>{name}</dt>
-            <dd className={value ? tone : undefined}>{value}</dd>
+            <dd className={value ? tone : undefined}>
+              {value && (name === 'Warnings' || name === 'Errors') ? (
+                <button
+                  className="opens"
+                  aria-label={`${name}: ${value}. View in log`}
+                  onClick={() => openLog(name)}
+                >
+                  {value}
+                </button>
+              ) : (
+                value
+              )}
+            </dd>
           </div>
         ))}
       </dl>
-      <Button label="View Log" variant="link" onClick={openLog} />
+      <Button label="View Log" variant="link" onClick={() => openLog('All')} />
     </div>
   );
 }

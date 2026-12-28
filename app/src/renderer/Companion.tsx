@@ -8,7 +8,7 @@ import { currentDeviceName, dockChoice } from '../core/devices';
 import { currentAssignment, describeWindowMode } from '../core/monitor-layout';
 import { shortcutLabel, shortcutWarning } from '../core/shortcut';
 import { checkDevice, checkReadiness } from '../core/readiness';
-import { hasPendingStreams } from '../core/state-machine';
+import { hasPendingStreams, locksSettings } from '../core/state-machine';
 import {
   recoveryBannerKey,
   resolution,
@@ -80,6 +80,9 @@ export function Companion({ ui }: { ui: UI }) {
     v.turnScreenOff && 'OLED off',
     describeWindowMode(display, currentAssignment(ui)),
   ].filter(Boolean);
+  // Until a session locks the displays, each target opens the pane that sets it.
+  const targetOpens = !locksSettings(s.state);
+  const Target = targetOpens ? 'button' : 'div';
   const deviceCheck = checkDevice(s);
   const blocked = ready && deviceCheck.level === 'blocked';
   const retryCleanup = s.state === 'Connecting' && hasPendingStreams(s.pendingRecovery);
@@ -226,16 +229,20 @@ export function Companion({ ui }: { ui: UI }) {
           ) : (
             <div className="targets">
               {targets(ui).map(({ monitor, number, label }, i) => (
-                <div key={label} className="row target">
+                <Target
+                  key={label}
+                  className={targetOpens ? 'row target opens' : 'row target'}
+                  onClick={targetOpens ? () => go('settings') : undefined}
+                >
                   <b aria-label={`Monitor ${number}`}>{number}</b>
-                  <div className="column grow">
+                  <span className="column grow">
                     <strong>{label}</strong>
                     <span>{details[i]}</span>
-                  </div>
+                  </span>
                   <code>
                     {ui.monitors.some((m) => m.id === monitor.id) ? resolution(monitor) : 'Disconnected'}
                   </code>
-                </div>
+                </Target>
               ))}
               {modes.length > 0 && <p>{modes.join(' · ')}</p>}
             </div>
@@ -253,7 +260,7 @@ export function Companion({ ui }: { ui: UI }) {
                     />
                   )}
                 </div>
-                <Button label="View Diagnostics" variant="link" onClick={() => go('diagnostics')} />
+                <Button label="View Diagnostics" variant="link" onClick={() => go('diagnostics', 'All')} />
               </>
             ) : approval ? (
               <>
@@ -325,7 +332,7 @@ export function Companion({ ui }: { ui: UI }) {
       <Surface>
         {session ? (
           <>
-            <HealthStrip session={session} openLog={() => go('diagnostics')} />
+            <HealthStrip session={session} openLog={(filter) => go('diagnostics', filter)} />
             <PrefRow
               label="Desktop, audio & input"
               divider

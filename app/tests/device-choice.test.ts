@@ -88,7 +88,7 @@ describe('the preset summary', () => {
       const markup = companion(snapshot, applyPresetToSettings(settings, 'profile:night-racing'));
       expect(markup).toContain('Opus audio');
       expect(markup).toContain('Night racing');
-      return /<div class="targets">.*?<div class="column actions">/.exec(markup)?.[0];
+      return /<div class="targets">.*?<div class="column actions">/.exec(markup)?.[0].replace(/<[^>]*>/g, '|');
     };
     const ready = summary('ready');
     expect(ready).toContain('120 Hz · 80 Mbps · H.265');

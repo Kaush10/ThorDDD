@@ -211,6 +211,9 @@ export function createLogStore(initial: LogEntry[]): LogStore {
 
 export const LOG_FILTERS = { All: null, Warnings: 'warn', Errors: 'error' } as const;
 export type LogFilter = keyof typeof LOG_FILTERS;
+/** What the session log is narrowed to. It outlives a visit to Diagnostics. */
+export type LogView = { filter: LogFilter; query: string };
+export const ALL_LOGS: LogView = { filter: 'All', query: '' };
 
 /** Each entry occupies one fixed-height row, even for multiline tool output. */
 export function logMessage(entry: LogEntry): string {
@@ -236,6 +239,20 @@ export function opensLogSearch(
 ): boolean {
   if (altKey || metaKey || shiftKey) return false;
   return ctrlKey ? key.toLowerCase() === 'f' : key === '/' && !typing;
+}
+
+/** Alt+Left, which steps back through setup. Holding it goes back once. */
+export function goesBack({
+  key,
+  repeat,
+  ctrlKey,
+  altKey,
+  metaKey,
+  shiftKey,
+}: Pick<
+  KeyboardEvent, 'key' | 'repeat' | 'ctrlKey' | 'altKey' | 'metaKey' | 'shiftKey'
+>): boolean {
+  return key === 'ArrowLeft' && altKey && !repeat && !ctrlKey && !metaKey && !shiftKey;
 }
 
 export type Section = 'Companion' | 'Preferences' | 'Diagnostics';
@@ -459,7 +476,8 @@ export function editableDevices(snapshot: EngineSnapshot, saved: ThorSettings['d
 
 export type UI = AppBootstrapPayload & {
   board: Board;
-  go: (board: Board) => void;
+  /** A `logFilter` opens the session log on just those lines. Without one it stays as it was left. */
+  go: (board: Board, logFilter?: LogFilter) => void;
   update: (patch: Patch) => Promise<boolean>;
   preset: (name: string) => void;
   profile: {

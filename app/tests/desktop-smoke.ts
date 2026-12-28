@@ -281,6 +281,54 @@ async function smoke() {
   await board('onboarding-2');
   await click('Continue');
   await board('onboarding-3');
+  // Alt+Left goes back a step per press. The focus stays put, or leaves with Back for the next button.
+  const altLeft = (...held: ('control' | 'shift' | 'isautorepeat')[]) => {
+    page.sendInputEvent({ type: 'keyDown', keyCode: 'Left', modifiers: ['alt', ...held] });
+    page.sendInputEvent({ type: 'keyUp', keyCode: 'Left', modifiers: ['alt'] });
+  };
+  const enter = () => {
+    page.sendInputEvent({ type: 'keyDown', keyCode: 'Return' });
+    page.sendInputEvent({ type: 'char', keyCode: '\r' });
+    page.sendInputEvent({ type: 'keyUp', keyCode: 'Return' });
+  };
+  const focusedText = () => run('document.activeElement.textContent');
+  page.focus();
+  await run('window.heard=0');
+  for (const held of ['control', 'shift', 'isautorepeat'] as const) altLeft(held);
+  await waitFor('window.heard===3');
+  await run(`(() => {
+    const press = (target, options) => target.dispatchEvent(new KeyboardEvent('keydown',
+      { key: 'ArrowLeft', altKey: true, bubbles: true, cancelable: true, ...options }));
+    press(document.body, { isComposing: true });
+    press(document.body, { keyCode: 229 });
+    const field = document.body.appendChild(document.createElement('input'));
+    press(field);
+    field.remove();
+  })()`);
+  await afterPaint();
+  await board('onboarding-3');
+  await run("document.querySelector('footer .row button').focus()");
+  altLeft();
+  await board('onboarding-2');
+  assert.equal(await focusedText(), 'Continue');
+  altLeft();
+  await board('onboarding-1');
+  assert.equal(await focusedText(), 'Get Started');
+  altLeft();
+  await afterPaint();
+  await board('onboarding-1');
+  for (const goBack of [altLeft, enter]) {
+    enter();
+    await board('onboarding-2');
+    assert.equal(await focusedText(), 'Continue');
+    await run("document.querySelector('.step button').focus()");
+    goBack();
+    await board('onboarding-1');
+    assert.equal(await focusedText(), 'Get Started');
+  }
+  await click('Get Started');
+  await click('Continue');
+  await board('onboarding-3');
   attached = [first];
   status = 'device';
   await engine.pollDevicesOnce();
@@ -400,6 +448,7 @@ async function smoke() {
   };
   const assertLocked = async (heading: string) => {
     await waitFor(`document.querySelector('h1')?.textContent==='${heading}'`);
+    assert.equal(await run("document.querySelectorAll('.targets button').length"), 0);
     await ignoresChords(await run("document.querySelector('[data-board]').dataset.board"));
     await run(`${group}.querySelector('input:not(:checked)').click()`);
     await run(`window.thorddd.selectDevice('${first}')`);
@@ -1186,10 +1235,35 @@ async function smoke() {
   await waitFor(`${bitrate}.value==='150'`);
   assert.equal(engine.getSettings().stream.topBitrateMbps, 150);
 
-  // One more session, so the log is longer than its panel.
+  // A target opens Displays from the pointer or the keyboard, whichever pane was open last.
+  const rows = () =>
+    run(`(() => {const {top}=document.querySelector('.targets').getBoundingClientRect();
+      return [...document.querySelectorAll('.target > *')].map(e=>{const r=e.getBoundingClientRect();return [r.x,r.y-top,r.width,r.height]})})()`);
   await click('Companion');
+  await board('ready');
+  const unlocked = await rows();
+  for (const [row, key] of [[1], [2, 'Enter'], [1, 'Space']] as const) {
+    await click('Preferences');
+    await click('Video & Audio');
+    await board('settings-video');
+    await click('Companion');
+    await board('ready');
+    if (key) {
+      await run(`document.querySelector('.target:nth-child(${row})').focus()`);
+      press(key);
+    } else await clickAt(`.target:nth-child(${row})`);
+    await board('settings');
+    await click('Companion');
+    await board('ready');
+  }
+  // One more session, so the log is longer than its panel. The targets keep their place, and only read.
   await click('Start Dual-Screen');
   await board('active');
+  assert.deepEqual(await rows(), unlocked);
+  await clickAt('.target:nth-child(1)');
+  await afterPaint();
+  await board('active');
+  assert.equal(await run("document.querySelectorAll('.targets button').length"), 0);
   await click('End Session');
   await board('ready');
   await click('Diagnostics');
@@ -1324,8 +1398,126 @@ async function smoke() {
   assert.deepEqual((await sessions()).map((row: string[]) => row[1]), ['Clean exit']);
   assert.equal(await run(`document.activeElement===${clearer}`), false);
 
-  // Emergency Restore reports what the Thor answered, not that the button was pressed.
+  // The section keys and the title bar bring the session log back as it was left.
+  const search = "document.querySelector('[aria-label=\"Filter session log\"]')";
+  const count = "document.querySelector('.count').textContent";
+  const logView = () =>
+    run(`[document.querySelector('[aria-label=Show] [aria-pressed=true]').textContent,${search}.value]`);
+  await run(`${search}.focus()`);
+  await page.insertText('lost');
+  chord('1');
+  await afterPaint();
+  await run('document.activeElement.blur()');
+  chord('1');
+  await board('ready');
+  chord('3');
+  await board('diagnostics');
+  assert.deepEqual(await logView(), ['Errors', 'lost']);
+
+  // A count above zero opens the log on just those lines, and View Log on all of them.
+  const strip = () =>
+    run("[...document.querySelectorAll('.health, .health :is(dt, dd)')].map(e=>{const r=e.getBoundingClientRect();return [r.x,r.y,r.width,r.height]})");
+  const counts = "[...document.querySelectorAll('.health dd button')].map(b=>b.textContent).join()";
+  await click('Companion');
+  await click('Start Dual-Screen');
+  await board('active');
+  assert.equal(await run(counts), '');
+  const quiet = await strip();
+  await clickAt('.health div:nth-child(4)');
+  await afterPaint();
+  await board('active');
+  runner.spawned.at(-2)!.emitStderr('WARN: slow frame\n');
+  runner.spawned.at(-1)!.emitStderr('ERROR: bad frame\n');
+  await engine.pollDevicesOnce();
+  await waitFor(`${counts}==='1,1'`);
+  assert.deepEqual(await strip(), quiet);
+  await clickAt('.health div:nth-child(4) dt');
+  await board('diagnostics');
+  assert.deepEqual(await logView(), ['Warnings', '']);
+  assert.ok(await run(`${log}.textContent.includes('slow frame')&&!${log}.textContent.includes('bad frame')`));
+  chord('1');
+  await board('active');
+  await run("document.querySelector('.health div:nth-child(5) button').focus()");
+  press('Enter');
+  await board('diagnostics');
+  assert.deepEqual(await logView(), ['Errors', '']);
+  assert.ok(await run(`${log}.textContent.includes('bad frame')&&!${log}.textContent.includes('slow frame')`));
+  await click('Companion');
+  await click('Diagnostics');
+  await board('diagnostics');
+  assert.deepEqual(await logView(), ['Errors', '']);
+  await click('Companion');
+  await click('View Log');
+  await board('diagnostics');
+  assert.deepEqual(await logView(), ['All', '']);
+
+  // Restoring would close live streams, so it asks first. Every way out leaves the session running.
   const outcome = "document.querySelector('.status')?.textContent";
+  const restorer = 'main section:first-child button';
+  const card = () =>
+    run(`[...document.querySelectorAll('main section:first-child > *')].map(e=>{const r=e.getBoundingClientRect();return [r.y,r.height]})`);
+  const asks = async () => {
+    await waitFor("document.activeElement.textContent==='Cancel'");
+    assert.deepEqual(await card(), resting);
+    assert.equal(engine.getSnapshot().state, 'ActiveSession');
+  };
+  const declined = () =>
+    waitFor("document.activeElement.textContent==='Restore Thor Display Defaults'");
+  const resting = await card();
+  await doubleClick(restorer);
+  await run('window.thorddd.getInitialState()');
+  await asks();
+  press('Escape');
+  await declined();
+  press('Enter');
+  await asks();
+  press('Tab');
+  await waitFor("document.activeElement.textContent==='Restore Now'");
+  press('Escape');
+  await declined();
+  press('Enter');
+  await asks();
+  await click('Cancel');
+  await declined();
+  // The question goes away with its session, and does not come back with the next one.
+  press('Enter');
+  await asks();
+  await engine.stopSession();
+  await declined();
+  assert.deepEqual((await sessions())[0]?.[1], 'Clean exit');
+  await engine.startDock();
+  await waitFor("document.querySelector('main').textContent.includes('on Display ')");
+  assert.equal(await run("document.body.innerText.includes('Restore Now')"), false);
+  press('Enter');
+  await asks();
+  const finishReset = holdNext('reset');
+  press('Tab');
+  press('Enter');
+  await waitFor(`${outcome}==='Restoring…'&&document.querySelector('${restorer}').disabled`);
+  finishReset();
+  await waitFor(`${outcome}==='Restored'`);
+  await declined();
+  assert.deepEqual((await sessions())[0]?.[1], 'Recovered');
+  // The answer belongs to the session it ended.
+  await engine.startDock();
+  await waitFor(`${outcome}===undefined`);
+  await engine.stopSession();
+  await waitFor(`!document.querySelector('${restorer}').disabled`);
+  assert.equal(await run(outcome), undefined);
+
+  // After a crash, View Diagnostics shows every line, whatever the log was narrowed to before.
+  await click('Warnings');
+  await click('Companion');
+  await engine.startDock();
+  runner.spawned.at(-1)!.crash(1, 'ERROR: lost');
+  await board('error');
+  await click('View Diagnostics');
+  await board('diagnostics');
+  assert.deepEqual(await logView(), ['All', '']);
+  await engine.dismissError();
+  await waitFor("document.body.innerText.includes('on the lower display')");
+
+  // With no session one click is enough. It reports what the Thor answered, not that it was pressed.
   await click('Restore Thor Display Defaults');
   await waitFor(`${outcome}==='Restored'`);
   attached = [];
@@ -1366,8 +1558,6 @@ async function smoke() {
   await waitFor(`${log}.textContent.includes('Stress error #1500')`);
 
   // Shortcuts must leave composition, editable controls and open overlays alone.
-  const search = "document.querySelector('[aria-label=\"Filter session log\"]')";
-  const count = "document.querySelector('.count').textContent";
   const jump = "document.querySelector('.jump')";
   const pinned = `${log}.scrollHeight-${log}.scrollTop-${log}.clientHeight<2`;
   const stolen = await run(`(() => {
@@ -1661,7 +1851,7 @@ async function smoke() {
   }
   await engine.shutdown();
   console.log(
-    'Sandboxed Electron smoke & stress gauntlet passed: onboarding, preset, dock, duplicate preset, sidebar keys, screen arrangement, device choice, device nicknames and presets, stop shortcut, settings backup and reset, section keys, last pane, session history and its clear, log flood, log search, jump and clear, poll storm, hot-plug churn, hidden demo cycle, teardown, diagnostics. No renderer errors.',
+    'Sandboxed Electron smoke & stress gauntlet passed: onboarding, preset, dock, duplicate preset, sidebar keys, screen arrangement, device choice, device nicknames and presets, stop shortcut, settings backup and reset, section keys, last pane, setup back key, target rows, session health links, guarded restore, session history and its clear, log flood, log search, jump and clear, poll storm, hot-plug churn, hidden demo cycle, teardown, diagnostics. No renderer errors.',
   );
 }
 app.on('window-all-closed', () => {});

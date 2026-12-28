@@ -12,6 +12,7 @@ import {
 } from '../core/presets';
 import { parseBoard, type Board } from '../shared';
 import {
+  ALL_LOGS,
   canHandleKey,
   companionBoard,
   createLogStore,
@@ -51,6 +52,7 @@ function App({ initial, onOpenPreferences }: {
   const [route, go] = useState<Board>(
     demo ?? (initial.settings.onboardingCompleted ? 'ready' : 'onboarding-1'),
   );
+  const [logView, setLogView] = useState(ALL_LOGS);
   const { snapshot, settings } = data;
   const setup = route.startsWith('onboarding');
   const preferences = route.startsWith('settings');
@@ -115,8 +117,9 @@ function App({ initial, onOpenPreferences }: {
   const ui: UI = {
     ...data,
     board,
-    go: (next) => {
+    go: (next, logFilter) => {
       if (next.startsWith('settings')) lastPane.current = next;
+      if (logFilter) setLogView({ ...ALL_LOGS, filter: logFilter });
       if (demo && !next.startsWith('settings') && next !== 'diagnostics') {
         set((d) => ({
           ...d,
@@ -225,7 +228,12 @@ function App({ initial, onOpenPreferences }: {
               ) : (
                 board !== 'diagnostics' && <Companion ui={ui} />
               )}
-              <Diagnostics ui={ui} visible={board === 'diagnostics'} />
+              <Diagnostics
+                ui={ui}
+                visible={board === 'diagnostics'}
+                logView={logView}
+                setLogView={setLogView}
+              />
             </>
           )}
         </div>

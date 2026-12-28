@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { preferencesFrom, sectionForKey } from '../src/renderer/model';
+import { goesBack, preferencesFrom, sectionForKey } from '../src/renderer/model';
 
 const ctrl = (keyCode: number, held: Partial<Parameters<typeof sectionForKey>[0]> = {}) => ({
   keyCode,
@@ -34,6 +34,23 @@ describe('section shortcuts', () => {
 
   it('does nothing for other keys, or while an IME is composing', () => {
     for (const key of [IME, 48, 52, 'F'.charCodeAt(0)]) expect(sectionForKey(ctrl(key))).toBeUndefined();
+  });
+});
+
+describe('going back through setup', () => {
+  const altLeft = { ...ctrl(37), key: 'ArrowLeft', ctrlKey: false, altKey: true };
+
+  it('takes Alt+Left alone, once per press', () => {
+    expect(goesBack(altLeft)).toBe(true);
+    for (const other of [
+      { altKey: false },
+      { ctrlKey: true },
+      { shiftKey: true },
+      { metaKey: true },
+      { repeat: true },
+      { key: 'ArrowRight' },
+    ])
+      expect(goesBack({ ...altLeft, ...other })).toBe(false);
   });
 });
 
