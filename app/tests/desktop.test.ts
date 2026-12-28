@@ -75,6 +75,8 @@ describe('IPC', () => {
       }),
       copy: vi.fn(),
       saveReport: vi.fn(),
+      saveBackup: vi.fn(),
+      chooseBackup: vi.fn(),
       help: vi.fn(),
     });
     await Promise.all([

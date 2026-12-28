@@ -644,6 +644,15 @@ nav button[aria-pressed='true'] span {
   text-overflow: ellipsis;
   color: var(--text-primary);
 }
+/* A backup's changes or its error can need a second line. */
+.wrap {
+  display: -webkit-box;
+  overflow: hidden;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
 .warn,
 .sessions td.warn {
   color: var(--amber);

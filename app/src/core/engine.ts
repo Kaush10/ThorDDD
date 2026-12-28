@@ -21,11 +21,13 @@ import { buildDualScrcpyArgs } from './scrcpy-args';
 import { ScrcpySupervisor, type SupervisedScrcpyProcess } from './scrcpy-supervisor';
 import { SessionHistoryStore } from './session-history';
 import { SessionJournalStore } from './session-journal';
+import { backupSettings, type BackupSettings } from './settings-backup';
 import { createDefaultSettings, SettingsStore } from './settings-store';
 import { shortcutWarning } from './shortcut';
 import {
   createCoreError,
   InvalidTransitionError,
+  locksSettings,
   type StateMachineEvent,
   transitionSnapshot,
 } from './state-machine';
@@ -292,7 +294,7 @@ export class ThorEngine {
       .then(
         () => undefined,
         (err) => {
-          this.logger.warn('settings', `Could not select the device's preset: ${String(err)}`);
+          this.logger.warn('settings', `Could not switch settings: ${String(err)}`);
         },
       )
       .finally(() => {
@@ -1536,6 +1538,16 @@ export class ThorEngine {
       await this.presetSwitch;
     }
     return this.settings;
+  }
+
+  /** Restores a backup or the defaults. Start waits for it, so it never lands during a session. */
+  async replaceSettings(next: BackupSettings): Promise<ThorSettings> {
+    const write = this.changeSettings(async (current) => {
+      if (locksSettings(this.snapshot.state)) throw Error('Settings are locked during a session');
+      return this.settingsStore.save({ ...current, ...backupSettings(next) });
+    });
+    this.trackPresetSwitch(write);
+    return write;
   }
 
   /** Every settings write runs here in turn, so the window and the tray never lose each other's edit. */

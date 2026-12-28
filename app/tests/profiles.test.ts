@@ -42,6 +42,8 @@ async function openApp(fs: InMemoryFileSystem) {
     }),
     copy,
     saveReport,
+    saveBackup: async () => null,
+    chooseBackup: async () => null,
     help: async () => {},
   });
   return { engine, api, saveReport, copy };

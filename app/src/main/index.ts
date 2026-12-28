@@ -1,5 +1,4 @@
-import { app, BrowserWindow, clipboard, dialog, nativeTheme, screen, shell } from 'electron';
-import { writeFile } from 'node:fs/promises';
+import { app, BrowserWindow, clipboard, nativeTheme, screen, shell } from 'electron';
 import { homedir, hostname, release, userInfo } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { forwardEngineEvents, registerIPC } from './ipc';
@@ -9,6 +8,7 @@ import { commands } from './commands';
 import { companion } from './tray';
 import { selfTest } from './self-test';
 import { capture } from './capture';
+import { fileDialogs } from './dialogs';
 
 const root = app.getAppPath();
 const resources = app.isPackaged ? process.resourcesPath : dirname(root);
@@ -200,17 +200,7 @@ function connectRenderer(engine: ThorEngine, win: BrowserWindow) {
       usernames: [userInfo().username, basename(homedir())],
     }),
     copy: (text) => clipboard.writeText(text),
-    saveReport: async (text) => {
-      const day = new Date().toISOString().slice(0, 10);
-      const { canceled, filePath } = await dialog.showSaveDialog(win, {
-        title: 'Save Diagnostics',
-        defaultPath: join(app.getPath('documents'), `thorddd-diagnostics-${day}.json`),
-        filters: [{ name: 'JSON', extensions: ['json'] }],
-      });
-      if (canceled) return null;
-      await writeFile(filePath, text, 'utf8');
-      return basename(filePath);
-    },
+    ...fileDialogs(win),
     help: () => shell.openExternal('https://developer.android.com/studio/debug/dev-options#enable'),
   });
   registerIPC(win, renderer, handlers);

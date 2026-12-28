@@ -1,3 +1,5 @@
+import { readFile, stat } from 'node:fs/promises';
+import { basename } from 'node:path';
 import { isAdbSerial } from '../core/adb-client';
 import type { Commands, Patch } from '../shared';
 import {
@@ -7,8 +9,16 @@ import {
   parseNickname,
   parseProfileName,
 } from '../core/presets';
-import { sanitizeSettings } from '../core/settings-store';
+import {
+  type BackupSettings,
+  describeChanges,
+  MAX_BACKUP_BYTES,
+  parseBackup,
+  serializeBackup,
+} from '../core/settings-backup';
+import { createDefaultSettings, sanitizeSettings } from '../core/settings-store';
 import { checkShortcut } from '../core/shortcut';
+import { locksSettings } from '../core/state-machine';
 import type { DevicePreference, DiagnosticsHost, ProfileId, ThorEngine, UserProfile } from '../core';
 
 type PatchGroup = keyof Patch;
@@ -93,6 +103,20 @@ function devicePatch(value: unknown, profiles: readonly UserProfile[]): Partial<
   return patch;
 }
 
+/** Electron forwards an error's message to the page. A write error's message has the full path. */
+const saveError = (error: unknown, fallback: string) =>
+  Error((error as NodeJS.ErrnoException)?.code || fallback);
+
+async function readBackup(path: string): Promise<ReturnType<typeof parseBackup>> {
+  try {
+    if ((await stat(path)).size > MAX_BACKUP_BYTES)
+      return { error: 'That file is too large to be a ThorDDD settings backup.' };
+    return parseBackup(await readFile(path, 'utf8'));
+  } catch {
+    return { error: 'Could not open that file. Try another one.' };
+  }
+}
+
 export function commands(
   engine: ThorEngine,
   host: {
@@ -101,10 +125,19 @@ export function commands(
     machine: () => Omit<DiagnosticsHost, 'appVersion'>;
     copy: (text: string) => void;
     saveReport: (text: string) => Promise<string | null>;
+    saveBackup: (text: string) => Promise<string | null>;
+    /** Resolves to the full path, which stays in the main process. */
+    chooseBackup: () => Promise<string | null>;
     help: () => Promise<void>;
   },
 ): Commands {
   const report = () => engine.formatDiagnostics({ appVersion: host.version, ...host.machine() });
+  const requireUnlocked = () => {
+    if (locksSettings(engine.getSnapshot().state))
+      throw Error('Settings are locked during a session');
+  };
+  // The checked backup stays here, so the page can only confirm it, not supply one.
+  let backup: BackupSettings | null = null;
   return {
     async getInitialState() {
       const monitors = await engine.getMonitors();
@@ -180,9 +213,36 @@ export function commands(
       try {
         return await host.saveReport(await report());
       } catch (error) {
-        // Electron forwards the error message to the page. A write error includes the full path.
-        throw Error((error as NodeJS.ErrnoException)?.code || 'Could not save diagnostics');
+        throw saveError(error, 'Could not save diagnostics');
       }
+    },
+    async exportSettings() {
+      try {
+        return await host.saveBackup(serializeBackup(engine.getSettings()));
+      } catch (error) {
+        throw saveError(error, 'Could not export settings');
+      }
+    },
+    async importSettings() {
+      requireUnlocked();
+      backup = null;
+      const path = await host.chooseBackup();
+      if (!path) return null;
+      const read = await readBackup(path);
+      if ('error' in read) return read;
+      // A session can start from the tray while the dialog is open.
+      requireUnlocked();
+      backup = read.settings;
+      return { file: basename(path), summary: describeChanges(engine.getSettings(), backup) };
+    },
+    async restoreSettings() {
+      const chosen = backup;
+      backup = null;
+      if (!chosen) throw Error('No backup to restore');
+      return engine.replaceSettings(chosen);
+    },
+    async resetSettings() {
+      return engine.replaceSettings(createDefaultSettings());
     },
     async openExternalHelp(topic) {
       if (topic !== 'usb-debugging') throw Error('Unknown topic');

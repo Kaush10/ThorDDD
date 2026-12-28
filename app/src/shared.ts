@@ -36,6 +36,8 @@ export function parseBoard(value: string | null): Board {
   return board;
 }
 export type Patch = DeepPartial<Pick<ThorSettings, 'general' | 'display' | 'stream'>>;
+/** What a chosen backup would change. The summary is empty when it matches the current settings. */
+export type BackupPreview = { file: string; summary: string };
 export type Commands = {
   getInitialState: () => Promise<AppBootstrapPayload>;
   startDock: () => Promise<void>;
@@ -59,6 +61,13 @@ export type Commands = {
   copyDiagnostics: () => Promise<string>;
   /** Resolves to the saved file's name, or null when the user cancels. */
   exportDiagnostics: () => Promise<string | null>;
+  /** Resolves to the saved file's name, or null when the user cancels. */
+  exportSettings: () => Promise<string | null>;
+  /** Asks for a backup and checks it. Nothing changes until `restoreSettings`. */
+  importSettings: () => Promise<BackupPreview | { error: string } | null>;
+  /** Applies the backup from the last `importSettings`, once. */
+  restoreSettings: () => Promise<ThorSettings>;
+  resetSettings: () => Promise<ThorSettings>;
   openExternalHelp: (topic: 'usb-debugging') => Promise<void>;
 };
 export interface Events {

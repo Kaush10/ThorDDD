@@ -56,6 +56,8 @@ async function launch(attached: string[], fs = new InMemoryFileSystem()) {
     }),
     copy,
     saveReport: async () => null,
+    saveBackup: async () => null,
+    chooseBackup: async () => null,
     help: async () => {},
   });
   await engine.start();
