@@ -117,8 +117,11 @@ async function live() {
     e.preventDefault();
     if (closing) return;
     closing = true;
-    // Keep the lock until restoration finishes. Honor a launch during that interval once.
-    app.once('second-instance', () => app.relaunch());
+    // Keep the lock until restoration finishes. Honor a launch during that interval once,
+    // without the --minimized that only described how this run was started.
+    app.once('second-instance', () =>
+      app.relaunch({ args: process.argv.slice(1).filter((arg) => arg !== '--minimized') }),
+    );
     let code = 0;
     for (const release of [detachListeners, dispose]) {
       try {

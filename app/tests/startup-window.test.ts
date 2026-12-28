@@ -15,7 +15,9 @@ const app = Object.assign(new EventEmitter(), {
   requestSingleInstanceLock: () => true,
   whenReady: async () => {},
   setLoginItemSettings: vi.fn(),
+  relaunch: vi.fn(),
   quit: () => {},
+  exit: () => {},
 });
 let win: ReturnType<typeof createWindow>;
 let settings: Startup;
@@ -38,6 +40,7 @@ function createWindow() {
     isMinimized: () => false,
     show: vi.fn(),
     focus: vi.fn(),
+    destroy: () => {},
   });
 }
 
@@ -61,6 +64,7 @@ vi.mock('../src/main/tray', () => ({
 vi.mock('../src/core', () => ({
   ThorEngine: class {
     start = async () => whileStarting();
+    shutdown = async () => {};
     getSettings = () => settings;
     onLogsAppend = () => () => {};
     onSessionsChange = () => () => {};
@@ -125,6 +129,14 @@ describe('the window at startup', () => {
     whileStarting = () => app.emit('second-instance');
     await start(saved({ startMinimized: true }));
     expect(win.show).toHaveBeenCalledOnce();
+  });
+
+  it('drops --minimized when ThorDDD is launched again while it is quitting', async () => {
+    vi.spyOn(process, 'argv', 'get').mockReturnValue(['ThorDDD.exe', 'app-root', '--minimized']);
+    await start(saved(), 'minimized');
+    app.emit('before-quit', { preventDefault: () => {} });
+    app.emit('second-instance');
+    expect(app.relaunch).toHaveBeenCalledExactlyOnceWith({ args: ['app-root'] });
   });
 });
 
