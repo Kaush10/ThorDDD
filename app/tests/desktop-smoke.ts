@@ -1,7 +1,10 @@
-import { app, BrowserWindow, globalShortcut } from 'electron';
-import { resolve } from 'node:path';
+import { app, BrowserWindow, dialog, globalShortcut } from 'electron';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
 import assert from 'node:assert/strict';
 import {
+  createDefaultSettings,
   FakeCommandRunner,
   FakeDisplayProvider,
   FakeClock,
@@ -13,6 +16,7 @@ import {
   ThorEngine,
 } from '../src/core';
 import { commands } from '../src/main/commands';
+import { fileDialogs } from '../src/main/dialogs';
 import { forwardEngineEvents, registerIPC } from '../src/main/ipc';
 import type { Commands } from '../src/shared';
 
@@ -77,6 +81,7 @@ async function smoke() {
   let saved = '';
   let saveResult: Promise<string | null> = Promise.resolve('report.json');
   const base = commands(engine, {
+    ...fileDialogs(win),
     theme: () => 'light',
     version: 'test',
     machine: () => ({
@@ -463,6 +468,103 @@ async function smoke() {
   for (const key of SHORTCUT_KEYS)
     assert.equal(globalShortcut.isRegistered(shortcutLabel(`CommandOrControl+Alt+Shift+${key}`)), false);
 
+  // Back up, change things, look at the backup, then restore it. Only the native dialogs are stubs.
+  const files = await mkdtemp(join(tmpdir(), 'thor-backup-'));
+  try {
+    const backup = join(files, 'my-backup.json');
+    const broken = join(files, 'broken.json');
+    await writeFile(broken, '{"format": "thorddd-settings", ');
+    let opened = [backup];
+    dialog.showSaveDialog = async () => ({ canceled: false, filePath: backup });
+    dialog.showOpenDialog = async () => ({ canceled: !opened.length, filePaths: opened });
+    const status = (row: 'backup' | 'reset') =>
+      `document.querySelectorAll('.prefs section [role=status]')[${row === 'backup' ? 1 : 2}]`;
+    const says = (row: 'backup' | 'reset', text: string) =>
+      waitFor(`${status(row)}.textContent===${JSON.stringify(text)}`);
+
+    await engine.updateDevice(second, { nickname: 'Travel' });
+    const exported = engine.getSettings();
+    await click('Export…');
+    await says('backup', 'Saved my-backup.json');
+    assert.deepEqual(JSON.parse(await readFile(backup, 'utf8')).settings.profiles, exported.profiles);
+    await click('Import…');
+    await says('backup', 'my-backup.json matches your current settings');
+
+    await engine.updateSettings({
+      general: { theme: 'dark', globalStopShortcut: 'CommandOrControl+Alt+F9' },
+    });
+    await engine.saveProfile('After the backup');
+    const changed = engine.getSettings();
+    await click('Import…');
+    await says(
+      'backup',
+      `Profiles: ${changed.profiles.length} → ${exported.profiles.length} · Preset: ${
+        exported.profiles.find((p) => p.id === exported.preset)?.name
+      } · Theme: system · Shortcut: Ctrl+Shift+Q`,
+    );
+    assert.equal(await focused(), 'Cancel');
+    await click('Cancel');
+    assert.equal(await focused(), 'Import settings…');
+    assert.equal(engine.getSettings(), changed);
+    await click('Import…');
+    await waitFor("document.activeElement.textContent==='Cancel'");
+    await click('Restore');
+    await says('backup', 'Restored my-backup.json');
+    assert.equal(await focused(), 'Import settings…');
+    assert.deepEqual(engine.getSettings(), exported);
+    await waitFor(`${recorder}.textContent==='CtrlShiftQChange'`);
+
+    opened = [broken];
+    await click('Import…');
+    await says('backup', 'That file is not valid JSON.');
+    assert.ok(await run(`${status('backup')}.classList.contains('warn')`));
+    // The error goes away when a session starts, so it cannot hide why Import is disabled.
+    await engine.startDock();
+    await says('backup', 'Import is locked until the session ends');
+    await engine.stopSession();
+    opened = [];
+    await click('Import…');
+    await says('backup', 'Profiles, devices and preferences in one file');
+
+    // A session takes both confirmations away and refuses them, and still allows an export.
+    await engine.updateSettings({ general: { theme: 'dark' } });
+    opened = [backup];
+    await click('Import…');
+    await waitFor("document.activeElement.textContent==='Cancel'");
+    await click('Reset…');
+    await says('reset', 'Deletes saved profiles and device names. No undo.');
+    const beforeSession = engine.getSettings();
+    await engine.startDock();
+    await says('backup', 'Import is locked until the session ends');
+    await says('reset', 'Locked until the session ends');
+    for (const request of ['importSettings', 'restoreSettings', 'resetSettings'])
+      await assert.rejects(run(`window.thorddd.${request}()`), /locked during a session/);
+    assert.equal(engine.getSettings(), beforeSession);
+    await click('Export…');
+    await says('backup', 'Saved my-backup.json');
+    await engine.stopSession();
+    await says('reset', 'Clears profiles, device names and preferences');
+    assert.equal(await run("[...document.querySelectorAll('button')].some(b=>b.textContent==='Restore')"), false);
+
+    // Reset asks first, and the setup guide does not come back.
+    await click('Reset…');
+    assert.equal(await focused(), 'Cancel');
+    await click('Cancel');
+    assert.equal(await focused(), 'Reset to defaults…');
+    await click('Reset…');
+    await waitFor("document.activeElement.textContent==='Cancel'");
+    await click('Reset All Settings');
+    await says('reset', 'All settings are back to their defaults');
+    assert.equal(await focused(), 'Reset to defaults…');
+    assert.deepEqual(engine.getSettings(), {
+      ...createDefaultSettings(),
+      onboardingCompleted: true,
+    });
+    await engine.updateSettings({ general: { theme: 'light' } });
+  } finally {
+    await rm(files, { recursive: true, force: true });
+  }
+
   // A number out of range becomes the closest allowed one.
   await click('Video & Audio');
   await board('settings-video');
@@ -487,10 +589,13 @@ async function smoke() {
   const before = await sessions();
   assert.equal(before.length, engine.getRecentSessions().length);
   assert.deepEqual(before[0], ['Custom', 'Clean exit']);
+  const newest = engine.getRecentSessions()[0]!.sessionId;
   await engine.startDock();
   runner.spawned.at(-1)?.crash(1, 'ERROR: lost');
   await waitFor("document.querySelector('.sessions tbody tr').cells[3].textContent==='Error'");
-  assert.equal((await sessions()).length, before.length + 1);
+  // The list is capped, so check that the last run moved down one place.
+  assert.equal(engine.getRecentSessions()[1]!.sessionId, newest);
+  assert.deepEqual((await sessions())[1], before[0]);
   await engine.dismissError();
   const log = "document.querySelector('.logs')";
   assert.ok(await run(`${log}.scrollHeight>${log}.clientHeight`), 'The log should overflow');
@@ -670,7 +775,7 @@ async function smoke() {
   }
   await engine.shutdown();
   console.log(
-    'Sandboxed Electron smoke & stress gauntlet passed: onboarding, preset, dock, device choice, device nicknames and presets, stop shortcut, session history, log flood, poll storm, hot-plug churn, hidden demo cycle, teardown, diagnostics. No renderer errors.',
+    'Sandboxed Electron smoke & stress gauntlet passed: onboarding, preset, dock, device choice, device nicknames and presets, stop shortcut, settings backup and reset, session history, log flood, poll storm, hot-plug churn, hidden demo cycle, teardown, diagnostics. No renderer errors.',
   );
 }
 app.on('window-all-closed', () => {});

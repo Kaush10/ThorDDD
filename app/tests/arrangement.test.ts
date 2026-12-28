@@ -142,6 +142,8 @@ describe('an arrangement from the canvas to the settings file and back', () => {
       machine: () => ({ platform: '', release: '', arch: '', hostname: '', usernames: [] }),
       copy: vi.fn(),
       saveReport: async () => null,
+      saveBackup: async () => null,
+      chooseBackup: async () => null,
       help: async () => {},
     });
     const now = async () => {
