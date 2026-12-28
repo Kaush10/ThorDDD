@@ -372,7 +372,8 @@ export class FakeCommandRunner implements CommandRunner {
     const call = this.record('exec', file, args, options);
     const rule = this.execRules.find((rule) => rule.match(call));
     if (rule?.once) this.execRules.splice(this.execRules.indexOf(rule), 1);
-    const partial = rule ? await rule.handler(call) : {};
+    const powerRead = call.basename === 'adb.exe' && args.includes('get') && args.at(-1) === 'stay_on_while_plugged_in';
+    const partial = rule ? await rule.handler(call) : { stdout: powerRead ? 'null\n' : '' };
     return {
       exitCode: partial.exitCode === undefined ? 0 : partial.exitCode,
       stdout: partial.stdout ?? '',

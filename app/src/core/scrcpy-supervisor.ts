@@ -36,14 +36,11 @@ interface StartupStabilityResult {
 
 function parseTasklistCsvForPid(stdout: string, targetPid: number): PidVerificationResult {
   // /FO CSV /NH emits five quoted columns. Never act on a truncated PID or image name.
-  for (const line of stdout.split(/\r?\n/)) {
-    if (!line.trimStart().startsWith('"')) continue;
-    const fields = /^"([^"]+)","(\d+)"(?:,"(?:[^"]|"")*"){3}$/.exec(line.trim());
-    if (!fields || fields[2] !== String(targetPid)) return { status: 'failed' };
-    const imageName = fields[1]!;
-    return { status: imageName.toLowerCase() === 'scrcpy.exe' ? 'scrcpy' : 'other', imageName };
-  }
-  return { status: 'not-found' };
+  if (!stdout.includes('"')) return { status: 'not-found' };
+  const fields = /^"([^"]+)","(\d+)"(?:,"(?:[^"]|"")*"){3}$/.exec(stdout.trim());
+  if (!fields || fields[2] !== String(targetPid)) return { status: 'failed' };
+  const imageName = fields[1]!;
+  return { status: imageName.toLowerCase() === 'scrcpy.exe' ? 'scrcpy' : 'other', imageName };
 }
 
 export class ScrcpySupervisor {

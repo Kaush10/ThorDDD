@@ -96,12 +96,13 @@ async function checkDocs(page: Electron.WebContents) {
     await settle();
     assert.equal(await selected(), 'ready');
     await resize(700, 320);
+    await debug.sendCommand('Emulation.setFocusEmulationEnabled', { enabled: true });
     await run("document.documentElement.style.fontSize = '24px'");
     await settle();
     assert.ok(await run(`[...document.querySelectorAll('.chapters a')].every(link => {
       link.focus();
       const { left, right } = link.getBoundingClientRect();
-      return left >= 0 && right <= innerWidth;
+      return document.activeElement === link && left >= 0 && right <= innerWidth;
     })`), 'A focused chapter is clipped');
     await run(`document.querySelector('.flow-foot').scrollIntoView({behavior: 'instant'})`);
     await settle();

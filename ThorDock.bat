@@ -82,6 +82,11 @@ set "WAIT_ELAPSED=0"
 set "LAST_WAIT_STATUS="
 
 :WAIT_FOR_DEVICE
+if %WAIT_TIMEOUT% gtr 0 if %WAIT_ELAPSED% geq %WAIT_TIMEOUT% (
+    echo [ERROR] Timed out after %WAIT_TIMEOUT%s waiting for ADB device ^(%ADB_STATUS%^).
+    set "EXIT_CODE=1"
+    goto FINISH
+)
 call :PROBE_ADB
 if defined ACTIVE_SERIAL goto DEVICE_READY
 
@@ -92,21 +97,17 @@ if not "%ADB_STATUS%"=="%LAST_WAIT_STATUS%" (
     set "LAST_WAIT_STATUS=%ADB_STATUS%"
 )
 
-if %WAIT_TIMEOUT% gtr 0 (
-    if %WAIT_ELAPSED% geq %WAIT_TIMEOUT% (
-        echo [ERROR] Timed out after %WAIT_TIMEOUT%s waiting for ADB device ^(%ADB_STATUS%^).
-        set "EXIT_CODE=1"
-        goto FINISH
-    )
-)
-
 if "%THORDOCK_FAST_TIMING%"=="1" (
     set /a WAIT_ELAPSED+=1
     call :SLEEP_MS 200
-) else (
-    set /a WAIT_ELAPSED+=2
-    call :SLEEP 2
+    goto WAIT_FOR_DEVICE
 )
+
+set "WAIT_STEP=2"
+set /a REMAINING=WAIT_TIMEOUT-WAIT_ELAPSED
+if %REMAINING% equ 1 set "WAIT_STEP=1"
+set /a WAIT_ELAPSED+=WAIT_STEP
+call :SLEEP %WAIT_STEP%
 goto WAIT_FOR_DEVICE
 
 :DEVICE_READY
@@ -128,6 +129,7 @@ if %ERRORLEVEL% neq 0 (
 )
 
 echo Running pre-flight state reset...
+set "ANDROID_MODIFIED=1"
 "%ADB_PATH%" -s "%ACTIVE_SERIAL%" shell wm size reset -d %BOTTOM_DISPLAY_ID% >nul 2>&1
 "%ADB_PATH%" -s "%ACTIVE_SERIAL%" shell wm density reset -d %BOTTOM_DISPLAY_ID% >nul 2>&1
 "%ADB_PATH%" -s "%ACTIVE_SERIAL%" shell settings put global stay_on_while_plugged_in 0 >nul 2>&1
@@ -139,8 +141,6 @@ if errorlevel 1 (
     set "EXIT_CODE=1"
     goto CLEANUP
 )
-set "ANDROID_MODIFIED=1"
-
 "%ADB_PATH%" -s "%ACTIVE_SERIAL%" shell input keyevent 224 >nul 2>&1
 "%ADB_PATH%" -s "%ACTIVE_SERIAL%" shell wm dismiss-keyguard >nul 2>&1
 
@@ -180,7 +180,11 @@ goto CLEANUP
 echo Spawning and switching to Virtual Desktop...
 "%VD%" /GetCurrentDesktop >nul 2>&1
 set "ORIG_VD=%ERRORLEVEL%"
-if %ORIG_VD% lss 0 set "ORIG_VD=0"
+if %ORIG_VD% lss 0 (
+    echo [ERROR] Could not determine the current Virtual Desktop. Rolling back...
+    set "EXIT_CODE=1"
+    goto CLEANUP
+)
 
 >> "%STATE_FILE%" (
     echo ORIG_VD=%ORIG_VD%
@@ -326,13 +330,12 @@ if "%ANDROID_MODIFIED%"=="1" (
 
 if "%VD_CREATED%"=="1" call :CLEANUP_VD
 
-:: Tell the watchdog the normal cleanup path ran.
->&9 echo done
-
 if "%CLEANUP_FAILED%"=="1" (
+    >&9 echo failed
     if "%EXIT_CODE%"=="0" set "EXIT_CODE=1"
     echo [WARN] Session ended with cleanup warnings.
 ) else (
+    >&9 echo done
     if "%EXIT_CODE%"=="0" echo System restored cleanly!
 )
 
@@ -387,11 +390,7 @@ if errorlevel 1 (
 
 :: Check the raw listing before delayed expansion can change a serial or interpret shell syntax.
 findstr /R /C:"[^a-zA-Z0-9._:@ 	-]" /C:"^-" /C:":[ 	]" "%ADB_TMP%" >nul
-if %ERRORLEVEL% neq 1 (
-    set "ADB_STATUS=invalid_listing"
-    set "ADB_STATUS_MSG=[WARN] Unrecognized ADB device listing. Retrying..."
-    goto :eof
-)
+if %ERRORLEVEL% neq 1 goto INVALID_LISTING
 
 setlocal EnableDelayedExpansion
 set "O_CNT=0"
@@ -401,25 +400,23 @@ set "FIRST_SER="
 set "SER_LIST="
 set "T_STATE="
 
-for /f "usebackq tokens=1,2" %%A in ("!ADB_TMP!") do (
-    if /i not "%%A"=="List" (
-        if not "%%B"=="" (
-            if defined DEVICE_SERIAL (
-                if "%%A"=="!DEVICE_SERIAL!" set "T_STATE=%%B"
+for /f "usebackq tokens=1,2,*" %%A in ("!ADB_TMP!") do (
+    if not "%%A %%B %%C"=="List of devices attached" (
+        if "%%B"=="" (endlocal & goto INVALID_LISTING)
+        if not "%%C"=="" (endlocal & goto INVALID_LISTING)
+        if defined DEVICE_SERIAL if "%%A"=="!DEVICE_SERIAL!" set "T_STATE=%%B"
+        if /i "%%B"=="device" (
+            set /a O_CNT+=1
+            if not defined FIRST_SER set "FIRST_SER=%%A"
+            if defined SER_LIST (
+                set "SER_LIST=!SER_LIST!, %%A"
+            ) else (
+                set "SER_LIST=%%A"
             )
-            if /i "%%B"=="device" (
-                set /a O_CNT+=1
-                if not defined FIRST_SER set "FIRST_SER=%%A"
-                if defined SER_LIST (
-                    set "SER_LIST=!SER_LIST!, %%A"
-                ) else (
-                    set "SER_LIST=%%A"
-                )
-            ) else if /i "%%B"=="unauthorized" (
-                set /a U_CNT+=1
-            ) else if /i "%%B"=="offline" (
-                set /a F_CNT+=1
-            )
+        ) else if /i "%%B"=="unauthorized" (
+            set /a U_CNT+=1
+        ) else if /i "%%B"=="offline" (
+            set /a F_CNT+=1
         )
     )
 )
@@ -482,6 +479,11 @@ for /f "tokens=2 delims=," %%P in ('tasklist /FI "PID eq %~1" /FI "IMAGENAME eq 
     if "%%~P"=="%~1" exit /b 0
 )
 exit /b 1
+
+:INVALID_LISTING
+set "ADB_STATUS=invalid_listing"
+set "ADB_STATUS_MSG=[WARN] Unrecognized ADB device listing. Retrying..."
+goto :eof
 
 :SLEEP
 if "%THORDOCK_FAST_TIMING%"=="1" (

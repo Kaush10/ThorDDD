@@ -222,6 +222,12 @@ function autoLayout(
 
   const primary = monitors.find((m) => m.isPrimary) ?? monitors[0]!;
 
+  // A saved bottom position may belong to a monitor that is no longer connected.
+  const candidates = monitors.filter((m) => m.id !== primary.id);
+  if (!candidates.length) {
+    return windowed(primary, 'One monitor detected. Windows will open side by side.');
+  }
+
   // Manual coordinate compatibility mode (e.g., legacy BOTTOM_WIN_Y)
   if (settings.display.useManualCoordinates && settings.display.windowMode !== 'windowed') {
     const bottomWindowOrigin = { x: 0, y: settings.display.manualBottomWindowY };
@@ -233,12 +239,6 @@ function autoLayout(
       bottomWindowOrigin,
       fullscreen: true,
     };
-  }
-
-  // Single monitor: side by side, so neither window hides the other
-  const candidates = monitors.filter((m) => m.id !== primary.id);
-  if (!candidates.length) {
-    return windowed(primary, 'One monitor detected. Windows will open side by side.');
   }
 
   // Manual monitor selection override

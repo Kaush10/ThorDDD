@@ -176,7 +176,7 @@ function parseScrcpyListDisplays(stdout: string): AndroidDisplayInfo[] {
   const lines = stdout.split(/\r?\n/);
 
   for (const rawLine of lines) {
-    const match = /--display-id=(\d+)\s+\((\d+)x(\d+)\)(?:\s+(.*))?/.exec(rawLine);
+    const match = /^\s*--display-id=(\d+)\s+\(([1-9]\d*)x([1-9]\d*)\)(?:\s+(.*))?$/.exec(rawLine);
     if (!match?.[1] || !match[2] || !match[3]) {
       continue;
     }

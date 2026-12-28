@@ -22,7 +22,7 @@ const STATUS_RANK: Readonly<Record<AdbDeviceStatus, number>> = {
   unknown: 5,
 };
 
-const THOR_SIGNATURE_PATTERN = /thor|ayn/i;
+const THOR_SIGNATURE_PATTERN = /(?:^|[^a-z])(?:ayn)?thor/i;
 export function isAdbSerial(serial: string): boolean {
   return /^(?!-)[A-Za-z0-9._:@-]+$/.test(serial) && !serial.endsWith(':');
 }
@@ -94,6 +94,7 @@ export function parseAdbDevicesOutput(stdout: string): DeviceInfo[] {
     const metadata = tokens.slice(2);
     if (!metadata.every((token) => ADB_METADATA_TOKEN_PATTERN.test(token))) continue;
     if (!isKnownStatus && !line.includes('\t') && !metadata.length) continue;
+    if (!isKnownStatus && [...KNOWN_STATUSES].some((status) => status.startsWith(normalizedStatus))) continue;
 
     const status: AdbDeviceStatus = isKnownStatus ? normalizedStatus : 'unknown';
 
@@ -256,7 +257,7 @@ export class AdbClient {
       { timeoutMs: 5_000, signal },
     );
     checkConnection(res);
-    if (res.exitCode !== 0 || res.timedOut) {
+    if (res.exitCode !== 0 || res.timedOut || !/^(?:[0-7]|null)$/.test(res.stdout.trim())) {
       throw new AdbServerError('Could not read the original stay-awake setting', res.stderr);
     }
     return normalizeStayOnRestoreValue(res.stdout);

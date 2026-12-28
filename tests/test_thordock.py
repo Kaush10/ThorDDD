@@ -165,7 +165,7 @@ class ThorDockTestBase(unittest.TestCase):
         return sb
 
     def build_env(self, sb: dict, extra_env: dict = None) -> dict:
-        env = os.environ.copy()
+        env = {k: v for k, v in os.environ.items() if not k.startswith("THORDOCK_")}
         env["TEMP"] = str(sb["root"])
         env["THORDOCK_MOCK_DIR"] = str(sb["mock_dir"])
         env["THORDOCK_FAST_TIMING"] = "1"
@@ -187,11 +187,9 @@ class ThorDockTestBase(unittest.TestCase):
         extra_env: dict = None,
     ) -> dict:
         env = self.build_env(sb, extra_env=extra_env)
-        # Use cmd /c call "..." so paths with &, (, ), and spaces work cleanly.
-        bat_str = str(sb["bat"])
-        cmd_line = f'cmd.exe /d /c call "{bat_str}"'
         proc = subprocess.Popen(
-            cmd_line,
+            ["cmd.exe", "/d", "/v:off", "/c", r".\ThorDock.bat"],
+            creationflags=subprocess.CREATE_NO_WINDOW,
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,

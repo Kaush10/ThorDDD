@@ -84,7 +84,7 @@ if (dock) {
   };
   const release = () => stopKey?.removeAttribute('data-pressed');
   document.addEventListener('keydown', (event) => {
-    if (event.key.toLowerCase() !== 'q' || event.ctrlKey || event.metaKey || event.altKey) return;
+    if (event.key.toLowerCase() !== 'q' || event.shiftKey || event.ctrlKey || event.metaKey || event.altKey) return;
     if (event.repeat || !onScreen()) return;
     stopKey?.setAttribute('data-pressed', '');
     send('stop');
@@ -118,7 +118,21 @@ toggle?.addEventListener('click', () => {
   paintTheme();
 });
 system.addEventListener('change', paintTheme);
-paintTheme();
+function syncTheme() {
+  try {
+    const saved = localStorage.getItem('thorddd-theme');
+    if (saved === 'dark' || saved === 'light') root.dataset.theme = saved;
+    else delete root.dataset.theme;
+  } catch {}
+  paintTheme();
+}
+addEventListener('storage', ({ key }) => {
+  if (key === 'thorddd-theme' || key === null) syncTheme();
+});
+addEventListener('pageshow', ({ persisted }) => {
+  if (persisted) syncTheme();
+});
+syncTheme();
 
 for (const button of document.querySelectorAll('[data-copy]')) {
   const code = button.closest('.command')?.querySelector('pre');
@@ -151,7 +165,12 @@ const reading = new IntersectionObserver(
   },
   { rootMargin: '-40% 0px -60% 0px' },
 );
-for (const section of chapters.keys()) reading.observe(section);
+for (const [section, link] of chapters) {
+  reading.observe(section);
+  link.addEventListener('focus', () => {
+    link.scrollIntoView({ block: 'nearest', inline: 'center', behavior: 'instant' });
+  });
+}
 
 // About page: the app tour. While its monitor is pinned, scrolling picks the input and a tab jumps to its stop.
 const tour = document.querySelector('.tour');
@@ -182,7 +201,7 @@ if (tour) {
 
 // About page: scroll-linked motion. Nothing is hidden or moved in CSS, so without this block the page is complete.
 // Browsers with view timelines drive these themselves. The others get the same keyframes from one frame loop.
-const NATIVE = 'ViewTimeline' in window && 'rangeStart' in Animation.prototype;
+const NATIVE = 'ViewTimeline' in window && 'ScrollTimeline' in window && 'rangeStart' in Animation.prototype;
 const settle = (rem) => [{ transform: `translateY(${rem}rem)` }, { transform: 'none' }];
 
 // [selector, keyframes, start and end of the range, percent added per sibling, subject when it is not the element]
@@ -203,12 +222,15 @@ let running = [];
 let frame = 0;
 
 // How far the subject is through a named range, measured as CSS measures it.
-function progress(subject, [name, from, to]) {
+function progress(subject, [name, from, to], self) {
   const { top, height } = subject.getBoundingClientRect();
+  // The settling elements include the previous frame's translation in their own bounds.
+  const transform = self && getComputedStyle(subject).transform;
+  const shift = transform && transform !== 'none' ? new DOMMatrixReadOnly(transform).m42 : 0;
   const all = innerHeight + height;
   const edge = Math.min(innerHeight, height);
   const [start, length] = { cover: [0, all], entry: [0, edge], exit: [all - edge, edge] }[name];
-  const at = ((innerHeight - top - start) / length) * 100;
+  const at = ((innerHeight - top + shift - start) / length) * 100;
   return Math.min(1, Math.max(0, (at - from) / (to - from)));
 }
 
@@ -228,6 +250,7 @@ function follow() {
   for (const { update } of running) update?.();
 }
 const schedule = () => (frame ||= requestAnimationFrame(follow));
+const pageSize = NATIVE ? null : new ResizeObserver(schedule);
 
 function choreograph() {
   for (const { animation } of running) animation.cancel();
@@ -237,9 +260,11 @@ function choreograph() {
     frame = 0;
     removeEventListener('scroll', schedule);
     removeEventListener('resize', schedule);
+    pageSize?.disconnect();
     return;
   }
   if (!NATIVE) {
+    pageSize.observe(document.body);
     addEventListener('scroll', schedule, { passive: true });
     addEventListener('resize', schedule);
   }
@@ -249,7 +274,7 @@ function choreograph() {
       const subject = within ? element.closest(within) : element;
       const order = elements.filter((other) => other.parentNode === element.parentNode).indexOf(element);
       const range = [name, from + order * step, to + order * step];
-      running.push(link(element, keyframes, () => new ViewTimeline({ subject }), range, () => progress(subject, range)));
+      running.push(link(element, keyframes, () => new ViewTimeline({ subject }), range, () => progress(subject, range, !within)));
     }
   }
   const cable = document.querySelector('.chapters i');

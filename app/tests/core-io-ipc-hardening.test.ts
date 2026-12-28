@@ -234,7 +234,7 @@ describe('Core I/O, Parsers, Journal, LogBuffer, IPC & Self-Test Hardening', () 
     );
     runner.onExec(
       (c) => Boolean(c.args[0]?.startsWith('/Switch:')),
-      () => ({ exitCode: 0, stdout: "Switched to desktop 'Error Triage' (desktop number 2)\n" }),
+      (c) => ({ exitCode: 0, stdout: `Switched to desktop 'Error Triage' (desktop number ${c.args[0]!.split(':')[1]})\n` }),
     );
     runner.onExec(
       (c) => Boolean(c.args[0]?.startsWith('/Remove:')),
