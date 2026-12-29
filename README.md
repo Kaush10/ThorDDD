@@ -29,12 +29,12 @@ $env:ELECTRON_RUN_AS_NODE = $null
 1. On the AYN Thor, open **Settings**, then **About handheld**, and tap **Build number** seven times. Turn on **USB debugging** under **System** and **Developer options**.
 2. Connect the Thor, unlock it, and approve the USB debugging prompt for this PC. Use a direct USB 3 port for 120 Hz.
 3. Check the monitor assignments in **Companion**. Open **Preferences**, then **Displays**, to click **Swap Screens** or pick your monitor layout.
-4. Pick a preset (**Maximum 99M** targets 120 Hz by default; switch to **Balanced** at 60 Hz if the picture stutters) and click **Start Dual-Screen**. Turn on **Auto-dock when plugged in** and leave ThorDDD in the tray to start automatically next time.
-5. Click **End Session** or press **Ctrl + Shift + Q** before unplugging. Closing the window keeps the app in the system tray by default.
+4. Pick a preset (**Maximum 99M** targets 120 Hz by default; switch to **Balanced** at 60 Hz if the picture stutters) and click **Start Dual-Screen**.
+5. Click **End Session** or press **Ctrl + Shift + Q** before unplugging. Turn on **Auto-dock when plugged in** and leave ThorDDD in the tray to start automatically next time. Closing the window keeps the app in the system tray by default.
 
 ## Stop or recover
 
-Ending a session closes both streams, resets the lower display, and puts the Thor to sleep. After a crash, plug the same AYN Thor back in and reopen ThorDDD so it resets the lower screen. For a manual reset, open **Diagnostics** and click **Restore Thor Display Defaults**.
+Ending a session closes both streams, resets the lower display, and puts the Thor to sleep. After a crash, plug the same AYN Thor back in and reopen ThorDDD so it resets the lower screen. For a manual reset, open **Diagnostics** and click **Restore Thor Display Defaults**. If a session is running, click **Restore Now** to end it and reset the display.
 
 ## Development
 
