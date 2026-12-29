@@ -205,9 +205,11 @@ async function smoke() {
     });
   };
   let bootstrap = Promise.resolve();
+  let failBootstrap = false;
   const handlers: Commands = {
     ...base,
     getInitialState: async () => {
+      if (failBootstrap) throw Error('Display list unavailable');
       await bootstrap;
       return base.getInitialState();
     },
@@ -842,6 +844,20 @@ async function smoke() {
   await click('Profiles');
   await board('settings-profiles');
 
+  await doubleClick('[aria-label="Delete Couch"]');
+  await afterPaint();
+  assert.equal(await focused(), 'Cancel');
+  assert.deepEqual(rowNames(), ['Couch']);
+  await click('Cancel');
+  const profileName = `document.querySelector('[aria-label="Profile name"]')`;
+  await run(`${profileName}.focus()`);
+  await page.insertText('Keep this');
+  fs.writeFileAtomic = rejectSave;
+  await click('Save Profile');
+  await waitFor(`${notice}.includes('Could not save')`);
+  assert.equal(await run(`${profileName}.value`), 'Keep this');
+  fs.writeFileAtomic = save;
+
   // Choosing a profile from the keyboard leaves focus on the button that chose it.
   await engine.applyPreset('balanced');
   const use = `document.querySelector('[aria-label="Use Couch"]')`;
@@ -873,6 +889,15 @@ async function smoke() {
   await click('Rename');
   assert.equal(await focused(), 'Nickname for Ayn Thor');
   await page.insertText('Backup Handheld');
+  await run(`for (const key of ['Enter','Escape']) document.activeElement.dispatchEvent(
+    new KeyboardEvent('keydown', {key, isComposing:true, bubbles:true}))`);
+  await afterPaint();
+  assert.equal(await focused(), 'Nickname for Ayn Thor');
+  fs.writeFileAtomic = rejectSave;
+  await click('Save Name');
+  await waitFor(`${notice}.includes('Could not save')`);
+  assert.equal(await run("document.querySelector('.profiles input').value"), 'Backup Handheld');
+  fs.writeFileAtomic = save;
   page.sendInputEvent({ type: 'keyDown', keyCode: 'Return' });
   page.sendInputEvent({ type: 'keyUp', keyCode: 'Return' });
   const ownPreset = `document.querySelector('select[aria-label="Preset for Backup Handheld"]')`;
@@ -954,12 +979,15 @@ async function smoke() {
   await engine.startDock();
   await waitFor(`${line}.textContent==='Locked until the session ends'`);
   assert.equal(await run("document.querySelectorAll('.shortcut').length"), 1);
+  const guide = "[...document.querySelectorAll('button')].find(b=>b.textContent==='Run Setup Guide Again')";
+  assert.equal(await run(`${guide}.disabled`), true);
   await run(`document.querySelector('${minimized}').focus()`);
   pressKey('Space');
   await waitFor(`${startsMinimized}==='false'`);
   assert.equal(engine.getSettings().general.startMinimized, false);
   await engine.stopSession();
   await idle();
+  assert.equal(await run(`${guide}.disabled`), false);
 
   await startRecording('Enter');
   await run(`document.activeElement.dispatchEvent(new KeyboardEvent('keydown',
@@ -1773,6 +1801,13 @@ async function smoke() {
   await board('ready');
   assert.equal(engine.getSettings().preset, 'maximum-99m');
   assert.equal(win.isVisible(), false);
+
+  failBootstrap = true;
+  await win.loadFile(renderer);
+  await waitFor("document.querySelector('[role=alert]') && document.body.innerText.includes('Try Again')");
+  failBootstrap = false;
+  await click('Try Again');
+  await board('ready');
 
   // The tray is available once the page loads, even if its first IPC reply is still pending.
   let resume = () => {};
