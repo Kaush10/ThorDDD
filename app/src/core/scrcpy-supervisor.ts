@@ -4,7 +4,7 @@ import type { LogBuffer } from './log-buffer';
 import type { Clock } from './ports';
 import { SystemClock } from './ports';
 import { buildToolChildEnv } from './tool-resolver';
-import type { BundledToolPaths, ScreenRole, StreamIssues } from './types';
+import type { BundledToolPaths, ScreenRole, SessionJournal, StreamIssues } from './types';
 
 export interface SupervisedScrcpyProcess {
   readonly role: ScreenRole;
@@ -142,11 +142,14 @@ export class ScrcpySupervisor {
     return parseTasklistCsvForPid(res.stdout, pid);
   }
 
-  async forceKillVerifiedScrcpyPid(pid: number, proc?: SupervisedScrcpyProcess): Promise<boolean> {
+  async forceKillVerifiedScrcpyPid(
+    pid: number,
+    owner: SupervisedScrcpyProcess | SessionJournal,
+  ): Promise<boolean> {
     const verification = await this.verifyPidIsScrcpy(pid);
-    if (proc && !proc.alive) return true;
+    if ('alive' in owner && !owner.alive) return true;
     if (verification.status === 'failed') return false;
-    if (verification.status === 'not-found') return !proc;
+    if (verification.status === 'not-found') return !('alive' in owner);
     if (verification.status === 'other') {
       this.logger?.warn(
         'scrcpy',
@@ -154,6 +157,22 @@ export class ScrcpySupervisor {
         { pid, imageName: verification.imageName ?? 'unknown' },
       );
       return true;
+    }
+
+    if ('scrcpyPids' in owner) {
+      const from = Date.parse(owner.createdAt);
+      const through = Date.parse(owner.updatedAt);
+      if (!Number.isFinite(from) || !Number.isFinite(through) || through < from) return false;
+      // Windows can reuse a journaled PID for a different scrcpy after a crash.
+      const check = await this.runner.exec('powershell.exe', [
+        '-NoProfile', '-NonInteractive', '-Command',
+        `$ErrorActionPreference = 'Stop'
+         $p = Get-Process -Id ${pid}
+         $start = ([DateTimeOffset]$p.StartTime).ToUnixTimeMilliseconds()
+         if ($start -lt ${from} -or $start -gt ${through}) { exit 2 }`,
+      ], { timeoutMs: 5_000 });
+      if (check.exitCode === 2) return true;
+      if (check.exitCode !== 0 || check.timedOut) return false;
     }
 
     const killRes = await this.runner.exec('taskkill', ['/PID', String(pid), '/T', '/F'], {

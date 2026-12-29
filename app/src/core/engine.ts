@@ -471,14 +471,15 @@ export class ThorEngine {
     await Promise.all((['top', 'bottom'] as const).map(async (role) => {
       const proc = role === 'top' ? runtime?.topProc : runtime?.bottomProc;
       const pid = proc?.pid ?? journal?.scrcpyPids[role];
-      if (!pid) {
+      const owner = proc ?? journal;
+      if (!pid || !owner) {
         proc?.disposeListeners();
         return;
       }
       try {
         const closed = proc
           ? await supervisor.stopSupervisedProcess(proc, this.timings.gracefulKillTimeoutMs)
-          : await supervisor.forceKillVerifiedScrcpyPid(pid);
+          : await supervisor.forceKillVerifiedScrcpyPid(pid, owner);
         if (closed) return;
       } catch (err) {
         this.logger.warn('scrcpy', String(err));
@@ -1051,6 +1052,15 @@ export class ThorEngine {
         });
       }
       const message = err instanceof Error ? err.message : String(err);
+      if (this.snapshot.state === 'Docking' && this.snapshot.step === 'discovering-display') {
+        return this.runCleanup({
+          reason: 'dock-rollback',
+          postCleanupError: createCoreError('DISPLAY_OVERRIDE_FAILED', {
+            details: message,
+            hint: 'Check Display ID in Preferences under Displays, or switch it back to Auto.',
+          }),
+        });
+      }
       this.logger.error('engine', `Unexpected error during docking: ${message}`);
       return await this.runCleanup({
         reason: 'dock-rollback',
@@ -1277,9 +1287,10 @@ export class ThorEngine {
     let effectiveSerial = targetSerial;
     if (emergency && !runtime && !journal?.pendingAndroidRestore && this.adb) {
       const live = await this.listDevices(this.adb).catch(() => []);
-      effectiveSerial = live.find(
-        (d) => d.status === 'device' && (!targetSerial || d.serial === targetSerial),
-      )?.serial;
+      const matches = live.filter(
+        (d) => d.status === 'device' && (targetSerial ? d.serial === targetSerial : d.isLikelyThor),
+      );
+      effectiveSerial = matches.length === 1 ? matches[0]!.serial : undefined;
     }
 
     let androidRestoreSucceeded = false;
@@ -1445,7 +1456,7 @@ export class ThorEngine {
                   message: 'Cleanup is still pending. Keep your Ayn Thor connected and try again.',
                 }
               : error,
-          device: runtime?.device ?? preferred,
+          device: runtime?.device ?? (this.toolHealth?.ok ? preferred : undefined),
         },
       });
     }

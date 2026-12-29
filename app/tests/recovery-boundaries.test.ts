@@ -356,6 +356,7 @@ describe('persistent recovery', () => {
     usb.stdout = 'List of devices attached\nPHONE device model:Pixel\n';
     expect((await engine.start()).state).toBe('Error');
     await engine.emergencyRestore();
+    await engine.emergencyRestore();
     expect(runner.calls.filter((c) => c.args[0] === '-s').map((c) => c.args)).toEqual([]);
     expect(engine.getLastRecoveryNotice()).toBeNull();
   });

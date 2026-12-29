@@ -81,7 +81,7 @@ describe('automatic display discovery across probes', () => {
     expect(runner.calls).toHaveLength(4);
   });
 
-  it('uses a manual override without probing', async () => {
+  it('checks a manual ID without auto-selecting a different display', async () => {
     const { discovery, runner, settings } = setup(virtualFour, () => ({ stdout: listDisplays(7) }));
     settings.display.bottomDisplayIdMode = 'manual';
     settings.display.bottomDisplayIdOverride = 4;
@@ -90,7 +90,7 @@ describe('automatic display discovery across probes', () => {
       id: 4,
       source: 'override',
     });
-    expect(runner.calls).toHaveLength(0);
+    expect(runner.calls.map((c) => c.args)).toEqual([['-s', 'DEVICE', 'shell', 'wm', 'size', '-d', '4']]);
   });
 
   it('prefers an internal display over external ID 4 without calling scrcpy', async () => {
