@@ -34,12 +34,12 @@ FFmpeg’s [license depends on the build options](https://ffmpeg.org/legal.html)
 
 ## Desktop app
 
-Versions below come from the [npm lockfile](app/package-lock.json).
+Versions below come from the [npm lockfile](https://github.com/Kaush10/ThorDDD/blob/main/app/package-lock.json).
 
 - [Electron](https://github.com/electron/electron) 42.11.18, MIT. Copyright (c) Electron contributors and (c) 2013-2020 GitHub Inc. The Windows runtime includes `LICENSE` and `LICENSES.chromium.html` for Electron, Chromium and other components.
 - [React and React DOM](https://github.com/facebook/react) 19.3.1 and Scheduler 0.28.0, MIT. Copyright (c) Meta Platforms, Inc. and affiliates.
 
-The [development dependencies](app/package.json) include TypeScript (Apache 2.0), @resvg/resvg-js (MPL 2.0), esbuild, Vite, Vitest, Prettier and the Node.js and React type definitions (MIT). Individual package notices ship with the npm packages.
+The [development dependencies](https://github.com/Kaush10/ThorDDD/blob/main/app/package.json) include TypeScript (Apache 2.0), @resvg/resvg-js (MPL 2.0), esbuild, Vite, Vitest, Prettier and the Node.js and React type definitions (MIT). Individual package notices ship with the npm packages.
 
 ## License texts
 

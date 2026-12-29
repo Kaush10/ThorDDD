@@ -17,7 +17,7 @@
     "build": "vite build && node scripts/build.mjs",
     "package:win": "npm run icons && npm run build && electron-builder --win zip --x64 --publish never",
     "capture:demo": "npm run build && node scripts/verify.mjs --capture-demo",
-    "self-test": "node scripts/verify.mjs --self-test",
+    "self-test": "npm run build && node scripts/verify.mjs --self-test",
     "icons": "node scripts/icons.mjs",
     "test:desktop": "npm run build && node scripts/verify.mjs --smoke"
   },
@@ -46,7 +46,7 @@
     "extraResources": [
       {
         "from": "..",
-        "filter": ["bin/**", "scripts/*.ps1", "config/settings.txt", "ThorDock.bat", "LICENSE", "THIRD_PARTY_NOTICES.md"]
+        "filter": ["bin/**", "scripts/*.ps1", "config/settings.txt", "ThorDock.bat", "LICENSE", "THIRD_PARTY_NOTICES.md", "docs/licenses/LGPL-2.1.txt"]
       }
     ],
     "win": {
