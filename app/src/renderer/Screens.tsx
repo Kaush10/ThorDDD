@@ -87,7 +87,7 @@ export function Setup({ ui: { board, go, snapshot, isDemoMode } }: { ui: UI }) {
   return (
     <>
       {step > 1 && (
-        <div className="row step" style={{ height: step === 2 ? 32 : 28 }}>
+        <div className="row step" style={{ height: 32 }}>
           <Button label="‹  Back" variant="link" ref={backButton} onClick={back} />
           Step {step} of 3
         </div>

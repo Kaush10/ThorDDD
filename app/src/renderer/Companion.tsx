@@ -350,7 +350,7 @@ export function Companion({ ui }: { ui: UI }) {
               label="Auto-dock when plugged in"
               trailing={
                 <Toggle
-                  label="Auto-dock"
+                  label="Auto-dock when plugged in"
                   disabled={running}
                   on={general.autoDockOnConnect}
                   onChange={(autoDockOnConnect) => ui.update({ general: { autoDockOnConnect } })}

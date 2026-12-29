@@ -512,7 +512,7 @@ function Video({ ui }: { ui: UI }) {
           divider
           trailing={
             <Toggle
-              label="Dedicated desktop"
+              label="Use a dedicated virtual desktop"
               on={v.useVirtualDesktop}
               onChange={(useVirtualDesktop) => update({ stream: { useVirtualDesktop } })}
             />
