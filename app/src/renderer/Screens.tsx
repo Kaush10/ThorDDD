@@ -9,7 +9,7 @@ import {
   useState,
   useSyncExternalStore,
 } from 'react';
-import { currentDeviceName, dockChoice } from '../core/devices';
+import { currentDeviceName, dockChoice, restoreTarget } from '../core/devices';
 import { describeWindowMode } from '../core/monitor-layout';
 import { currentPreset } from '../core/presets';
 import { shortcutLabel, shortcutWarning } from '../core/shortcut';
@@ -497,7 +497,8 @@ function EmergencyRestore({ ui: { snapshot, isDemoMode } }: { ui: UI }) {
   const restore = async () => {
     ownCleanup.current = true;
     setStep('restoring');
-    const ok = isDemoMode || (await window.thorddd.emergencyRestore().catch(() => false));
+    const ok =
+      isDemoMode || (await window.thorddd.emergencyRestore(restoreTarget(snapshot)).catch(() => false));
     setStep(ok ? 'restored' : 'failed');
   };
   return (
@@ -770,7 +771,10 @@ export function TrayPreview({ ui: { snapshot, settings } }: { ui: UI }) {
         Preset · {currentPreset(settings, snapshot).presetLabel}
         <span>›</span>
       </div>
-      <div>Restore Thor Display Defaults</div>
+      <div>
+        Restore Thor Display Defaults
+        {active && <span>›</span>}
+      </div>
       <div>Open ThorDDD</div>
       <div>Open Preferences…</div>
       <hr />

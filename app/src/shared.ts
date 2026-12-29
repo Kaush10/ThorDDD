@@ -44,7 +44,7 @@ export type Commands = {
   stopSession: () => Promise<void>;
   retryCleanup: () => Promise<void>;
   /** Resolves to whether an Ayn Thor took its display defaults back. */
-  emergencyRestore: () => Promise<boolean>;
+  emergencyRestore: (target: string) => Promise<boolean>;
   recheckTools: () => Promise<void>;
   pollDevicesOnce: () => Promise<void>;
   dismissError: () => Promise<void>;

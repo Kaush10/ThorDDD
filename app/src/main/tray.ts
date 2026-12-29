@@ -1,12 +1,13 @@
 import { Menu, Tray, globalShortcut, nativeTheme, nativeImage } from 'electron';
 import { join } from 'node:path';
 import type { ThorEngine } from '../core';
-import { currentDeviceName, dockChoice } from '../core/devices';
+import { currentDeviceName, dockChoice, restoreTarget } from '../core/devices';
 import { describeWindowMode } from '../core/monitor-layout';
 import { currentPreset, presetChoices } from '../core/presets';
 import { shortcutLabel, shortcutWarning } from '../core/shortcut';
 import { blocksDocking, locksSettings } from '../core/state-machine';
 import { elapsed } from '../shared';
+import { restoreDisplay } from './commands';
 
 export function companion(
   engine: ThorEngine,
@@ -146,11 +147,12 @@ export function companion(
     const choices = presetChoices(profiles).filter(({ id }) => id !== 'custom' || preset === id);
 
     const dock = dockChoice(s, null, devices);
+    const target = restoreTarget(s);
 
     const menuKey = JSON.stringify([
       live && shortcut,
       warning,
-      ready ? s.device.serial : null,
+      target,
       menuStatus,
       mode,
       locked,
@@ -162,6 +164,9 @@ export function companion(
     ]);
     if (lastMenuKey !== menuKey) {
       lastMenuKey = menuKey;
+      const restore = () => {
+        if (!disposed) void restoreDisplay(engine, target);
+      };
       tray.setContextMenu(
         Menu.buildFromTemplate([
           { label: escapeMenuLabel(`${deviceName ?? 'Ayn Thor'} · ${menuStatus}`), enabled: false },
@@ -217,9 +222,9 @@ export function companion(
           },
           {
             label: 'Restore Thor Display Defaults',
-            click: () => {
-              if (!disposed) void engine.emergencyRestore();
-            },
+            ...(live
+              ? { submenu: [{ label: 'End Session and Restore', click: restore }] }
+              : { click: restore }),
           },
           { label: 'Open ThorDDD', click: open },
           { label: 'Open Preferences…', click: openPreferences },

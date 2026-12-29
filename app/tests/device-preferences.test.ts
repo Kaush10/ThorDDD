@@ -9,6 +9,7 @@ import {
   FakeCommandRunner,
   FakeDisplayProvider,
   InMemoryFileSystem,
+  restoreTarget,
   SETTINGS_FILENAME,
   SESSION_JOURNAL_FILENAME,
   ThorEngine,
@@ -368,7 +369,7 @@ describe('device preferences through the renderer commands', () => {
     usb.attached = ['--invalid'];
     expect((await engine.pollDevicesOnce()).state).toBe('Error');
     usb.attached = [A, B];
-    await api.emergencyRestore();
+    await api.emergencyRestore(restoreTarget(engine.getSnapshot()));
     const targets = runner.calls.filter((c) => c.args[0] === '-s').map((c) => c.args[1]);
     expect(new Set(targets)).toEqual(new Set([B]));
   });
@@ -501,15 +502,23 @@ describe('the window mode and screen-off choice during a session', () => {
     expect(await start).toMatchObject({ session: { preset, presetLabel: 'Desk' } });
   });
 
+  it('ignores a restore sent before the current session started', async () => {
+    const { engine, api } = await launch([A]);
+    const idle = restoreTarget(engine.getSnapshot());
+    await api.startDock(A);
+    expect(await api.emergencyRestore(idle)).toBe(false);
+    expect(engine.getSnapshot().state).toBe('ActiveSession');
+  });
+
   it('reports an incomplete emergency restore to the renderer until both streams close', async () => {
-    const { api, runner } = await launch([A]);
+    const { api, runner, engine } = await launch([A]);
     await api.startDock(A);
     const top = runner.spawned[0]!;
     top.ignoreSigterm = true;
     runner.onExecOnce((c) => c.basename === 'tasklist', () => ({ exitCode: 1 }));
-    expect(await api.emergencyRestore()).toBe(false);
+    expect(await api.emergencyRestore(restoreTarget(engine.getSnapshot()))).toBe(false);
     top.closeCleanly();
-    expect(await api.emergencyRestore()).toBe(true);
+    expect(await api.emergencyRestore(restoreTarget(engine.getSnapshot()))).toBe(true);
   });
 
   it('keeps launch targets through cleanup when another monitor is plugged in', async () => {
