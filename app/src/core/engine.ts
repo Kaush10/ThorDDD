@@ -1057,7 +1057,8 @@ export class ThorEngine {
           reason: 'dock-rollback',
           postCleanupError: createCoreError('DISPLAY_OVERRIDE_FAILED', {
             details: message,
-            hint: 'Check Display ID in Preferences under Displays, or switch it back to Auto.',
+            message: 'ThorDDD couldn’t find the lower display. No display settings were changed.',
+            hint: 'Check Display ID under Preferences → Displays, or switch it back to Auto.',
           }),
         });
       }

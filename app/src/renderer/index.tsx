@@ -25,7 +25,7 @@ import {
   subscribeToBridge,
   type UI,
 } from './model';
-import { LogsContext, Theme, TitleBar } from './kit';
+import { Button, LogsContext, Theme, TitleBar } from './kit';
 import { Companion } from './Companion';
 import { Preferences } from './Preferences';
 import { Setup, Diagnostics, TrayPreview } from './Screens';
@@ -110,9 +110,16 @@ function App({ initial, onOpenPreferences }: {
       go('ready');
     }
   }, [route, snapshot.state, setup]);
-  const change = (inDemo: (current: ThorSettings) => ThorSettings, live: () => unknown) => {
-    if (demo) set((d) => ({ ...d, settings: inDemo(d.settings) }));
-    else safeCall(live);
+  const [failed, setFailed] = useState<Board | null>(null);
+  const save = async (live: () => unknown) => {
+    const saved = await safeCall(live);
+    setFailed(saved ? null : board);
+    return saved;
+  };
+  const change = async (inDemo: (current: ThorSettings) => ThorSettings, live: () => unknown) => {
+    if (!demo) return save(live);
+    set((d) => ({ ...d, settings: inDemo(d.settings) }));
+    return true;
   };
   const ui: UI = {
     ...data,
@@ -140,7 +147,7 @@ function App({ initial, onOpenPreferences }: {
       go(next);
     },
     update: async (patch) => {
-      if (!demo) return safeCall(() => window.thorddd.updateSettings(patch));
+      if (!demo) return save(() => window.thorddd.updateSettings(patch));
       const stream = { ...settings.stream, ...patch.stream };
       const general = { ...settings.general, ...patch.general };
       set({
@@ -224,7 +231,7 @@ function App({ initial, onOpenPreferences }: {
               {setup ? (
                 <Setup ui={ui} />
               ) : preferences ? (
-                <Preferences ui={ui} />
+                <Preferences ui={ui} failed={failed === board} />
               ) : (
                 board !== 'diagnostics' && <Companion ui={ui} />
               )}
@@ -245,10 +252,10 @@ async function mount() {
   const rootEl = document.getElementById('root');
   if (!rootEl) return;
   const bridge = window.thorddd;
-  if (!demo && !bridge) return;
+  const root = createRoot(rootEl);
   // The tray can open as soon as the page loads, before the first IPC reply or React commit.
   let requested = false;
-  const stop = demo ? undefined : bridge.onOpenPreferences(() => { requested = true; });
+  const stop = demo ? undefined : bridge?.onOpenPreferences(() => { requested = true; });
   const onOpenPreferences = (open: () => void) => {
     stop?.();
     if (requested) open();
@@ -256,9 +263,18 @@ async function mount() {
   };
   try {
     const initial = demo ? fixture(demo, theme, __DEMO_DEFAULTS__) : await bridge.getInitialState();
-    createRoot(rootEl).render(<App initial={initial} onOpenPreferences={onOpenPreferences} />);
+    root.render(<App initial={initial} onOpenPreferences={onOpenPreferences} />);
   } catch {
     stop?.();
+    root.render(
+      <div className="window" data-theme={theme}>
+        <TitleBar section="onboarding" onChange={() => {}} />
+        <div className="grow center column" style={{ gap: 16 }}>
+          <p role="alert">ThorDDD couldn’t load. Try again or restart the app.</p>
+          <Button label="Try Again" autoFocus onClick={() => location.reload()} />
+        </div>
+      </div>,
+    );
   }
 }
 void mount();

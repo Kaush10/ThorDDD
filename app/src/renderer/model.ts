@@ -481,12 +481,12 @@ export type UI = AppBootstrapPayload & {
   update: (patch: Patch) => Promise<boolean>;
   preset: (name: string) => void;
   profile: {
-    save: (name: string) => void;
+    save: (name: string) => Promise<boolean>;
     duplicate: (id: PresetId) => void;
-    rename: (id: ProfileId, name: string) => void;
+    rename: (id: ProfileId, name: string) => Promise<boolean>;
     remove: (id: ProfileId) => void;
   };
-  device: (serial: string, patch: Partial<DevicePreference>) => void;
+  device: (serial: string, patch: Partial<DevicePreference>) => Promise<boolean>;
 };
 export function targets(ui: UI) {
   const { monitors } = ui;

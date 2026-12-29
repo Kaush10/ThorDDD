@@ -148,11 +148,13 @@ export function companion(
 
     const dock = dockChoice(s, null, devices);
     const target = restoreTarget(s);
+    const storageBlocked = s.state === 'Error' && s.error.code === 'STORAGE_FAILED';
 
     const menuKey = JSON.stringify([
       live && shortcut,
       warning,
       target,
+      storageBlocked,
       menuStatus,
       mode,
       locked,
@@ -222,6 +224,7 @@ export function companion(
           },
           {
             label: 'Restore Thor Display Defaults',
+            enabled: !storageBlocked,
             ...(live
               ? { submenu: [{ label: 'End Session and Restore', click: restore }] }
               : { click: restore }),

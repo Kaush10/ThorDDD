@@ -479,6 +479,9 @@ function EmergencyRestore({ ui: { snapshot, isDemoMode } }: { ui: UI }) {
   const session = snapshot.state === 'ActiveSession' ? snapshot.session : null;
   const asking = step === 'asking' && session !== null;
   const restoring = step === 'restoring' || snapshot.state === 'CleaningUp';
+  const storageError = snapshot.state === 'Error' && snapshot.error.code === 'STORAGE_FAILED'
+    ? snapshot.error
+    : null;
   const trigger = useRef<HTMLButtonElement>(null);
   const returning = useRef(false);
   // A session or cleanup that begins retires the last answer and an open question, except for the
@@ -505,7 +508,7 @@ function EmergencyRestore({ ui: { snapshot, isDemoMode } }: { ui: UI }) {
     <Surface padding={16} gap={14}>
       <div className="column secondary" style={{ gap: 3, lineHeight: '17px' }}>
         <strong>Stuck resolution or screen won’t sleep?</strong>
-        {step === 'failed'
+        {storageError ? storageError.hint : step === 'failed'
           ? 'ThorDDD couldn’t reset the display. Connect and unlock your Ayn Thor, then try again.'
           : `Resets size and density on ${
               session ? `Display ${session.bottomDisplayId}` : 'the lower display'
@@ -540,7 +543,7 @@ function EmergencyRestore({ ui: { snapshot, isDemoMode } }: { ui: UI }) {
               label="Restore Thor Display Defaults"
               variant="secondary"
               size="regular"
-              disabled={restoring}
+              disabled={restoring || !!storageError}
               ref={trigger}
               onClick={() => {
                 returning.current = true;

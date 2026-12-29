@@ -473,7 +473,7 @@ export function createCoreError(
     STORAGE_FAILED: {
       title: 'Could not load settings or recovery data',
       message: 'ThorDDD paused startup to protect your saved settings and session.',
-      hint: 'Check file access and retry. If the journal was damaged, restore display defaults.',
+      hint: 'Check file access, then click Try Again in Companion before restoring display defaults.',
       recoverable: true,
     },
     TOOLS_MISSING: {
