@@ -146,14 +146,8 @@ const panes = [
   'settings-devices',
   'settings-general',
 ] as const;
-export function Preferences({ ui }: { ui: UI }) {
+export function Preferences({ ui, failed }: { ui: UI; failed?: boolean }) {
   const locked = ui.board !== 'settings-general' && locksSettings(ui.snapshot.state);
-  const [failed, setFailed] = useState<UI['board'] | null>(null);
-  const update: UI['update'] = async (patch) => {
-    const saved = await ui.update(patch);
-    setFailed(saved ? null : ui.board);
-    return saved;
-  };
   return (
     <div className="grow row prefs">
       <nav className="column">
@@ -192,7 +186,7 @@ export function Preferences({ ui }: { ui: UI }) {
           ))}
         </div>
         <p role="status">
-          {!locked && failed === ui.board
+          {!locked && failed
             ? 'Could not save this change. Try again.'
             : settingsTiming(ui.board, ui.snapshot.state)}
         </p>
@@ -208,9 +202,9 @@ export function Preferences({ ui }: { ui: UI }) {
         {ui.board === 'settings' || ui.board === 'settings-video' ? (
           <fieldset disabled={locked} style={{ display: 'contents' }}>
             {ui.board === 'settings' ? (
-              <Displays ui={{ ...ui, update }} />
+              <Displays ui={ui} />
             ) : (
-              <Video ui={{ ...ui, update }} />
+              <Video ui={ui} />
             )}
           </fieldset>
         ) : ui.board === 'settings-profiles' ? (
@@ -518,7 +512,7 @@ function Video({ ui }: { ui: UI }) {
           divider
           trailing={
             <Toggle
-              label="Dedicated desktop"
+              label="Use a dedicated virtual desktop"
               on={v.useVirtualDesktop}
               onChange={(useVirtualDesktop) => update({ stream: { useVirtualDesktop } })}
             />
@@ -556,11 +550,10 @@ function Profiles({ ui, locked }: { ui: UI; locked: boolean }) {
   const canSave = !locked && !!name && (!full || !!replaced);
   // The profiles there were before the last Duplicate. The one that joins them opens for renaming.
   const [before, setBefore] = useState<ReadonlySet<PresetId> | null>(null);
-  const save = () => {
+  const save = async () => {
     if (!canSave) return;
     setBefore(null);
-    profile.save(name);
-    setDraft('');
+    if (await profile.save(name)) setDraft((current) => current === draft ? '' : current);
   };
   const duplicate = (id: PresetId) => {
     setBefore(new Set(profiles.map((p) => p.id)));
@@ -599,7 +592,7 @@ function Profiles({ ui, locked }: { ui: UI; locked: boolean }) {
       </span>
       <h2>Saved profiles</h2>
       <Surface style={{ minHeight: 0, flexShrink: 1 }}>
-        <div className="profiles">
+        <div className="profiles" {...confirmationClicks}>
           {profiles.length === 0 ? (
             <p>
               Nothing saved yet. Set up Displays and Video &amp; Audio for a game, then save it here.
@@ -682,10 +675,9 @@ function ProfileRow({
   const holder = name && findProfileByName(settings.profiles, name);
   const free = name && (!holder || holder.id === item.id);
   const view = () => setMode('view');
-  const rename = () => {
+  const rename = async () => {
     if (!free) return;
-    if (name !== item.name) profile.rename(item.id, name);
-    view();
+    if (name === item.name || await profile.rename(item.id, name)) view();
   };
   return (
     <PrefRow
@@ -828,10 +820,9 @@ function DeviceRow({ ui, item, divider }: { ui: UI; item: EditableDevice; divide
     setDraft(null);
     setRenamed(true);
   };
-  const save = () => {
+  const save = async () => {
     const next = parseNickname(draft);
-    if (next !== nickname) device(serial, { nickname: next });
-    close();
+    if (next === nickname || await device(serial, { nickname: next })) close();
   };
   return (
     <PrefRow
@@ -954,6 +945,7 @@ function General({ ui }: { ui: UI }) {
               size="regular"
               variant="secondary"
               label="Run Setup Guide Again"
+              disabled={locked || ui.snapshot.state === 'Error'}
               onClick={() => ui.go('onboarding-1')}
             />
           }

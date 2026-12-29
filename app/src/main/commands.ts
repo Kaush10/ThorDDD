@@ -1,6 +1,7 @@
 import { constants, open } from 'node:fs/promises';
 import { basename } from 'node:path';
 import { isAdbSerial } from '../core/adb-client';
+import { restoreTarget } from '../core/devices';
 import type { Commands, Patch } from '../shared';
 import {
   devicePresetChoices,
@@ -139,6 +140,12 @@ async function readBackup(path: string): Promise<ReturnType<typeof parseBackup>>
   }
 }
 
+export async function restoreDisplay(engine: ThorEngine, target: string) {
+  if (target !== restoreTarget(engine.getSnapshot())) return false;
+  await engine.emergencyRestore();
+  return engine.getLastRecoveryNotice()?.kind === 'emergency-restored';
+}
+
 export function commands(
   engine: ThorEngine,
   host: {
@@ -203,10 +210,7 @@ export function commands(
     async retryCleanup() {
       await engine.retryCleanup();
     },
-    async emergencyRestore() {
-      await engine.emergencyRestore();
-      return engine.getLastRecoveryNotice()?.kind === 'emergency-restored';
-    },
+    emergencyRestore: (target) => restoreDisplay(engine, target),
     async pollDevicesOnce() {
       await engine.pollDevicesOnce();
     },

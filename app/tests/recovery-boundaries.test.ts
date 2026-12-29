@@ -350,6 +350,47 @@ describe('device and process boundaries', () => {
 });
 
 describe('persistent recovery', () => {
+  it('does not reset an unrelated phone when missing tools prevent device selection', async () => {
+    const { fs, engine, runner, usb } = setup();
+    fs.seedFile('bin/scrcpy.exe', '');
+    usb.stdout = 'List of devices attached\nPHONE device model:Pixel\n';
+    expect((await engine.start()).state).toBe('Error');
+    await engine.emergencyRestore();
+    await engine.emergencyRestore();
+    expect(runner.calls.filter((c) => c.args[0] === '-s').map((c) => c.args)).toEqual([]);
+    expect(engine.getLastRecoveryNotice()).toBeNull();
+  });
+
+  it('can switch back to Auto after choosing an absent display', async () => {
+    const { ready, engine, runner, journal } = setup();
+    await ready();
+    await engine.updateSettings({ display: { bottomDisplayIdMode: 'manual', bottomDisplayIdOverride: 63 } });
+    runner.onExec(
+      (c) => c.args.includes('wm') && c.args.at(-1) === '63',
+      () => ({ exitCode: 1, stderr: 'Invalid display' }),
+    );
+    expect((await engine.startDock()).state).toBe('Error');
+    expect((await journal.load())?.dirty).not.toBe(true);
+    await engine.updateSettings({ display: { bottomDisplayIdMode: 'auto' } });
+    await engine.dismissError();
+    expect(await engine.startDock()).toMatchObject({ session: { bottomDisplayId: 4 } });
+    await engine.stopSession();
+  });
+
+  it('leaves a newer scrcpy process alone when Windows reuses a journaled PID', async () => {
+    const { ready, engine, runner, journal, launch } = setup();
+    await ready();
+    await engine.startDock();
+    runner.onExec(
+      (c) => c.basename === 'tasklist',
+      (c) => ({ stdout: `"scrcpy.exe","${c.args[1]!.split(' ').pop()}","Console","1","42 K"` }),
+    );
+    runner.onExec((c) => c.basename === 'powershell.exe', () => ({ exitCode: 2 }));
+    await launch().start();
+    expect(runner.calls.some((c) => c.basename === 'taskkill')).toBe(false);
+    expect((await journal.load())?.scrcpyPids).toEqual({});
+  });
+
   it.each(['dock', 'emergency'])('resets only the discovered lower display during %s', async (action) => {
     const { ready, engine, android } = setup([
       'DisplayInfo{"External", displayId 4, type EXTERNAL}',

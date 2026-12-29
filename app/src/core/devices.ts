@@ -4,6 +4,12 @@ import type { DeviceInfo, EngineSnapshot, ThorSettings } from './types';
 
 type SavedDevices = ThorSettings['devices'];
 
+export function restoreTarget(snapshot: EngineSnapshot) {
+  if (snapshot.state === 'ActiveSession') return `session:${snapshot.session.sessionId}`;
+  if ('device' in snapshot && snapshot.device) return `${snapshot.state}:${snapshot.device.serial}`;
+  return snapshot.state;
+}
+
 export const modelName = ({ model, isLikelyThor }: DeviceInfo) =>
   model?.replaceAll('_', ' ') ?? (isLikelyThor ? 'Ayn Thor' : 'Android device');
 

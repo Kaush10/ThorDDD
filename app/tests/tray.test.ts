@@ -298,6 +298,42 @@ it.each([
   }
 });
 
+it('ignores Restore from a tray menu opened for a different handheld', async () => {
+  const { engine, usb, menu, dispose } = await trayOnReadyEngine([A]);
+  try {
+    const restore = menu().find((i) => i.label === 'Restore Thor Display Defaults')!;
+    usb.attached = [B];
+    await engine.pollDevicesOnce();
+    restore.click!();
+    expect(engine.getSnapshot()).toMatchObject({ state: 'Connecting', device: { serial: B } });
+  } finally {
+    dispose();
+  }
+});
+
+it('requires confirmation to restore from the tray during a session', async () => {
+  const { engine, menu, dispose } = await trayOnReadyEngine();
+  const restore = () => menu().find((i) => i.label === 'Restore Thor Display Defaults')!;
+  try {
+    const idle = restore();
+    await engine.startDock();
+    idle.click!();
+    expect(engine.getSnapshot().state).toBe('ActiveSession');
+    expect(restore().click).toBeUndefined();
+    const confirm = () => restore().submenu!.find((i) => i.label === 'End Session and Restore')!;
+    const previous = confirm();
+    await engine.stopSession();
+    await engine.startDock();
+    previous.click!();
+    expect(engine.getSnapshot().state).toBe('ActiveSession');
+    confirm().click!();
+    await vi.waitFor(() => expect(engine.getSnapshot().state).toBe('Connecting'));
+    expect(engine.getLastRecoveryNotice()?.kind).toBe('emergency-restored');
+  } finally {
+    dispose();
+  }
+});
+
 it('ignores queued tray actions after shutdown and releases resources once', async () => {
   const { engine, dispose, pick } = await trayOnReadyEngine();
   const template = vi.mocked(Menu.buildFromTemplate).mock.lastCall![0] as MenuItem[];

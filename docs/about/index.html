@@ -292,7 +292,7 @@
 
     <dl class="specs">
       <div><dt>Refresh target</dt><dd>Up to 120 Hz</dd></div>
-      <div><dt>Max bitrates</dt><dd>99 / 48 Mbps</dd></div>
+      <div><dt>Default bitrates</dt><dd>99 / 48 Mbps</dd></div>
       <div><dt>Audio</dt><dd>Raw PCM or Opus</dd></div>
       <div><dt>License</dt><dd>MIT</dd></div>
       <div><dt>Platform</dt><dd>Windows x64</dd></div>
@@ -576,7 +576,7 @@
             <li><b>Reopen ThorDDD</b> Launch the app again after a crash or unexpected disconnect.</li>
             <li><b>Read session journal</b> ThorDDD loads the saved restore state from the interrupted session.</li>
             <li><b>Clean up Windows</b> The app closes leftover streams and switches back to your original desktop.</li>
-            <li><b>Reset handheld over USB</b> Reconnect the same Ayn Thor, or open <strong>Diagnostics</strong> and click <strong>Restore Thor Display Defaults</strong>.</li>
+            <li><b>Reset handheld over USB</b> Reconnect the same Ayn Thor, or open <strong>Diagnostics</strong> and click <strong>Restore Thor Display Defaults</strong>. If a session is running, click <strong>Restore Now</strong> to end it and reset the display.</li>
           </ol>
         </div>
       </div>
@@ -586,7 +586,7 @@
       <div class="wrap">
         <div class="bench-head">
           <h2 id="quick-start-title">Setup and usage</h2>
-          <p>Requires a Windows x64 PC, a USB data cable, and an Ayn Thor. The release ZIP bundles <code>adb.exe</code>, <code>scrcpy.exe</code>, and <code>VirtualDesktop11-24H2.exe</code> in <code>bin/</code>.</p>
+          <p>Requires a Windows x64 PC, a USB data cable, and an Ayn Thor. The release ZIP bundles <code>adb.exe</code>, <code>scrcpy.exe</code>, and <code>VirtualDesktop11-24H2.exe</code> in <code>resources/bin/</code>.</p>
         </div>
         <div class="commands">
           <div class="command">
@@ -595,7 +595,7 @@
               <a class="button primary" href="https://github.com/Kaush10/ThorDDD/releases/latest/download/ThorDDD-1.0.0-win-x64.zip">Download ThorDDD v1.0.0 (ZIP)</a>
               <a class="button" href="https://github.com/Kaush10/ThorDDD/releases/latest">Release notes</a>
             </p>
-            <p>If you previously used <code>ThorDock.bat</code>, copy your old <code>config/settings.txt</code> into the folder before the first launch. ThorDDD imports supported display, bitrate, and audio settings once.</p>
+            <p>If you previously used <code>ThorDock.bat</code>, copy your old <code>config/settings.txt</code> to <code>resources/config/settings.txt</code> before the first launch. ThorDDD imports supported display, bitrate, and audio settings once.</p>
           </div>
           <div class="command">
             <p>To build from source, install Git and Node.js 22.12 or newer, then run these commands in PowerShell. The fifth line clears an environment variable that some editors set for Electron:</p>
@@ -615,8 +615,8 @@ $env:ELECTRON_RUN_AS_NODE = $null
           <li><label><input type="checkbox" name="step"><span class="joint" aria-hidden="true"><i></i><b></b></span>On the Ayn Thor, open <strong>Settings</strong>, then <strong>About handheld</strong>, and tap <strong>Build number</strong> seven times. Turn on <strong>USB debugging</strong> under <strong>System</strong> and <strong>Developer options</strong>.</label></li>
           <li><label><input type="checkbox" name="step"><span class="joint" aria-hidden="true"><i></i><b></b></span>Connect the Ayn Thor to a direct USB 3 port for 120 Hz, unlock it, and approve the USB debugging prompt.</label></li>
           <li><label><input type="checkbox" name="step"><span class="joint" aria-hidden="true"><i></i><b></b></span>Check the monitor assignments in <strong>Companion</strong>. If they are reversed, open <strong>Preferences</strong>, select <strong>Displays</strong>, and click <strong>Swap Screens</strong>. Use <strong>Arrangement</strong> in the same panel to pick a monitor pair manually.</label></li>
-          <li><label><input type="checkbox" name="step"><span class="joint" aria-hidden="true"><i></i><b></b></span>Click <strong>Start Dual-Screen</strong>. Turn on <strong>Auto-dock when plugged in</strong> and leave ThorDDD in the system tray to dock automatically next time.</label></li>
-          <li><label><input type="checkbox" name="step"><span class="joint" aria-hidden="true"><i></i><b></b></span>Click <strong>End Session</strong> or press <span class="keep"><strong>Ctrl + Shift + Q</strong></span> before unplugging. Closing the window keeps ThorDDD in the system tray by default.</label></li>
+          <li><label><input type="checkbox" name="step"><span class="joint" aria-hidden="true"><i></i><b></b></span>Click <strong>Start Dual-Screen</strong>.</label></li>
+          <li><label><input type="checkbox" name="step"><span class="joint" aria-hidden="true"><i></i><b></b></span>Click <strong>End Session</strong> or press <span class="keep"><strong>Ctrl + Shift + Q</strong></span> before unplugging. Turn on <strong>Auto-dock when plugged in</strong> and leave ThorDDD in the system tray to dock automatically next time. Closing the window keeps ThorDDD in the system tray by default.</label></li>
         </ol>
       </div>
     </section>

@@ -1,5 +1,5 @@
 import { createContext, memo, useContext } from 'react';
-import type { LogStore } from './model';
+import { canHandleKey, type LogStore } from './model';
 export const Theme = createContext<'light' | 'dark'>('light');
 export const LogsContext = createContext<LogStore | null>(null);
 export const AppIcon = memo(function AppIcon({
@@ -639,6 +639,7 @@ export function TextField({
         value={value}
         onChange={(e) => onChange(e.target.value)}
         onKeyDown={(e) => {
+          if (!canHandleKey(e.nativeEvent)) return;
           if (e.key === 'Enter') onEnter();
           if (e.key === 'Escape') onEscape?.();
         }}
@@ -733,6 +734,7 @@ export function ValueControl({
               input.value = label;
             }}
             onKeyDown={(e) => {
+              if (!canHandleKey(e.nativeEvent)) return;
               if (e.key === 'Enter') e.currentTarget.blur();
               if (e.key === 'Escape') {
                 e.currentTarget.value = label;

@@ -248,6 +248,12 @@ export class DisplayDiscoveryService {
   ): Promise<AndroidDisplayInfo> {
     if (settings.display.bottomDisplayIdMode === 'manual') {
       const overrideId = settings.display.bottomDisplayIdOverride;
+      const size = await this.adb.execDevice(serial, ['shell', 'wm', 'size', '-d', String(overrideId)], {
+        timeoutMs: 5_000,
+        signal,
+      });
+      if (size.exitCode !== 0 || size.timedOut || /invalid display|\b0x0\b/i.test(size.stdout + size.stderr))
+        throw Error(`Cannot read the size of display ${overrideId}`);
       this.logger?.info('adb', `Using manual secondary display override ID ${overrideId}`, {
         displayId: overrideId,
       });

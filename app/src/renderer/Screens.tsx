@@ -9,7 +9,7 @@ import {
   useState,
   useSyncExternalStore,
 } from 'react';
-import { currentDeviceName, dockChoice } from '../core/devices';
+import { currentDeviceName, dockChoice, restoreTarget } from '../core/devices';
 import { describeWindowMode } from '../core/monitor-layout';
 import { currentPreset } from '../core/presets';
 import { shortcutLabel, shortcutWarning } from '../core/shortcut';
@@ -87,7 +87,7 @@ export function Setup({ ui: { board, go, snapshot, isDemoMode } }: { ui: UI }) {
   return (
     <>
       {step > 1 && (
-        <div className="row step" style={{ height: step === 2 ? 32 : 28 }}>
+        <div className="row step" style={{ height: 32 }}>
           <Button label="‹  Back" variant="link" ref={backButton} onClick={back} />
           Step {step} of 3
         </div>
@@ -479,6 +479,9 @@ function EmergencyRestore({ ui: { snapshot, isDemoMode } }: { ui: UI }) {
   const session = snapshot.state === 'ActiveSession' ? snapshot.session : null;
   const asking = step === 'asking' && session !== null;
   const restoring = step === 'restoring' || snapshot.state === 'CleaningUp';
+  const storageError = snapshot.state === 'Error' && snapshot.error.code === 'STORAGE_FAILED'
+    ? snapshot.error
+    : null;
   const trigger = useRef<HTMLButtonElement>(null);
   const returning = useRef(false);
   // A session or cleanup that begins retires the last answer and an open question, except for the
@@ -497,14 +500,15 @@ function EmergencyRestore({ ui: { snapshot, isDemoMode } }: { ui: UI }) {
   const restore = async () => {
     ownCleanup.current = true;
     setStep('restoring');
-    const ok = isDemoMode || (await window.thorddd.emergencyRestore().catch(() => false));
+    const ok =
+      isDemoMode || (await window.thorddd.emergencyRestore(restoreTarget(snapshot)).catch(() => false));
     setStep(ok ? 'restored' : 'failed');
   };
   return (
     <Surface padding={16} gap={14}>
       <div className="column secondary" style={{ gap: 3, lineHeight: '17px' }}>
         <strong>Stuck resolution or screen won’t sleep?</strong>
-        {step === 'failed'
+        {storageError ? storageError.hint : step === 'failed'
           ? 'ThorDDD couldn’t reset the display. Connect and unlock your Ayn Thor, then try again.'
           : `Resets size and density on ${
               session ? `Display ${session.bottomDisplayId}` : 'the lower display'
@@ -539,7 +543,7 @@ function EmergencyRestore({ ui: { snapshot, isDemoMode } }: { ui: UI }) {
               label="Restore Thor Display Defaults"
               variant="secondary"
               size="regular"
-              disabled={restoring}
+              disabled={restoring || !!storageError}
               ref={trigger}
               onClick={() => {
                 returning.current = true;
@@ -770,7 +774,10 @@ export function TrayPreview({ ui: { snapshot, settings } }: { ui: UI }) {
         Preset · {currentPreset(settings, snapshot).presetLabel}
         <span>›</span>
       </div>
-      <div>Restore Thor Display Defaults</div>
+      <div>
+        Restore Thor Display Defaults
+        {active && <span>›</span>}
+      </div>
       <div>Open ThorDDD</div>
       <div>Open Preferences…</div>
       <hr />
